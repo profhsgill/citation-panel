@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Citation Panel</title>
 <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
-<link rel="stylesheet" href="css/panel.css?v=0.2.2">
+<link rel="stylesheet" href="css/panel.css?v=0.3.0">
 </head>
 <body>
 <header>
@@ -19,6 +19,7 @@
     <button data-act="importLib">Import library (.json)</button>
     <button data-act="exportRis">Export library as RIS</button>
     <button data-act="addStyle">Add citation style (.csl)&hellip;</button>
+    <button data-act="convertPlain" id="mConvert">Convert citations to plain text&hellip;</button>
     <button data-act="refreshAbbr">Fill missing journal abbreviations</button>
     <button data-act="about">About</button>
   </div>
@@ -39,6 +40,7 @@
   </div>
 </section>
 
+<section id="ctx" class="ctx" hidden></section>
 <div id="drop" class="drop">Drop .ris .nbib .bib .enw or EndNote .xml files here</div>
 <main id="list"></main>
 
@@ -53,10 +55,10 @@
 <input id="fileLib" type="file" accept=".json" hidden>
 <input id="fileCsl" type="file" accept=".csl,.xml" hidden>
 
-<script src="lib/citeproc.js?v=0.2.2"></script>
-<script src="js/parsers.js?v=0.2.2"></script>
-<script src="js/format.js?v=0.2.2"></script>
-<script src="js/word.js?v=0.2.2"></script>
-<script src="js/app.js?v=0.2.2"></script>
+<script src="lib/citeproc.js?v=0.3.0"></script>
+<script src="js/parsers.js?v=0.3.0"></script>
+<script src="js/format.js?v=0.3.0"></script>
+<script src="js/word.js?v=0.3.0"></script>
+<script src="js/app.js?v=0.3.0"></script>
 </body>
 </html>

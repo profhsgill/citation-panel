@@ -51,3 +51,17 @@ footer { padding:8px 12px; border-top:1px solid var(--line); display:flex; gap:6
          font-size:12px; opacity:0; transition:opacity .2s; pointer-events:none; white-space:pre-line; z-index:20; }
 #toast.show { opacity:.96; }
 .ver { font-size:11px; color:#999; font-weight:normal; margin-left:4px; }
+.ctx { margin:0; padding:8px 12px 10px; background:#f3f6fb; border-bottom:1px solid #c7d6ec; }
+.ctx[hidden] { display:none; }
+.ctx-head { display:flex; align-items:baseline; gap:6px; margin-bottom:4px; }
+.ctx-head b { color:var(--accent); }
+.ctx-head .sp { flex:1; }
+.ctx-row { display:flex; align-items:center; gap:6px; padding:3px 0; font-size:12px; border-top:1px solid #e3eaf5; }
+.ctx-row:first-of-type { border-top:none; }
+.ctx-row .n { color:var(--accent); font-weight:600; min-width:26px; }
+.ctx-row .t { flex:1; min-width:0; display:flex; flex-direction:column; }
+.ctx-row .m1, .ctx-row .m2 { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ctx-row .m2 { color:var(--muted); font-size:11px; }
+.ctx-row button { padding:1px 6px; font-size:11px; }
+.ctx-row button.x { border:none; background:none; color:var(--warn); font-size:14px; padding:0 4px; }
+.menu button.danger { color:var(--warn); font-weight:600; }

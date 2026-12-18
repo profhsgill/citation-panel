@@ -2,7 +2,7 @@
 (function () {
   "use strict";
   var P = window.CPParsers, F = window.CPFormat, W = window.CPWord;
-  var VERSION = "0.2.2";
+  var VERSION = "0.3.0";
 
   var BUILTIN_STYLES = [
     { id: "american-chemical-society", name: "ACS", file: "csl/american-chemical-society.csl" },
@@ -14,7 +14,8 @@
 
   var S = {
     lib: emptyLibrary(), locale: null, styleCache: {}, selected: {}, open: {}, editing: null,
-    cited: {}, citationCount: 0, hasBib: false, query: "", inWord: false, confirmDelete: null
+    cited: {}, citationCount: 0, hasBib: false, query: "", inWord: false, confirmDelete: null,
+    tags: [], order: [], ctx: { kind: "none" }, whereIdx: {}, confirmConvert: false
   };
 
   function emptyLibrary() {
@@ -221,7 +222,10 @@
     info.order.forEach(function (id, i) { S.cited[id] = i + 1; });
     S.citationCount = info.citationCount;
     S.hasBib = info.hasBibliography;
+    S.tags = info.tags || [];
+    S.order = info.order || [];
     updateStatus();
+    renderCtx();
   }
 
   function updateStatus() {
@@ -249,6 +253,95 @@
       if (!made) toast("This document already has a bibliography (now selected). Use Update to refresh it.");
       return updateDocument(true);
     }).catch(function (e) { toast("Could not insert the bibliography: " + e.message, 6000); });
+  }
+
+  // --------------------------------------------------- citation at the cursor
+  var ctxTimer = null;
+  function onSelectionChanged() {
+    clearTimeout(ctxTimer);
+    ctxTimer = setTimeout(function () {
+      W.cursorContext().then(function (c) { S.ctx = c; renderCtx(); }, function () {});
+    }, 250);
+  }
+
+  function shortRef(id) {
+    var it = S.lib.items[id];
+    if (!it) return "(reference no longer in the library)";
+    var p = F.preview(it);
+    return p.meta + " \u2014 " + p.title;
+  }
+  function refCell(id) {
+    var it = S.lib.items[id], p = it ? F.preview(it) : { meta: "(not in library)", title: "" };
+    return '<span class="t" title="' + esc(shortRef(id)) + '"><span class="m1">' + esc(p.meta) +
+      '</span><span class="m2">' + esc(p.title) + "</span></span>";
+  }
+
+  function tagsCiting(id) {
+    return S.tags.filter(function (t) { return (S.lib.citations[t] || []).indexOf(id) >= 0; });
+  }
+
+  function whereButton(id) {
+    var n = tagsCiting(id).length;
+    return n ? '<button data-ctx="where" data-id="' + id + '" title="Jump to each place this reference is cited">Where cited (' + n + ")</button>" : "";
+  }
+
+  function renderCtx() {
+    var box = $("ctx"), c = S.ctx, html = "";
+    if (c.kind === "cite" && S.lib.citations[c.tag]) {
+      var ids = S.lib.citations[c.tag].slice().sort(function (a, b) { return (S.cited[a] || 1e9) - (S.cited[b] || 1e9); });
+      html = '<div class="ctx-head"><b>Citation at cursor</b><span class="sp"></span>' +
+        '<button class="link danger" data-ctx="delcite">Remove whole citation</button></div>';
+      ids.forEach(function (id) {
+        html += '<div class="ctx-row"><span class="n">[' + (S.cited[id] || "?") + "]</span>" + refCell(id) + whereButton(id) +
+          '<button class="x" data-ctx="remove" data-id="' + id + '" title="Remove this reference from this citation only">\u2715</button></div>';
+      });
+    } else if (c.kind === "bib" && c.index >= 0 && S.order[c.index]) {
+      var id = S.order[c.index];
+      html = '<div class="ctx-head"><b>Bibliography entry at cursor</b></div>' +
+        '<div class="ctx-row"><span class="n">[' + (c.index + 1) + "]</span>" + refCell(id) + whereButton(id) + "</div>";
+    }
+    box.innerHTML = html;
+    box.hidden = !html;
+  }
+
+  function ctxAction(act, id) {
+    var tag = S.ctx.tag;
+    if (act === "where") {
+      var tags = tagsCiting(id);
+      if (!tags.length) return;
+      var i = ((S.whereIdx[id] == null ? -1 : S.whereIdx[id]) + 1) % tags.length;
+      if (S.ctx.kind === "cite" && tags[i] === tag && tags.length > 1) i = (i + 1) % tags.length;
+      S.whereIdx[id] = i;
+      W.selectCitation(tags[i]).then(function () {
+        toast("[" + (S.cited[id] || "?") + "] cited here: " + (i + 1) + " of " + tags.length + ". Click again for the next place.");
+      });
+    } else if (act === "remove") {
+      var left = (S.lib.citations[tag] || []).filter(function (x) { return x !== id; });
+      if (left.length) { S.lib.citations[tag] = left; updateDocument(true); }
+      else removeWholeCitation(tag);
+    } else if (act === "delcite") removeWholeCitation(tag);
+  }
+
+  function removeWholeCitation(tag) {
+    W.deleteCitation(tag).then(function () {
+      delete S.lib.citations[tag];
+      S.ctx = { kind: "none" }; renderCtx();
+      return updateDocument(true);
+    }).then(function () { toast("Citation removed. Numbers updated."); })
+      .catch(function (e) { toast("Could not remove the citation: " + e.message, 6000); });
+  }
+
+  function convertPlain() {
+    if (!S.inWord) { toast("Preview mode: open the panel inside Word."); return; }
+    W.convertToPlainText().then(function (n) {
+      S.lib.citations = {};
+      S.ctx = { kind: "none" };
+      save();
+      applyScan({ order: [], citationCount: 0, hasBibliography: false, tags: [] });
+      render();
+      toast(n ? "Done: citations and bibliography are now plain text. The references stay in the library." :
+        "There were no citations to convert.", 6000);
+    }).catch(function (e) { toast("Could not convert: " + e.message, 6000); });
   }
 
   // ---------------------------------------------------------------- list
@@ -365,7 +458,7 @@
     Object.keys(S.lib.citations).forEach(function (t) {
       S.lib.citations[t] = S.lib.citations[t].filter(function (x) { return x !== id; });
     });
-    render(); save();
+    render(); save(); renderCtx();
     if (wasCited) { toast("Deleted. It was cited in the text: those citations are being updated."); updateDocument(true); }
   }
 
@@ -405,6 +498,16 @@
   }
 
   function menuAction(act) {
+    if (act === "convertPlain") {
+      if (!S.confirmConvert) {
+        S.confirmConvert = true;
+        $("mConvert").textContent = "Click again: citations become ordinary text and can no longer be updated (save a copy first)";
+        $("mConvert").className = "danger";
+        return;
+      }
+      resetConvertItem(); $("menu").hidden = true; convertPlain(); return;
+    }
+    resetConvertItem();
     $("menu").hidden = true;
     if (act === "exportLib") {
       var out = { app: "citation-panel", version: 1, exported: new Date().toISOString(), items: S.lib.items };
@@ -415,6 +518,12 @@
     } else if (act === "addStyle") $("fileCsl").click();
     else if (act === "refreshAbbr") { setStatus("Looking up journal abbreviations\u2026"); fillAbbreviations(null, false).then(updateStatus); }
     else if (act === "about") toast("Citation Panel " + VERSION + "\nCitation formatting: citeproc-js with CSL styles (citationstyles.org).\nThe library is stored inside this Word document.", 7000);
+  }
+
+  function resetConvertItem() {
+    S.confirmConvert = false;
+    $("mConvert").textContent = "Convert citations to plain text\u2026";
+    $("mConvert").className = "";
   }
 
   function importLibrary(file) {
@@ -460,7 +569,13 @@
     $("btnUpdate").onclick = function () { updateDocument(false); };
     $("btnMenu").onclick = function (e) { e.stopPropagation(); $("menu").hidden = !$("menu").hidden; };
     $("menu").onclick = function (e) { var a = e.target.getAttribute("data-act"); if (a) menuAction(a); };
-    document.addEventListener("click", function (e) { if (!$("menu").contains(e.target)) $("menu").hidden = true; });
+    document.addEventListener("click", function (e) {
+      if (!$("menu").contains(e.target) && e.target !== $("btnMenu")) { $("menu").hidden = true; resetConvertItem(); }
+    });
+    $("ctx").onclick = function (e) {
+      var b = e.target.closest("[data-ctx]"); if (!b) return;
+      ctxAction(b.getAttribute("data-ctx"), b.getAttribute("data-id"));
+    };
 
     $("list").onclick = function (e) {
       var refEl = e.target.closest(".ref"); if (!refEl) return;
@@ -504,7 +619,12 @@
       fillStyleMenu();
       render(); updateStatus();
       loadLocale();
-      if (S.inWord) return W.scanCitations(S.lib).then(function (info) { applyScan(info); render(); });
+      if (S.inWord) {
+        try {
+          Office.context.document.addHandlerAsync(Office.EventType.DocumentSelectionChanged, onSelectionChanged);
+        } catch (e) {}
+        return W.scanCitations(S.lib).then(function (info) { applyScan(info); render(); onSelectionChanged(); });
+      }
     }).catch(function (e) { setStatus("Could not read this document's library: " + e.message, true); });
   }
 

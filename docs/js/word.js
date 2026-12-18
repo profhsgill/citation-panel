@@ -181,7 +181,8 @@
         Object.keys(lib.citations).forEach(function (t) { if (!live[t]) delete lib.citations[t]; });
 
         return ctx.sync().then(function () {
-          return { order: out.order, citationCount: cites.length, hasBibliography: bibs.length > 0 };
+          return { order: out.order, citationCount: cites.length, hasBibliography: bibs.length > 0,
+                   tags: cites.map(function (c) { return c.tag; }) };
         });
       });
     });
@@ -203,18 +204,83 @@
       var ccs = ctx.document.body.contentControls;
       ccs.load("items/tag");
       return ctx.sync().then(function () {
-        var order = [], count = 0, bib = false;
+        var order = [], count = 0, bib = false, tags = [];
         ccs.items.forEach(function (c) {
           if (c.tag === BIB_TAG) bib = true;
           if (!c.tag || c.tag.indexOf(CITE_PREFIX) !== 0) return;
-          count++;
+          count++; tags.push(c.tag);
           (lib.citations[c.tag] || []).forEach(function (id) { if (lib.items[id] && order.indexOf(id) < 0) order.push(id); });
         });
-        return { order: order, citationCount: count, hasBibliography: bib };
+        return { order: order, citationCount: count, hasBibliography: bib, tags: tags };
       });
     });
   }
 
-  root.CPWord = { inWord: inWord, loadLibrary: loadLibrary, saveLibrary: saveLibrary, scanCitations: scanCitations, resetCursorFormat: resetCursorFormat, _bibliographyOoxml: bibliographyOoxml,
+  // What is at the cursor: a citation, a bibliography entry, or nothing of ours.
+  function cursorContext() {
+    return Word.run(function (ctx) {
+      var sel = ctx.document.getSelection();
+      var parent = sel.parentContentControlOrNullObject;
+      parent.load("tag");
+      return ctx.sync().then(function () {
+        if (parent.isNullObject || !parent.tag) return { kind: "none" };
+        if (parent.tag.indexOf(CITE_PREFIX) === 0) return { kind: "cite", tag: parent.tag };
+        if (parent.tag !== BIB_TAG) return { kind: "none" };
+        var sp = sel.paragraphs.getFirst();
+        sp.load("text");
+        var ps = parent.paragraphs;
+        ps.load("items/text");
+        return ctx.sync().then(function () {
+          var idx = -1;
+          ps.items.forEach(function (p, i) { if (idx < 0 && p.text === sp.text) idx = i; });
+          return { kind: "bib", index: idx };
+        });
+      });
+    });
+  }
+
+  // Moves the cursor into (selects) the citation with this tag.
+  function selectCitation(tag) {
+    return Word.run(function (ctx) {
+      var cs = ctx.document.contentControls.getByTag(tag);
+      cs.load("items/tag");
+      return ctx.sync().then(function () {
+        if (cs.items.length) cs.items[0].select();
+        return ctx.sync().then(function () { return cs.items.length > 0; });
+      });
+    });
+  }
+
+  // Deletes a citation (the superscript number and its box) from the text.
+  function deleteCitation(tag) {
+    return Word.run(function (ctx) {
+      var cs = ctx.document.contentControls.getByTag(tag);
+      cs.load("items/tag");
+      return ctx.sync().then(function () {
+        cs.items.forEach(function (c) { c.cannotEdit = false; c.cannotDelete = false; c.delete(false); });
+        return ctx.sync();
+      });
+    });
+  }
+
+  // Keeps the text of every citation and the bibliography but removes the live boxes.
+  function convertToPlainText() {
+    return Word.run(function (ctx) {
+      var ccs = ctx.document.body.contentControls;
+      ccs.load("items/tag");
+      return ctx.sync().then(function () {
+        var n = 0;
+        ccs.items.forEach(function (c) {
+          if (c.tag && (c.tag.indexOf(CITE_PREFIX) === 0 || c.tag === BIB_TAG)) {
+            c.cannotEdit = false; c.cannotDelete = false; c.delete(true); n++;
+          }
+        });
+        return ctx.sync().then(function () { return n; });
+      });
+    });
+  }
+
+  root.CPWord = { cursorContext: cursorContext, selectCitation: selectCitation, deleteCitation: deleteCitation,
+    convertToPlainText: convertToPlainText, inWord: inWord, loadLibrary: loadLibrary, saveLibrary: saveLibrary, scanCitations: scanCitations, resetCursorFormat: resetCursorFormat, _bibliographyOoxml: bibliographyOoxml,
     insertCitation: insertCitation, insertBibliography: insertBibliography, refreshDocument: refreshDocument };
 })(typeof window !== "undefined" ? window : globalThis);
