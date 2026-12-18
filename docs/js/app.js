@@ -704,8 +704,8 @@
         '<div class="ref-meta">' + esc(p.meta) + "</div></div>" +
         (S.cited[id] ? '<span class="badge" title="Cited in this document">[' + S.cited[id] + "]</span>" : "") +
         (it.type === "article-journal" && !it["container-title-short"] ? '<span class="badge warn" title="No journal abbreviation">abbr?</span>' : "") +
-        '<button class="expand" data-act="editNow" title="Edit">\u270E</button>' +
-        '<button class="expand" data-act="open" title="Details">' + (S.open[id] ? "\u25B2" : "\u25BC") + "</button>" +
+        '<button class="expand' + (S.editing === id ? " on" : "") + '" data-act="editNow" title="Edit">\u270E</button>' +
+        '<button class="expand' + (S.open[id] && S.editing !== id ? " on" : "") + '" data-act="open" title="Details">' + (S.open[id] ? "\u25B2" : "\u25BC") + "</button>" +
         "</div>" + (S.open[id] ? (S.editing === id ? editHtml(it) : detailsHtml(it)) : "") + "</div>";
     });
     if (!shown) html = '<div class="empty">No references match \u201C' + esc(S.query) + "\u201D.</div>";
@@ -1089,6 +1089,13 @@
     });
     $("fileJournals").onchange = function (e) { if (e.target.files[0]) importJournals(e.target.files[0]); e.target.value = ""; };
     $("btnId").onclick = function () { var r = $("idRow"); r.hidden = !r.hidden; if (!r.hidden) $("idInput").focus(); };
+    // Show "switched on" on buttons whose box or menu is open, however it was opened or closed.
+    [["btnId", "idRow"], ["btnMenu", "menu"]].forEach(function (pair) {
+      var b = $(pair[0]), box = $(pair[1]);
+      if (!b || !box || !window.MutationObserver) return;
+      var sync = function () { b.classList.toggle("on", !box.hidden); };
+      new MutationObserver(sync).observe(box, { attributes: true, attributeFilter: ["hidden"] }); sync();
+    });
     $("btnIdAdd").onclick = addByIds;
     $("idInput").onkeydown = function (e) { if (e.key === "Enter") addByIds(); };
     $("search").oninput = function (e) { S.query = e.target.value.trim(); render(); };
