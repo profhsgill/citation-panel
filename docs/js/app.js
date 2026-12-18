@@ -87,12 +87,59 @@
         added++; ids.push(id);
       }
     });
-    return { added: added, merged: merged, ids: ids };
+    var fromMemory = learnAll();
+    return { added: added, merged: merged, ids: ids, fromMemory: fromMemory.length };
+  }
+
+  // ------------------------------------------------------ journal memory
+  // Remembers each journal's full name and abbreviation (lib.journals), learned from any reference
+  // that has both, and fills them into references from the same journal that lack one.
+  var JOURNAL_TYPES = /^article-(journal|magazine|newspaper)$/;
+  function jkey(s) { return String(s || "").toLowerCase().replace(/[^a-z0-9]/g, ""); }
+
+  function learnJournal(it, overwrite) {
+    if (!it || !JOURNAL_TYPES.test(it.type)) return false;
+    var full = it["container-title"], short = it["container-title-short"];
+    if (!full || !short) return false;
+    var mem = S.lib.journals = S.lib.journals || {}, k = jkey(full);
+    if (mem[k] && !overwrite) return false;
+    mem[k] = { full: full, short: short };
+    return true;
+  }
+
+  // Fills missing names from memory. With "journal" set (a key), forces that journal's abbreviation
+  // onto all its references (used after you correct one by hand). Returns the ids that changed.
+  function applyJournalMemory(onlyKey) {
+    var mem = S.lib.journals || {}, byShort = {}, changed = [];
+    Object.keys(mem).forEach(function (k) { byShort[jkey(mem[k].short)] = mem[k]; });
+    Object.keys(S.lib.items).forEach(function (id) {
+      var it = S.lib.items[id];
+      if (!JOURNAL_TYPES.test(it.type)) return;
+      var k = jkey(it["container-title"]);
+      if (onlyKey) {
+        if (k === onlyKey && mem[k] && it["container-title-short"] !== mem[k].short) {
+          it["container-title-short"] = mem[k].short; changed.push(id);
+        }
+        return;
+      }
+      if (it["container-title"] && !it["container-title-short"] && mem[k]) {
+        it["container-title-short"] = mem[k].short; changed.push(id);
+      } else if (!it["container-title"] && it["container-title-short"] && byShort[jkey(it["container-title-short"])]) {
+        it["container-title"] = byShort[jkey(it["container-title-short"])].full; changed.push(id);
+      }
+    });
+    return changed;
+  }
+
+  function learnAll() {
+    Object.keys(S.lib.items).forEach(function (id) { learnJournal(S.lib.items[id], false); });
+    return applyJournalMemory();
   }
 
   function reportImport(r, label) {
     var msg = (label ? label + ": " : "") + r.added + " added";
     if (r.merged) msg += ", " + r.merged + " duplicate" + (r.merged > 1 ? "s" : "") + " merged";
+    if (r.fromMemory) msg += ", " + r.fromMemory + " journal name" + (r.fromMemory > 1 ? "s" : "") + " filled from earlier references";
     toast(msg + ".");
   }
 
@@ -195,7 +242,10 @@
       });
     });
     return chain.then(function () {
-      if (filled) { render(); save(); refreshIfCited(ids); }
+      if (filled) {
+        var more = learnAll();
+        render(); save(); refreshIfCited(ids.concat(more));
+      }
       if (!quiet || filled) toast(filled + " journal abbreviation" + (filled === 1 ? "" : "s") + " added.");
     });
   }
@@ -421,6 +471,7 @@
     if (!shown) html = '<div class="empty">No references match \u201C' + esc(S.query) + "\u201D.</div>";
     list.innerHTML = html;
     updateButtons();
+    if ($("status").className.indexOf("warn") < 0) updateStatus();   // keep the count current; leave error messages visible
   }
 
   function names(arr) {
@@ -469,7 +520,7 @@
   }
 
   function saveEdit(id, box) {
-    var it = S.lib.items[id], v = {};
+    var it = S.lib.items[id], v = {}, oldShort = it["container-title-short"] || "";
     box.querySelectorAll("[data-f]").forEach(function (el) { v[el.getAttribute("data-f")] = el.value.trim(); });
     it.type = v.type;
     ["title", "container-title", "container-title-short", "volume", "issue", "page", "publisher", "URL"].forEach(function (k) {
@@ -483,8 +534,14 @@
       if (m >= 1 && m <= 12) parts.push(m);
       it.issued = { "date-parts": [parts] };
     }
+    var also = [];
+    if ((it["container-title-short"] || "") !== oldShort && learnJournal(it, true)) {
+      also = applyJournalMemory(jkey(it["container-title"])).filter(function (x) { return x !== id; });
+      if (also.length) toast("Abbreviation also updated in " + also.length + " other reference" + (also.length > 1 ? "s" : "") + " from this journal.");
+    }
+    also = also.concat(learnAll());
     S.editing = null;
-    render(); save(); refreshIfCited([id]);
+    render(); save(); refreshIfCited([id].concat(also));
     refocus();
   }
 
@@ -692,6 +749,17 @@
         if (!S.lib.citations) S.lib.citations = {};
         if (!S.lib.customStyles) S.lib.customStyles = {};
         if (!S.lib.nextId) S.lib.nextId = Object.keys(lib.items).length + 1;
+        // older libraries: capitalize full journal names stored before v0.4.4
+        var fixed = 0;
+        Object.keys(S.lib.items).forEach(function (id) {
+          var it = S.lib.items[id], t = it["container-title"];
+          if (t && /^article-(journal|magazine|newspaper)$/.test(it.type)) {
+            var nt = P.journalTitleCase(t);
+            if (nt !== t) { it["container-title"] = nt; fixed++; }
+          }
+        });
+        if (learnAll().length) fixed++;
+        if (fixed) save();
       }
       fillStyleMenu();
       render(); updateStatus();

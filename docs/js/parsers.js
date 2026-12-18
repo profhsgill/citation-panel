@@ -114,6 +114,34 @@
     }).join(" ");
   }
 
+  // ---------------------------------------------------- full journal names
+  // PubMed stores full journal names in lower case ("Annals of epidemiology"). Store them capitalized
+  // as titles ("Annals of Epidemiology"); small words stay lower case; words that already have
+  // capitals inside (ACS, PLoS, eLife, mBio) are left alone.
+  var SMALL = { a: 1, an: 1, and: 1, as: 1, at: 1, by: 1, de: 1, der: 1, des: 1, di: 1, du: 1, et: 1, "for": 1, from: 1,
+    "in": 1, la: 1, le: 1, of: 1, on: 1, or: 1, the: 1, to: 1, und: 1, with: 1, y: 1 };
+  var KEEP_LOWER = { npj: 1 };
+  function journalTitleCase(name) {
+    var words = clean(name).split(" ");
+    return words.map(function (w, i) {
+      return w.split("-").map(function (part, j) {
+        var lead = (part.match(/^[("'\[]*/) || [""])[0], core = part.slice(lead.length);
+        if (!core) return part;
+        var low = core.toLowerCase();
+        if (/[A-Z]/.test(core.slice(1)) || KEEP_LOWER[low]) return part;     // ACS, PLoS, eLife, mBio, npj
+        if (i > 0 && j === 0 && SMALL[low.replace(/[^a-z]/g, "")] && !lead) return lead + low;
+        return lead + core.charAt(0).toUpperCase() + core.slice(1);
+      }).join("-");
+    }).join(" ");
+  }
+  // NLM full names may carry a subtitle (" : official journal of ...") or a place ("(Cambridge, England)")
+  function nlmJournal(name) {
+    return clean(name).replace(/\s+:\s+.*$/, "")
+      .replace(/\s*\(([^()]*)\)\s*$/, function (m, inner) {        // only places: "(Basel)", "(Cambridge, England)"
+        return /,/.test(inner) || /^[A-Za-z.]+$/.test(inner) ? "" : m;
+      });
+  }
+
   // ------------------------------------------------------------ item builder
   function newItem(type) { return { type: type || "article-journal", author: [] }; }
 
@@ -133,6 +161,8 @@
     delete item._sp; delete item._ep;
     if (item.page) item.page = expandPages(item.page);
     if (!item["container-title"] && item._secondary) item["container-title"] = item._secondary;
+    if (item["container-title"] && /^article-(journal|magazine|newspaper)$/.test(item.type))
+      item["container-title"] = journalTitleCase(item["container-title"]);
     if (!item.title && item._secondary && (item.type === "book" || item.type === "chapter")) {
       item.title = item._secondary; item.type = "book"; delete item["container-title"];
     }
@@ -235,7 +265,7 @@
       case "AU": var s = parseName(v); if (s) (it._authorsShort = it._authorsShort || []).push(s); break;
       case "CN": it.author.push({ literal: v }); (it._authorsShort = it._authorsShort || []).push({ literal: v }); break;
       case "FED": var e = parseName(v); if (e) (it.editor = it.editor || []).push(e); break;
-      case "JT": set(it, "container-title", v); break;
+      case "JT": set(it, "container-title", nlmJournal(v)); break;
       case "TA": set(it, "_abbrNLM", v); break;
       case "DP": set(it, "issued", parseDate(v)); break;
       case "VI": set(it, "volume", v); break;
@@ -536,7 +566,8 @@
 
   var api = { parseAny: parseAny, detect: detect, parseName: parseName, parseDate: parseDate,
     dotAbbrev: dotAbbrev, cleanDOI: cleanDOI, fromCrossref: fromCrossref, keysOf: keysOf,
-    mergeInto: mergeInto, expandPages: expandPages };
+    mergeInto: mergeInto, expandPages: expandPages,
+    journalTitleCase: journalTitleCase, nlmJournal: nlmJournal };
   root.CPParsers = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof window !== "undefined" ? window : globalThis);

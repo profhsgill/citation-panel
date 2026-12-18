@@ -3,9 +3,13 @@
 A citation side panel for Microsoft Word 365 (Windows and Mac), built as an Office Add-in.
 It replaces EndNote's Cite While You Write for numbered styles such as ACS and RSC.
 
-## What it does (version 0.4)
+## What it does (version 0.4.5)
 - **Import** .ris (publishers), .nbib (PubMed), .bib (BibTeX), .enw and EndNote .xml files:
   use *Import files* or drag files onto the panel. Duplicates (same DOI, PMID or title) are merged.
+- **Journal names**: full names are stored properly capitalized (PubMed's lower-case names and
+  ' : subtitle' / '(place)' extras are cleaned). The style decides whether the full name or the abbreviation is printed.
+  *Journal memory*: once a journal's abbreviation is known (from PubMed, Crossref or your own correction),
+  other references from that journal get it too; correcting it by hand updates them all.
 - **Add by ID**: PubMed IDs and DOIs (looked up on PubMed / Crossref).
 - **Cite**: tick references, put the cursor in the text, click *Insert citation*
   (or double-click a reference). With the cursor inside an existing citation, the references are added to it.
