@@ -705,11 +705,35 @@
     }).catch(function (e) { setStatus("Could not read this document's library: " + e.message, true); });
   }
 
+  // The layout lives in panel.html (versioned), not in index.html (which Word may cache).
+  // Whatever index.html Word has, the layout is replaced with this version's panel.html.
+  function loadLayout() {
+    return fetch("panel.html?v=" + encodeURIComponent(VERSION)).then(function (r) {
+      if (!r.ok) throw new Error("panel.html " + r.status);
+      return r.text();
+    }).then(function (html) {
+      Array.prototype.slice.call(document.body.childNodes).forEach(function (n) {
+        if (n.nodeName !== "SCRIPT") document.body.removeChild(n);
+      });
+      var holder = document.createElement("div");
+      holder.innerHTML = html;
+      var first = document.body.firstChild;
+      while (holder.firstChild) document.body.insertBefore(holder.firstChild, first);
+    });
+  }
+
+  function boot(inWordHost) {
+    loadLayout().then(function () { start(inWordHost); }, function (e) {
+      document.body.insertAdjacentHTML("afterbegin", '<div style="color:#a4262c;padding:12px">Could not load the panel (' +
+        esc(e.message) + "). Check the internet connection and reopen the panel.</div>");
+    });
+  }
+
   if (typeof Office !== "undefined" && Office.onReady) {
-    Office.onReady(function (info) { start(info.host === Office.HostType.Word); });
+    Office.onReady(function (info) { boot(info.host === Office.HostType.Word); });
   } else if (document.readyState !== "loading") {
-    start(false);
+    boot(false);
   } else {
-    document.addEventListener("DOMContentLoaded", function () { start(false); });
+    document.addEventListener("DOMContentLoaded", function () { boot(false); });
   }
 })();

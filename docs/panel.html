@@ -1,0 +1,65 @@
+<!-- Citation Panel layout. Loaded by js/app.js with the current version number,
+     so layout changes reach Word without clearing any cache. Edit the layout HERE, not in index.html. -->
+<header>
+  <div class="title-row">
+    <h1>Citations</h1>
+    <button id="btnMenu" class="icon" title="More options">&#8943;</button>
+  </div>
+  <div id="status" class="status">Loading&hellip;</div>
+  <div id="menu" class="menu" hidden>
+    <button data-act="exportLib">Export library (.json)</button>
+    <button data-act="importLib">Import library (.json)</button>
+    <button data-act="exportRis">Export library as RIS</button>
+    <button data-act="format">Citation &amp; bibliography format&hellip;</button>
+    <button data-act="addStyle">Add citation style (.csl)&hellip;</button>
+    <button data-act="convertPlain" id="mConvert">Convert citations to plain text&hellip;</button>
+    <button data-act="refreshAbbr">Fill missing journal abbreviations</button>
+    <button data-act="about">About</button>
+  </div>
+</header>
+
+<section class="tools">
+  <div class="row">
+    <button id="btnImport" class="primary">&#xFF0B; Import files</button>
+    <button id="btnId">PMID / DOI</button>
+  </div>
+  <div id="idRow" class="row" hidden>
+    <input id="idInput" type="text" placeholder="e.g. 40696115  10.1038/s41551-025-01451-3">
+    <button id="btnIdAdd">Add</button>
+  </div>
+  <div class="row">
+    <input id="search" type="search" placeholder="Search author, title, journal, year&hellip;">
+    <select id="style" title="Citation style"></select>
+  </div>
+</section>
+
+<section id="ctx" class="ctx" hidden></section>
+<section id="fmt" class="ctx fmt" hidden>
+  <div class="ctx-head"><b>Citation &amp; bibliography format</b></div>
+  <label class="chk"><input type="checkbox" id="fLink"> Link citation numbers to the bibliography (Ctrl+Click to jump)</label>
+  <div class="fgrp">Citations in the text</div>
+  <div class="frow"><span>Font</span><select id="fCiteFont"><option value="">Same as text</option><option>Arial</option><option>Aptos</option><option>Calibri</option><option>Cambria</option><option>Georgia</option><option>Helvetica</option><option>Times New Roman</option><option>Verdana</option></select></div>
+  <div class="frow"><span>Colour</span><input type="color" id="fCiteColor" value="#000000"><label class="chk"><input type="checkbox" id="fCiteAuto"> automatic</label></div>
+  <div class="frow"><span></span><label class="chk"><input type="checkbox" id="fCiteBold"> Bold</label><label class="chk"><input type="checkbox" id="fCiteItalic"> Italic</label></div>
+  <div class="fgrp">Bibliography</div>
+  <div class="frow"><span>Font</span><select id="fBibFont"><option value="">Same as text</option><option>Arial</option><option>Aptos</option><option>Calibri</option><option>Cambria</option><option>Georgia</option><option>Helvetica</option><option>Times New Roman</option><option>Verdana</option></select></div>
+  <div class="frow"><span>Size</span><select id="fBibSize"><option value="">Same as text</option><option>8</option><option>9</option><option>10</option><option>10.5</option><option>11</option><option>12</option></select></div>
+  <div class="frow"><span>Colour</span><input type="color" id="fBibColor" value="#000000"><label class="chk"><input type="checkbox" id="fBibAuto"> automatic</label></div>
+  <div class="frow"><span>Space after</span><select id="fBibAfter"><option value="">Same as text</option><option value="0">0 pt</option><option value="3">3 pt</option><option value="6">6 pt</option><option value="12">12 pt</option></select></div>
+  <div class="fnote">More options (line spacing, indent, underline&hellip;): in Word, open the Styles pane and modify
+    <i>Citation Panel Citation</i> or <i>Citation Panel Bibliography</i>. Update keeps your changes.</div>
+  <div class="frow"><span></span><button id="fSave" class="primary">Apply</button><button id="fCancel">Cancel</button></div>
+</section>
+<div id="drop" class="drop">Drop .ris .nbib .bib .enw or EndNote .xml files here</div>
+<main id="list"></main>
+
+<footer>
+  <button id="btnInsert" class="primary" disabled>Insert citation</button>
+  <button id="btnBib" title="Insert the reference list at the cursor">Bibliography</button>
+  <button id="btnUpdate" title="Renumber all citations and rebuild the reference list">Update</button>
+</footer>
+<div id="toast"></div>
+
+<input id="fileRefs" type="file" multiple accept=".ris,.nbib,.medline,.txt,.bib,.bibtex,.enw,.xml" hidden>
+<input id="fileLib" type="file" accept=".json" hidden>
+<input id="fileCsl" type="file" accept=".csl,.xml" hidden>

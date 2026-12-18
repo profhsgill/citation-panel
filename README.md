@@ -25,7 +25,7 @@ It replaces EndNote's Cite While You Write for numbered styles such as ACS and R
 ## Folder layout
 | Folder | What it is |
 |---|---|
-| `docs/` | The panel (HTML/JS). GitHub Pages publishes this folder; `npm start` serves the same folder locally. |
+| `docs/` | The panel: `index.html` (loader, never changes), `panel.html` (layout), `css/`, `js/`. GitHub Pages publishes this folder; `npm start` serves the same folder locally. |
 | `docs/js/` | `parsers.js` (file formats), `format.js` (citation formatting), `word.js` (Word), `app.js` (panel) |
 | `docs/csl/` | Citation styles and the English locale (CSL, CC BY-SA 3.0, citationstyles.org) |
 | `docs/lib/` | citeproc-js 2.5.0, the citation engine (CPAL / AGPL) |
@@ -43,5 +43,7 @@ After editing files in `docs/`, right-click inside the panel > Reload.
 1. Change the number in `docs/version.json` (for example `0.3.3`).
 2. `git add .`  `git commit -m "message"`  `git push`  - GitHub Pages updates in about a minute.
 
-`docs/index.html` is only a loader: it reads `version.json` (never cached) and loads that version's files,
-so Word picks up a new version without clearing any cache. Always bump `version.json` when publishing.
+**Never change `docs/index.html`.** Word may keep an old copy of it. It only reads `version.json` (never cached)
+and loads that version's files. The panel's layout is in `docs/panel.html`, which the code loads with the
+version number, so layout changes reach Word without clearing any cache.
+Always bump `version.json` when publishing.
