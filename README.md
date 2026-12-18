@@ -57,3 +57,15 @@ After editing files in `docs/`, right-click inside the panel > Reload.
 and loads that version's files. The panel's layout is in `docs/panel.html`, which the code loads with the
 version number, so layout changes reach Word without clearing any cache.
 Always bump `version.json` when publishing.
+
+## Citation Jedi (collecting references, outside Word)
+
+`jedi/` holds Citation Jedi: you start it when you want to collect references, and close it when done.
+While open, it watches Downloads; for each citation file it asks which library to add it to (or
+creates one), then moves the file into a "Citation records" folder next to that library. The library
+is the same .json format the panel's *Import library* reads, and importing again only adds new papers.
+
+- `jedi/shared/jedi-core.js`: shared logic (uses the panel's `docs/js/parsers.js`, plain ES5)
+- `jedi/windows/`: Windows version (PowerShell + Windows Forms, nothing to install)
+- Build the Windows zip: `scripts/build-jedi-windows.sh` (copies parsers.js into it)
+- Mac version: to come.

@@ -1,4 +1,4 @@
-CITATION PANEL FOR WORD - INSTALLATION (Windows, Microsoft 365 Word)
+CITATION JEDI FOR WORD - INSTALLATION (Windows, Microsoft 365 Word)
 
 1. Unzip this download (right-click > Extract All). Do not run the files from inside the zip.
 2. Double-click install-windows.bat
@@ -6,12 +6,16 @@ CITATION PANEL FOR WORD - INSTALLATION (Windows, Microsoft 365 Word)
    - When Windows asks "Do you want to allow this app to make changes?": click Yes.
 3. Close ALL Word windows, then open Word again.
 4. In Word: Home > Add-ins > Advanced...
-   Click the SHARED FOLDER tab at the top, choose Citation Panel, click Add.
+   Click the SHARED FOLDER tab at the top, choose Citation Jedi, click Add.
    (Only needed once.)
 5. Done. Open the panel any time with References > Citations.
 
+What the installer sets up: a folder C:\CitationJedi holding the add-in's description
+(manifest-github.xml), shared on this PC as \\YOUR-PC\CitationJedi. Word calls such a
+folder a "trusted add-in catalog": a place where it looks for add-ins.
+
 TO REMOVE: double-click uninstall-windows.bat, then restart Word.
 
-NOTE: Word shows only one shared-folder catalog. If you already added another one in
-File > Options > Trust Center > Trust Center Settings > Trusted Add-in Catalogs,
-remove it there before installing.
+NOTE: Word shows only one shared-folder catalog. If the installer lists other folders,
+remove them in File > Options > Trust Center > Trust Center Settings >
+Trusted Add-in Catalogs (select the line, Remove, OK).

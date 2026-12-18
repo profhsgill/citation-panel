@@ -6,13 +6,13 @@
            xmlns:ov="http://schemas.microsoft.com/office/taskpaneappversionoverrides"
            xsi:type="TaskPaneApp">
   <Id>7879c512-c04c-42d1-930d-3eda0af71b73</Id>
-  <Version>0.3.0.0</Version>
+  <Version>0.6.0.0</Version>
   <ProviderName>Lab citation tools</ProviderName>
   <DefaultLocale>en-US</DefaultLocale>
-  <DisplayName DefaultValue="Citation Panel"/>
+  <DisplayName DefaultValue="Citation Jedi"/>
   <Description DefaultValue="Import references (PubMed, publishers, EndNote) and cite them in ACS, RSC or any CSL style."/>
-  <IconUrl DefaultValue="https://profhsgill.github.io/citation-panel/assets/icon-32.png"/>
-  <HighResolutionIconUrl DefaultValue="https://profhsgill.github.io/citation-panel/assets/icon-64.png"/>
+  <IconUrl DefaultValue="https://profhsgill.github.io/citation-panel/assets/jedi-panel-32.png"/>
+  <HighResolutionIconUrl DefaultValue="https://profhsgill.github.io/citation-panel/assets/jedi-panel-64.png"/>
   <SupportUrl DefaultValue="https://profhsgill.github.io/citation-panel/"/>
   <Hosts>
     <Host Name="Document"/>
@@ -66,9 +66,9 @@
     </Hosts>
     <Resources>
       <bt:Images>
-        <bt:Image id="Icon.16" DefaultValue="https://profhsgill.github.io/citation-panel/assets/icon-16.png"/>
-        <bt:Image id="Icon.32" DefaultValue="https://profhsgill.github.io/citation-panel/assets/icon-32.png"/>
-        <bt:Image id="Icon.80" DefaultValue="https://profhsgill.github.io/citation-panel/assets/icon-80.png"/>
+        <bt:Image id="Icon.16" DefaultValue="https://profhsgill.github.io/citation-panel/assets/jedi-panel-16.png"/>
+        <bt:Image id="Icon.32" DefaultValue="https://profhsgill.github.io/citation-panel/assets/jedi-panel-32.png"/>
+        <bt:Image id="Icon.80" DefaultValue="https://profhsgill.github.io/citation-panel/assets/jedi-panel-80.png"/>
       </bt:Images>
       <bt:Urls>
         <bt:Url id="GetStarted.LearnMoreUrl" DefaultValue="https://profhsgill.github.io/citation-panel/"/>
@@ -76,8 +76,8 @@
         <bt:Url id="Taskpane.Url" DefaultValue="https://profhsgill.github.io/citation-panel/index.html"/>
       </bt:Urls>
       <bt:ShortStrings>
-        <bt:String id="GetStarted.Title" DefaultValue="Citation Panel is ready"/>
-        <bt:String id="CP.GroupLabel" DefaultValue="Citation Panel"/>
+        <bt:String id="GetStarted.Title" DefaultValue="Citation Jedi is ready"/>
+        <bt:String id="CP.GroupLabel" DefaultValue="Citation Jedi"/>
         <bt:String id="CP.ButtonLabel" DefaultValue="Citations"/>
       </bt:ShortStrings>
       <bt:LongStrings>

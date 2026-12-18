@@ -1031,7 +1031,7 @@
     else if (act === "exportJournals") exportJournals();
     else if (act === "importJournals") $("fileJournals").click();
     else if (act === "refreshAbbr") { setStatus("Looking up journal abbreviations\u2026"); fillAbbreviations(null, false).then(updateStatus).then(refocus); }
-    else if (act === "about") toast("Citation Panel " + VERSION + "\nCitation formatting: citeproc-js with CSL styles (citationstyles.org).\nThe library is stored inside this Word document.\nJournal abbreviations remembered: " + journalCount() + " journals (shared by all documents).", 7000);
+    else if (act === "about") toast("Citation Jedi " + VERSION + "\nCitation formatting: citeproc-js with CSL styles (citationstyles.org).\nThe library is stored inside this Word document.\nJournal abbreviations remembered: " + journalCount() + " journals (shared by all documents).", 7000);
   }
 
   function resetConvertItem() {
@@ -1177,7 +1177,7 @@
 
   function start(inWordHost) {
     S.inWord = inWordHost;
-    document.querySelector("h1").innerHTML = 'Citations <span class="ver">v' + VERSION + "</span>";
+    document.querySelector("h1").innerHTML = 'Citation Jedi <span class="ver">v' + VERSION + "</span>";
     wire();
     var load = S.inWord ? W.loadLibrary() : Promise.resolve(null);
     load.then(function (lib) {

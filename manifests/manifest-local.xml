@@ -6,13 +6,13 @@
            xmlns:ov="http://schemas.microsoft.com/office/taskpaneappversionoverrides"
            xsi:type="TaskPaneApp">
   <Id>dd73c334-1aa6-4530-b07b-24fd7b380f9c</Id>
-  <Version>0.3.0.0</Version>
+  <Version>0.6.0.0</Version>
   <ProviderName>Lab citation tools</ProviderName>
   <DefaultLocale>en-US</DefaultLocale>
-  <DisplayName DefaultValue="Citation Panel (LOCAL)"/>
+  <DisplayName DefaultValue="Citation Jedi (LOCAL)"/>
   <Description DefaultValue="Import references (PubMed, publishers, EndNote) and cite them in ACS, RSC or any CSL style."/>
-  <IconUrl DefaultValue="https://localhost:3000/assets/icon-32.png"/>
-  <HighResolutionIconUrl DefaultValue="https://localhost:3000/assets/icon-64.png"/>
+  <IconUrl DefaultValue="https://localhost:3000/assets/jedi-panel-32.png"/>
+  <HighResolutionIconUrl DefaultValue="https://localhost:3000/assets/jedi-panel-64.png"/>
   <SupportUrl DefaultValue="https://localhost:3000/"/>
   <Hosts>
     <Host Name="Document"/>
@@ -66,9 +66,9 @@
     </Hosts>
     <Resources>
       <bt:Images>
-        <bt:Image id="Icon.16" DefaultValue="https://localhost:3000/assets/icon-16.png"/>
-        <bt:Image id="Icon.32" DefaultValue="https://localhost:3000/assets/icon-32.png"/>
-        <bt:Image id="Icon.80" DefaultValue="https://localhost:3000/assets/icon-80.png"/>
+        <bt:Image id="Icon.16" DefaultValue="https://localhost:3000/assets/jedi-panel-16.png"/>
+        <bt:Image id="Icon.32" DefaultValue="https://localhost:3000/assets/jedi-panel-32.png"/>
+        <bt:Image id="Icon.80" DefaultValue="https://localhost:3000/assets/jedi-panel-80.png"/>
       </bt:Images>
       <bt:Urls>
         <bt:Url id="GetStarted.LearnMoreUrl" DefaultValue="https://localhost:3000/"/>
@@ -77,7 +77,7 @@
       </bt:Urls>
       <bt:ShortStrings>
         <bt:String id="GetStarted.Title" DefaultValue="Citation Panel (LOCAL) is ready"/>
-        <bt:String id="CP.GroupLabel" DefaultValue="Citation Panel (LOCAL)"/>
+        <bt:String id="CP.GroupLabel" DefaultValue="Citation Jedi (LOCAL)"/>
         <bt:String id="CP.ButtonLabel" DefaultValue="Citations (LOCAL)"/>
       </bt:ShortStrings>
       <bt:LongStrings>

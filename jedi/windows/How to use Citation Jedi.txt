@@ -1,0 +1,59 @@
+CITATION JEDI (Windows)
+=======================
+
+Collects the citation files you download (PubMed .nbib, publisher .ris, .bib, .enw,
+EndNote .xml) into a citation library for your project. Later, in Word, the
+Citation Panel brings that library into your document.
+
+Nothing to install. Keep this whole folder together (for example in Documents).
+
+
+START IT
+--------
+Double-click "Citation Jedi.cmd".
+(Optional, once: double-click "Make desktop shortcut.cmd" to get a desktop icon.)
+
+A small window opens. While it is open, it watches your Downloads folder.
+To stop, close the window. Nothing keeps running after that.
+
+The first time, Windows may warn that the file came from the internet.
+Choose "More info" -> "Run anyway".
+
+
+COLLECTING
+----------
+1. Download a citation file from PubMed or a publisher, as usual.
+2. Citation Jedi asks: "Add this to a citation library?"
+   - Pick a library from the list (the last one you used is already picked), or
+   - "Choose another library..." to pick an existing library file, or
+   - "Create a new library..." to choose a folder and a name for a new one.
+3. Click Add. Click "Don't add" to leave the file where it is.
+
+After adding, the downloaded file is moved into a "Citation records" folder next
+to the library, so Downloads stays clean. These are the original files from
+PubMed or the publisher; the library itself is the .json file.
+
+If a paper is already in the library (same DOI, PubMed ID, or same title and
+year), it is not added twice; any missing details are filled in.
+
+Files that were in Downloads before you started are left alone. To add them,
+use "Add files..." in the Citation Jedi window.
+
+If your browser saves downloads somewhere else, click "Change..." next to the
+folder name.
+
+
+IN WORD
+-------
+In the Citation Panel: ... menu -> Import library (.json) -> choose the library.
+You can import the same library again later: only the new papers are added.
+
+
+FILES IN THIS FOLDER
+--------------------
+Citation Jedi.cmd            starts Citation Jedi
+Make desktop shortcut.cmd    puts a Citation Jedi icon on your desktop
+files\                       the program (CitationJedi.ps1), the file reader
+                             shared with the Citation Panel (parsers.js,
+                             jedi-core.js) and the icon
+Settings (recent libraries) are kept in %APPDATA%\CitationJedi.

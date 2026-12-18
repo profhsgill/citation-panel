@@ -4,6 +4,7 @@ body { margin:0; font:13px "Segoe UI", system-ui, -apple-system, sans-serif; col
        display:flex; flex-direction:column; height:100vh; }
 header { padding:10px 12px 6px; border-bottom:1px solid var(--line); position:relative; }
 .title-row { display:flex; align-items:center; }
+.logo { width:18px; height:18px; margin-right:7px; }
 h1 { font-size:15px; margin:0; color:var(--accent); flex:1; }
 .status { font-size:11px; color:var(--muted); margin-top:2px; }
 .status.warn { color:var(--warn); }
