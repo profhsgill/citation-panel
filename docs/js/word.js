@@ -110,11 +110,14 @@
       var parent = sel.parentContentControlOrNullObject;
       parent.load("tag");
       return ctx.sync().then(function () {
+        if (!parent.isNullObject && parent.tag === BIB_TAG) {
+          throw new Error("the cursor is inside the bibliography. Click in the text where the citation should go");
+        }
         if (!parent.isNullObject && parent.tag && parent.tag.indexOf(CITE_PREFIX) === 0) {
-          var cur = lib.citations[parent.tag] || [];
-          ids.forEach(function (id) { if (cur.indexOf(id) < 0) cur.push(id); });
+          var cur = lib.citations[parent.tag] || [], added = 0;
+          ids.forEach(function (id) { if (cur.indexOf(id) < 0) { cur.push(id); added++; } });
           lib.citations[parent.tag] = cur;
-          return parent.tag;
+          return { mode: "merge", tag: parent.tag, added: added };
         }
         var tag = newTag();
         var range = sel.insertText("\u2026", "End");
@@ -126,7 +129,7 @@
         return ctx.sync().then(function () {
           cc.getRange("After").select();
           return ctx.sync();
-        }).then(function () { return tag; }, function () { return tag; });
+        }).then(function () { return { mode: "new", tag: tag }; }, function () { return { mode: "new", tag: tag }; });
       });
     });
   }

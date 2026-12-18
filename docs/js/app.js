@@ -2,7 +2,7 @@
 (function () {
   "use strict";
   var P = window.CPParsers, F = window.CPFormat, W = window.CPWord;
-  var VERSION = "0.3.0";
+  var VERSION = "0.3.1";
 
   var BUILTIN_STYLES = [
     { id: "american-chemical-society", name: "ACS", file: "csl/american-chemical-society.csl" },
@@ -237,14 +237,27 @@
 
   function selectedIds() { return Object.keys(S.selected).filter(function (id) { return S.selected[id] && S.lib.items[id]; }); }
 
+  function showError(prefix, e) {
+    var msg = prefix + ": " + (e && e.message ? e.message : e);
+    if (e && e.debugInfo && e.debugInfo.errorLocation) msg += " (" + e.debugInfo.errorLocation + ")";
+    setStatus(msg, true);
+    toast(msg, 10000);
+  }
+
   function insertCitation() {
     var ids = selectedIds();
-    if (!ids.length) return;
+    if (!ids.length) { toast("Tick one or more references first."); return; }
     if (!S.inWord) { toast("Preview mode: in Word this inserts a citation at the cursor."); return; }
-    W.insertCitation(S.lib, ids).then(function () {
+    setStatus("Inserting citation\u2026");
+    W.insertCitation(S.lib, ids).then(function (res) {
       S.selected = {};
-      return updateDocument(true);
-    }).then(function () { return W.resetCursorFormat(); }).catch(function (e) { toast("Could not insert the citation: " + e.message, 6000); });
+      return updateDocument(true).then(function () { return res; });
+    }).then(function (res) {
+      W.resetCursorFormat();
+      if (res.mode === "new") toast("Citation inserted.");
+      else if (res.added) toast("Added " + res.added + " reference" + (res.added > 1 ? "s" : "") + " to the citation at the cursor.");
+      else toast("Those references are already in the citation at the cursor.\nTo cite them elsewhere, click in the text outside the citation first.", 6000);
+    }).catch(function (e) { showError("Could not insert the citation", e); });
   }
 
   function insertBibliography() {
@@ -302,6 +315,7 @@
     }
     box.innerHTML = html;
     box.hidden = !html;
+    updateButtons();
   }
 
   function ctxAction(act, id) {
@@ -463,9 +477,11 @@
   }
 
   function updateButtons() {
-    var n = selectedIds().length, b = $("btnInsert");
-    b.disabled = !n;
-    b.textContent = n > 1 ? "Insert citation (" + n + ")" : "Insert citation";
+    var n = selectedIds().length, b = $("btnInsert"), k = S.ctx.kind;
+    b.disabled = !n || k === "bib";
+    b.title = k === "bib" ? "The cursor is in the bibliography. Click in the text where the citation should go." : "";
+    var label = k === "cite" ? "Add to this citation" : "Insert citation";
+    b.textContent = n > 1 ? label + " (" + n + ")" : label;
   }
 
   // ------------------------------------------------------- export / menu
