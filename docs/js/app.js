@@ -19,7 +19,8 @@
   };
 
   function emptyLibrary() {
-    return { version: 1, style: "american-chemical-society", items: {}, citations: {}, nextId: 1, customStyles: {} };
+    return { version: 1, style: "american-chemical-society", items: {}, citations: {}, nextId: 1, customStyles: {},
+             format: { link: true } };
   }
 
   function $(id) { return document.getElementById(id); }
@@ -124,6 +125,7 @@
       reportImport(res, files.length + " file" + (files.length > 1 ? "s" : ""));
       if (unreadable.length) setTimeout(function () { toast("No references found in: " + unreadable.join(", "), 5000); }, 3600);
       render(); save();
+      refocus();
       fillAbbreviations(res.ids, true);
     });
   }
@@ -167,6 +169,7 @@
       if (failed.length) setTimeout(function () { toast("Not found: " + failed.join(", "), 6000); }, 3600);
       $("idInput").value = "";
       render(); save(); updateStatus();
+      refocus();
     });
   }
 
@@ -245,6 +248,9 @@
     setStatus(n + " reference" + (n === 1 ? "" : "s") + " in this document's library \u00B7 " +
       S.citationCount + " citation" + (S.citationCount === 1 ? "" : "s") + " in the text");
   }
+
+  // After an action finishes, give the keyboard back to the document (no effect outside Word).
+  function refocus() { if (S.inWord) return W.focusDocument(); return Promise.resolve(); }
 
   function selectedIds() { return Object.keys(S.selected).filter(function (id) { return S.selected[id] && S.lib.items[id]; }); }
 
@@ -369,7 +375,7 @@
       S.ctx = { kind: "none" };
       save();
       applyScan({ order: [], citationCount: 0, hasBibliography: false, tags: [] });
-      render();
+      render(); refocus();
       toast(n ? "Done: citations and bibliography are now plain text. The references stay in the library." :
         "There were no citations to convert.", 6000);
     }).catch(function (e) { showError("Could not convert", e); });
@@ -479,11 +485,13 @@
     }
     S.editing = null;
     render(); save(); refreshIfCited([id]);
+    refocus();
   }
 
   function deleteRef(id) {
     if (S.confirmDelete !== id) { S.confirmDelete = id; render(); return; }
     S.confirmDelete = null;
+    refocus();
     var wasCited = !!S.cited[id];
     delete S.lib.items[id]; delete S.selected[id]; delete S.open[id];
     Object.keys(S.lib.citations).forEach(function (t) {
@@ -530,7 +538,37 @@
     return L.join("\r\n");
   }
 
+  // ------------------------------------------------------ format settings
+  function openFormat() {
+    var f = S.lib.format || {};
+    $("fLink").checked = f.link !== false;
+    $("fCiteFont").value = f.citeFont || "";
+    $("fCiteAuto").checked = !f.citeColor; $("fCiteColor").value = f.citeColor || "#000000";
+    $("fCiteBold").checked = !!f.citeBold; $("fCiteItalic").checked = !!f.citeItalic;
+    $("fBibFont").value = f.bibFont || "";
+    $("fBibSize").value = f.bibSize || "";
+    $("fBibAuto").checked = !f.bibColor; $("fBibColor").value = f.bibColor || "#000000";
+    $("fBibAfter").value = f.bibSpaceAfter == null ? "" : String(f.bibSpaceAfter);
+    $("fmt").hidden = false;
+    $("fmt").scrollIntoView({ block: "nearest" });
+  }
+
+  function applyFormat() {
+    S.lib.format = {
+      link: $("fLink").checked,
+      citeFont: $("fCiteFont").value, citeColor: $("fCiteAuto").checked ? "" : $("fCiteColor").value,
+      citeBold: $("fCiteBold").checked, citeItalic: $("fCiteItalic").checked,
+      bibFont: $("fBibFont").value, bibSize: $("fBibSize").value,
+      bibColor: $("fBibAuto").checked ? "" : $("fBibColor").value, bibSpaceAfter: $("fBibAfter").value
+    };
+    $("fmt").hidden = true;
+    save();
+    if (!S.inWord) { toast("Preview mode: format settings are applied inside Word."); return; }
+    updateDocument(true).then(function () { toast("Format applied."); return refocus(); });
+  }
+
   function menuAction(act) {
+    if (act === "format") { $("menu").hidden = true; resetConvertItem(); openFormat(); return; }
     if (act === "convertPlain") {
       if (!S.confirmConvert) {
         S.confirmConvert = true;
@@ -545,11 +583,13 @@
     if (act === "exportLib") {
       var out = { app: "citation-panel", version: 1, exported: new Date().toISOString(), items: S.lib.items };
       download("citation-library.json", JSON.stringify(out, null, 1), "application/json");
+      refocus();
     } else if (act === "importLib") $("fileLib").click();
     else if (act === "exportRis") {
       download("citation-library.ris", Object.keys(S.lib.items).map(function (id) { return toRIS(S.lib.items[id]); }).join("\r\n\r\n") + "\r\n", "application/x-research-info-systems");
+      refocus();
     } else if (act === "addStyle") $("fileCsl").click();
-    else if (act === "refreshAbbr") { setStatus("Looking up journal abbreviations\u2026"); fillAbbreviations(null, false).then(updateStatus); }
+    else if (act === "refreshAbbr") { setStatus("Looking up journal abbreviations\u2026"); fillAbbreviations(null, false).then(updateStatus).then(refocus); }
     else if (act === "about") toast("Citation Panel " + VERSION + "\nCitation formatting: citeproc-js with CSL styles (citationstyles.org).\nThe library is stored inside this Word document.", 7000);
   }
 
@@ -566,7 +606,7 @@
         var arr = Object.keys(items).map(function (k) { var c = JSON.parse(JSON.stringify(items[k])); delete c.id; return c; });
         var res = addItems(arr);
         reportImport(res, "Library");
-        render(); save();
+        render(); save(); refocus();
       } catch (e) { toast("That file is not a Citation Panel library (.json).", 5000); }
     });
   }
@@ -581,7 +621,7 @@
       S.lib.customStyles = S.lib.customStyles || {};
       S.lib.customStyles[id] = { name: title.length > 28 ? title.slice(0, 26) + "\u2026" : title, xml: xml };
       S.lib.style = id;
-      fillStyleMenu(); save(); updateDocument(true);
+      fillStyleMenu(); save(); updateDocument(true).then(refocus);
       toast("Added style: " + title);
     });
   }
@@ -596,7 +636,7 @@
     $("btnIdAdd").onclick = addByIds;
     $("idInput").onkeydown = function (e) { if (e.key === "Enter") addByIds(); };
     $("search").oninput = function (e) { S.query = e.target.value.trim(); render(); };
-    $("style").onchange = function (e) { S.lib.style = e.target.value; save(); updateDocument(true); };
+    $("style").onchange = function (e) { S.lib.style = e.target.value; save(); updateDocument(true).then(refocus); };
     $("btnInsert").onclick = insertCitation;
     $("btnBib").onclick = insertBibliography;
     $("btnUpdate").onclick = function () { updateDocument(false).then(W.focusDocument); };
@@ -605,6 +645,10 @@
     document.addEventListener("click", function (e) {
       if (!$("menu").contains(e.target) && e.target !== $("btnMenu")) { $("menu").hidden = true; resetConvertItem(); }
     });
+    $("fSave").onclick = applyFormat;
+    $("fCancel").onclick = function () { $("fmt").hidden = true; refocus(); };
+    $("fCiteColor").oninput = function () { $("fCiteAuto").checked = false; };
+    $("fBibColor").oninput = function () { $("fBibAuto").checked = false; };
     $("ctx").onclick = function (e) {
       var b = e.target.closest("[data-ctx]"); if (!b) return;
       ctxAction(b.getAttribute("data-ctx"), b.getAttribute("data-id"));
@@ -616,7 +660,7 @@
       var act = actEl && actEl.getAttribute("data-act");
       if (act === "open") { S.open[id] = !S.open[id]; if (!S.open[id] && S.editing === id) S.editing = null; render(); }
       else if (act === "edit") { S.editing = id; render(); }
-      else if (act === "cancelEdit") { S.editing = null; render(); }
+      else if (act === "cancelEdit") { S.editing = null; render(); refocus(); }
       else if (act === "saveEdit") saveEdit(id, refEl.querySelector(".edit"));
       else if (act === "delete") deleteRef(id);
       else if (act === "toggle") { S.selected[id] = !S.selected[id]; S.confirmDelete = null; render(); }

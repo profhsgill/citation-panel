@@ -3,7 +3,7 @@
 A citation side panel for Microsoft Word 365 (Windows and Mac), built as an Office Add-in.
 It replaces EndNote's Cite While You Write for numbered styles such as ACS and RSC.
 
-## What it does (version 0.3)
+## What it does (version 0.4)
 - **Import** .ris (publishers), .nbib (PubMed), .bib (BibTeX), .enw and EndNote .xml files:
   use *Import files* or drag files onto the panel. Duplicates (same DOI, PMID or title) are merged.
 - **Add by ID**: PubMed IDs and DOIs (looked up on PubMed / Crossref).
@@ -14,6 +14,10 @@ It replaces EndNote's Cite While You Write for numbered styles such as ACS and R
 - **Styles**: ACS and RSC built in; add any CSL style (.csl) from https://www.zotero.org/styles via the ... menu.
 - **Citation at cursor**: click inside a citation to remove one reference from it (✕), remove the whole citation,
   or jump to every place a reference is cited (*Where cited*). Also works from a bibliography entry.
+- **Links**: citation numbers link to their bibliography entry (Ctrl+Click; Alt+Left Arrow to go back).
+- **Format** (... menu): font and colour of citations, font/size/colour/spacing of the bibliography.
+  These change the Word styles *Citation Panel Citation* and *Citation Panel Bibliography*;
+  anything else can be changed in Word's Styles pane and survives Update.
 - **Convert citations to plain text** (... menu) for final versions.
 - **Library inside the document**: references are stored in the .docx itself (saved when you save the document).
   Use the ... menu to export/import the library (.json) or export it as RIS.

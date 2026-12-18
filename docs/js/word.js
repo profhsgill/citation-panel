@@ -12,6 +12,13 @@
   var NS = "urn:citation-panel:library:v1";
   var CITE_PREFIX = "cp-cite-";
   var BIB_TAG = "cp-bib";
+  var CITE_STYLE = "Citation Panel Citation";          // character style for citations (user can modify it in Word)
+  var BIB_STYLE = "Citation Panel Bibliography";       // paragraph style for bibliography entries
+  var BIB_STYLE_ID = "CPBibliography";
+
+  function supports(set, ver) {
+    try { return Office.context.requirements.isSetSupported(set, ver); } catch (e) { return false; }
+  }
 
   function inWord() {
     return typeof Office !== "undefined" && Office.context && Office.context.host === Office.HostType.Word;
@@ -66,9 +73,10 @@
   }
 
   // ------------------------------------------------------------- formatting
-  function applyRun(range, run) {
-    range.font.bold = !!run.bold;
-    range.font.italic = !!run.italic;
+  function applyRun(range, run, force) {
+    force = force || {};
+    range.font.bold = !!(run.bold || force.bold);
+    range.font.italic = !!(run.italic || force.italic);
     if (run.sub) range.font.subscript = true;
     else range.font.superscript = !!run.sup;
   }
@@ -84,20 +92,51 @@
       return x;
     }).join("");
   }
-  function bibliographyOoxml(entries) {
+  // entries: runs per entry; bookmarks: bookmark name per entry (or null)
+  function bibliographyOoxml(entries, bookmarks) {
     var paras = '<w:sdt><w:sdtPr><w:alias w:val="Bibliography"/><w:tag w:val="' + BIB_TAG + '"/>' +
-      '<w:lock w:val="contentLocked"/></w:sdtPr><w:sdtContent>' + entries.map(function (runs) {
-      return '<w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="567"/></w:tabs><w:ind w:left="567" w:hanging="567"/></w:pPr>' +
-        runs.map(runXml).join("") + "</w:p>";
+      '<w:lock w:val="contentLocked"/></w:sdtPr><w:sdtContent>' + entries.map(function (runs, i) {
+      var bm = bookmarks && bookmarks[i];
+      return '<w:p><w:pPr><w:pStyle w:val="' + BIB_STYLE_ID + '"/></w:pPr>' +
+        (bm ? '<w:bookmarkStart w:id="' + (90000 + i) + '" w:name="' + bm + '"/>' : "") +
+        runs.map(runXml).join("") +
+        (bm ? '<w:bookmarkEnd w:id="' + (90000 + i) + '"/>' : "") + "</w:p>";
     }).join("") + "</w:sdtContent></w:sdt>";
+    // The style travels with the bibliography. If the document already has it (perhaps modified
+    // by the user), Word keeps the document's version, so user changes survive every Update.
+    var styles = '<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' +
+      '<w:style w:type="paragraph" w:customStyle="1" w:styleId="' + BIB_STYLE_ID + '"><w:name w:val="' + BIB_STYLE + '"/>' +
+      '<w:basedOn w:val="Normal"/><w:qFormat/><w:pPr><w:tabs><w:tab w:val="left" w:pos="567"/></w:tabs>' +
+      '<w:ind w:left="567" w:hanging="567"/></w:pPr></w:style></w:styles>';
     return '<pkg:package xmlns:pkg="http://schemas.microsoft.com/office/2006/xmlPackage">' +
       '<pkg:part pkg:name="/_rels/.rels" pkg:contentType="application/vnd.openxmlformats-package.relationships+xml"><pkg:xmlData>' +
       '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
       '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>' +
       "</Relationships></pkg:xmlData></pkg:part>" +
+      '<pkg:part pkg:name="/word/_rels/document.xml.rels" pkg:contentType="application/vnd.openxmlformats-package.relationships+xml"><pkg:xmlData>' +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' +
+      "</Relationships></pkg:xmlData></pkg:part>" +
       '<pkg:part pkg:name="/word/document.xml" pkg:contentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"><pkg:xmlData>' +
       '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' + paras +
-      "</w:body></w:document></pkg:xmlData></pkg:part></pkg:package>";
+      "</w:body></w:document></pkg:xmlData></pkg:part>" +
+      '<pkg:part pkg:name="/word/styles.xml" pkg:contentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"><pkg:xmlData>' +
+      styles + "</pkg:xmlData></pkg:part></pkg:package>";
+  }
+
+  // Applies the panel's quick format settings to a Word style, but only the settings that changed
+  // since last time (recorded in "applied"), so changes made in Word's Styles pane are kept.
+  function setStyleFormat(style, want, applied, normal) {
+    if (!style || style.isNullObject) return;
+    ["font", "size", "color", "spaceAfter"].forEach(function (k) {
+      var w = want[k] == null ? "" : String(want[k]), had = applied[k] == null ? "" : String(applied[k]);
+      if (w === had) return;
+      if (k === "font") style.font.name = w || (normal ? normal.font.name : "Calibri");
+      if (k === "size") style.font.size = w ? parseFloat(w) : (normal ? normal.font.size : 11);
+      if (k === "color") style.font.color = w || "#000000";
+      if (k === "spaceAfter") style.paragraphFormat.spaceAfter = w ? parseFloat(w) : (normal ? normal.paragraphFormat.spaceAfter : 8);
+      applied[k] = w;
+    });
   }
 
   function newTag() { return CITE_PREFIX + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
@@ -151,26 +190,67 @@
 
   // Renumbers every citation and rebuilds the bibliography. Returns render info.
   function refreshDocument(lib, styleXml, localeXml) {
+    var fmt = lib.format || {};
+    var useStyles = supports("WordApi", "1.5");
     return Word.run(function (ctx) {
       var ccs = ctx.document.body.contentControls;
       ccs.load("items/tag");
+      var styles = null, citeStyle = null, normal = null;
+      if (useStyles) {
+        styles = ctx.document.getStyles();
+        citeStyle = styles.getByNameOrNullObject(CITE_STYLE);
+        var bibBefore = styles.getByNameOrNullObject(BIB_STYLE);
+        normal = styles.getByNameOrNullObject("Normal");
+        citeStyle.load("nameLocal");
+        bibBefore.load("nameLocal");
+        normal.load("font/name,font/size,paragraphFormat/spaceAfter");
+      }
       return ctx.sync().then(function () {
+        lib.formatApplied = lib.formatApplied || { cite: {}, bib: {} };
+        var applied = lib.formatApplied;
+        if (useStyles) {
+          if (citeStyle.isNullObject) { citeStyle = ctx.document.addStyle(CITE_STYLE, "Character"); applied.cite = {}; }
+          if (bibBefore.isNullObject) applied.bib = {};      // style will be (re)created with the bibliography
+          setStyleFormat(citeStyle, { font: fmt.citeFont, color: fmt.citeColor }, applied.cite, normal.isNullObject ? null : normal);
+        }
+
         var cites = ccs.items.filter(function (c) { return c.tag && c.tag.indexOf(CITE_PREFIX) === 0; });
         var bibs = ccs.items.filter(function (c) { return c.tag === BIB_TAG; });
         var clusters = cites.map(function (c) { return lib.citations[c.tag] || []; });
         var out = root.CPFormat.render(styleXml, localeXml, lib.items, clusters);
 
+        // bookmarks get a new generation number each update, so links never point at an old copy
+        var link = fmt.link !== false && bibs.length > 0 && out.bibliography.length > 0;
+        var gen = (lib.bibGen || 0) + 1;
+        lib.bibGen = gen;
+        function bm(id) { return "_CP" + gen + "_" + String(id).replace(/[^A-Za-z0-9]/g, ""); }
+        var force = { bold: !!fmt.citeBold, italic: !!fmt.citeItalic };
+
         cites.forEach(function (cc, i) {
           cc.cannotEdit = false;
-          var runs = out.citations[i];
-          runs.forEach(function (run, k) {
-            applyRun(cc.insertText(run.text, k === 0 ? "Replace" : "End"), run);
+          var pieces = [];
+          out.citations[i].forEach(function (run) {
+            if (link && out.numeric) {
+              run.text.split(/(\d+)/).forEach(function (t) {
+                if (t) pieces.push({ run: run, text: t, to: /^\d+$/.test(t) ? out.seqToId[parseInt(t, 10)] : null });
+              });
+            } else {
+              pieces.push({ run: run, text: run.text, to: link ? out.clusterIds[i][0] : null });
+            }
+          });
+          pieces.forEach(function (p, k) {
+            var r = cc.insertText(p.text, k === 0 ? "Replace" : "End");
+            if (p.to) r.hyperlink = "#" + bm(p.to);
+            if (useStyles) r.style = CITE_STYLE;        // replaces Word's blue "Hyperlink" look
+            else if (p.to) { r.font.underline = "None"; r.font.color = fmt.citeColor || "#000000"; }
+            applyRun(r, p.run, force);
           });
           cc.cannotEdit = true;
         });
 
-        var ooxml = bibliographyOoxml(out.bibliography.length ? out.bibliography
-          : [[{ text: "(No citations in this document yet.)" }]]);
+        var entries = out.bibliography.length ? out.bibliography : [[{ text: "(No citations in this document yet.)" }]];
+        var marks = out.bibliography.length ? out.entryIds.map(bm) : null;
+        var ooxml = bibliographyOoxml(entries, marks);
         bibs.forEach(function (cc) {
           cc.cannotEdit = false;
           cc.cannotDelete = false;
@@ -184,6 +264,16 @@
         Object.keys(lib.citations).forEach(function (t) { if (!live[t]) delete lib.citations[t]; });
 
         return ctx.sync().then(function () {
+          if (!useStyles || !bibs.length) return;
+          // the bibliography style now exists in the document: apply the quick format settings to it
+          var bibStyle = ctx.document.getStyles().getByNameOrNullObject(BIB_STYLE);
+          bibStyle.load("nameLocal");
+          return ctx.sync().then(function () {
+            setStyleFormat(bibStyle, { font: fmt.bibFont, size: fmt.bibSize, color: fmt.bibColor, spaceAfter: fmt.bibSpaceAfter },
+              lib.formatApplied.bib, normal.isNullObject ? null : normal);
+            return ctx.sync();
+          });
+        }).then(function () {
           return { order: out.order, citationCount: cites.length, hasBibliography: bibs.length > 0,
                    tags: cites.map(function (c) { return c.tag; }) };
         });
@@ -295,6 +385,6 @@
   }
 
   root.CPWord = { cursorContext: cursorContext, selectCitation: selectCitation, deleteCitation: deleteCitation,
-    convertToPlainText: convertToPlainText, inWord: inWord, loadLibrary: loadLibrary, saveLibrary: saveLibrary, scanCitations: scanCitations, resetCursorFormat: resetCursorFormat, focusDocument: focusDocument, _bibliographyOoxml: bibliographyOoxml,
+    convertToPlainText: convertToPlainText, inWord: inWord, loadLibrary: loadLibrary, saveLibrary: saveLibrary, scanCitations: scanCitations, resetCursorFormat: resetCursorFormat, focusDocument: focusDocument, _bibliographyOoxml: bibliographyOoxml, CITE_STYLE: CITE_STYLE, BIB_STYLE: BIB_STYLE,
     insertCitation: insertCitation, insertBibliography: insertBibliography, refreshDocument: refreshDocument };
 })(typeof window !== "undefined" ? window : globalThis);

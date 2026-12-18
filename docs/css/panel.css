@@ -65,3 +65,11 @@ footer { padding:8px 12px; border-top:1px solid var(--line); display:flex; gap:6
 .ctx-row button { padding:1px 6px; font-size:11px; }
 .ctx-row button.x { border:none; background:none; color:var(--warn); font-size:14px; padding:0 4px; }
 .menu button.danger { color:var(--warn); font-weight:600; }
+.fmt .chk { font-size:12px; display:inline-flex; align-items:center; gap:4px; margin-right:10px; }
+.fmt > .chk { display:flex; margin:2px 0 6px; }
+.fgrp { font-size:11px; text-transform:uppercase; letter-spacing:.03em; color:var(--muted); margin:8px 0 3px; }
+.frow { display:flex; align-items:center; gap:6px; margin:3px 0; font-size:12px; }
+.frow > span { width:72px; color:#444; }
+.frow select { max-width:none; flex:1; }
+.frow input[type=color] { width:36px; height:24px; padding:0; border:1px solid #c8c8c8; }
+.fnote { font-size:11px; color:var(--muted); margin:8px 0 6px; line-height:1.4; }

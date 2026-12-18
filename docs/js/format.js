@@ -25,12 +25,21 @@
       if (!valid.length) return [{ text: "[missing reference]" }];
       return htmlToRuns(engine.makeCitationCluster(valid.map(function (id) { return { id: id }; })));
     });
-    var bibliography = [];
+    var bibliography = [], entryIds = [];
     if (order.length) {
       var bib = engine.makeBibliography();
-      if (bib && bib[1]) bibliography = bib[1].map(htmlToRuns);
+      if (bib && bib[1]) {
+        bibliography = bib[1].map(htmlToRuns);
+        entryIds = (bib[0].entry_ids || []).map(function (e) { return e[0]; });
+      }
     }
-    return { citations: citations, bibliography: bibliography, order: order };
+    // citation number -> reference id (numeric styles), used to link each number to its entry
+    var seqToId = {};
+    order.forEach(function (id) { var r = engine.registry.registry[id]; if (r && r.seq) seqToId[r.seq] = id; });
+    var numeric = /citation-format="numeric"/.test(styleXml);
+    var clusterIds = clusters.map(function (ids) { return ids.filter(function (id) { return items[id]; }); });
+    return { citations: citations, bibliography: bibliography, order: order, entryIds: entryIds,
+             seqToId: seqToId, numeric: numeric, clusterIds: clusterIds };
   }
 
   // One-line plain-text preview of a reference for the panel list.
