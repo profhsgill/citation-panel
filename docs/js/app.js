@@ -2,7 +2,7 @@
 (function () {
   "use strict";
   var P = window.CPParsers, F = window.CPFormat, W = window.CPWord;
-  var VERSION = "0.2.1";
+  var VERSION = "0.2.2";
 
   var BUILTIN_STYLES = [
     { id: "american-chemical-society", name: "ACS", file: "csl/american-chemical-society.csl" },
@@ -491,6 +491,7 @@
 
   function start(inWordHost) {
     S.inWord = inWordHost;
+    document.querySelector("h1").innerHTML = 'Citations <span class="ver">v' + VERSION + "</span>";
     wire();
     var load = S.inWord ? W.loadLibrary() : Promise.resolve(null);
     load.then(function (lib) {

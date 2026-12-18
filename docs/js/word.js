@@ -85,10 +85,11 @@
     }).join("");
   }
   function bibliographyOoxml(entries) {
-    var paras = entries.map(function (runs) {
+    var paras = '<w:sdt><w:sdtPr><w:alias w:val="Bibliography"/><w:tag w:val="' + BIB_TAG + '"/>' +
+      '<w:lock w:val="contentLocked"/></w:sdtPr><w:sdtContent>' + entries.map(function (runs) {
       return '<w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="567"/></w:tabs><w:ind w:left="567" w:hanging="567"/></w:pPr>' +
         runs.map(runXml).join("") + "</w:p>";
-    }).join("");
+    }).join("") + "</w:sdtContent></w:sdt>";
     return '<pkg:package xmlns:pkg="http://schemas.microsoft.com/office/2006/xmlPackage">' +
       '<pkg:part pkg:name="/_rels/.rels" pkg:contentType="application/vnd.openxmlformats-package.relationships+xml"><pkg:xmlData>' +
       '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
@@ -138,11 +139,8 @@
       return ctx.sync().then(function () {
         var existing = ccs.items.filter(function (c) { return c.tag === BIB_TAG; });
         if (existing.length) { existing[0].select(); return ctx.sync().then(function () { return false; }); }
-        var para = ctx.document.getSelection().paragraphs.getLast().insertParagraph("Bibliography", "After");
-        var cc = para.insertContentControl();
-        cc.tag = BIB_TAG;
-        cc.title = "Bibliography";
-        cc.appearance = "BoundingBox";
+        ctx.document.getSelection().paragraphs.getLast().getRange("Whole")
+          .insertOoxml(bibliographyOoxml([[{ text: "Bibliography (updating\u2026)" }]]), "After");
         return ctx.sync().then(function () { return true; });
       });
     });
@@ -172,8 +170,9 @@
           : [[{ text: "(No citations in this document yet.)" }]]);
         bibs.forEach(function (cc) {
           cc.cannotEdit = false;
-          cc.insertOoxml(ooxml, "Replace");      // replaces the whole list in one step
-          cc.cannotEdit = true;
+          cc.cannotDelete = false;
+          cc.getRange("Whole").insertOoxml(ooxml, "Before");   // a complete new bibliography...
+          cc.delete(false);                                      // ...replaces the old one entirely
         });
 
         // forget citations that were deleted from the document

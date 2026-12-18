@@ -50,3 +50,4 @@ footer { padding:8px 12px; border-top:1px solid var(--line); display:flex; gap:6
 #toast { position:fixed; left:10px; right:10px; bottom:52px; background:#323130; color:#fff; padding:8px 10px; border-radius:3px;
          font-size:12px; opacity:0; transition:opacity .2s; pointer-events:none; white-space:pre-line; z-index:20; }
 #toast.show { opacity:.96; }
+.ver { font-size:11px; color:#999; font-weight:normal; margin-left:4px; }
