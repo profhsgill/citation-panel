@@ -5,7 +5,6 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Citation Panel</title>
 <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
-<link rel="stylesheet" href="css/panel.css?v=0.3.1">
 </head>
 <body>
 <header>
@@ -55,10 +54,28 @@
 <input id="fileLib" type="file" accept=".json" hidden>
 <input id="fileCsl" type="file" accept=".csl,.xml" hidden>
 
-<script src="lib/citeproc.js?v=0.3.1"></script>
-<script src="js/parsers.js?v=0.3.1"></script>
-<script src="js/format.js?v=0.3.1"></script>
-<script src="js/word.js?v=0.3.1"></script>
-<script src="js/app.js?v=0.3.1"></script>
+<!-- Loader: this page never needs to change. It asks for the current version (never cached)
+     and then loads that version's files, so Word always gets the newest panel. -->
+<script>
+(function () {
+  function load(v) {
+    var l = document.createElement("link");
+    l.rel = "stylesheet"; l.href = "css/panel.css?v=" + v; document.head.appendChild(l);
+    var files = ["lib/citeproc.js", "js/parsers.js", "js/format.js", "js/word.js", "js/app.js"];
+    (function next(i) {
+      if (i >= files.length) return;
+      var s = document.createElement("script");
+      s.src = files[i] + "?v=" + v;
+      s.onload = function () { next(i + 1); };
+      s.onerror = function () { document.getElementById("status").textContent = "Could not load " + files[i] + ". Check the internet connection."; };
+      document.body.appendChild(s);
+    })(0);
+  }
+  fetch("version.json?t=" + Date.now(), { cache: "no-store" })
+    .then(function (r) { return r.json(); })
+    .then(function (j) { window.CP_VERSION = j.version; load(j.version); })
+    .catch(function () { load(String(Date.now())); });
+})();
+</script>
 </body>
 </html>

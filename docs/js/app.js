@@ -2,7 +2,7 @@
 (function () {
   "use strict";
   var P = window.CPParsers, F = window.CPFormat, W = window.CPWord;
-  var VERSION = "0.3.1";
+  var VERSION = window.CP_VERSION || "dev";
 
   var BUILTIN_STYLES = [
     { id: "american-chemical-society", name: "ACS", file: "csl/american-chemical-society.csl" },
@@ -202,7 +202,18 @@
     return Promise.all([styleXml(S.lib.style), loadLocale()]).then(function (r) { return fn(r[0], r[1]); });
   }
 
+  var docQueue = Promise.resolve();
+  function queued(fn) {
+    var p = docQueue.then(fn, fn);
+    docQueue = p.catch(function () {});
+    return p;
+  }
+
   function updateDocument(quietly) {
+    return queued(function () { return refreshNow(quietly); });
+  }
+
+  function refreshNow(quietly) {
     if (!S.inWord) { if (!quietly) toast("Preview mode: open the panel inside Word to update citations."); return Promise.resolve(); }
     setStatus("Updating citations\u2026");
     return withStyle(function (sx, lx) { return W.refreshDocument(S.lib, sx, lx); }).then(function (info) {
@@ -210,7 +221,7 @@
       render(); save();
       if (!quietly) toast("Updated " + info.citationCount + " citation" + (info.citationCount === 1 ? "" : "s") +
         (info.hasBibliography ? " and the bibliography." : ". (No bibliography yet: use Bibliography to add one.)"));
-    }).catch(function (e) { setStatus("Update failed", true); toast("Update failed: " + e.message, 6000); });
+    }).catch(function (e) { showError("Update failed", e); });
   }
 
   function refreshIfCited(ids) {
@@ -249,9 +260,11 @@
     if (!ids.length) { toast("Tick one or more references first."); return; }
     if (!S.inWord) { toast("Preview mode: in Word this inserts a citation at the cursor."); return; }
     setStatus("Inserting citation\u2026");
-    W.insertCitation(S.lib, ids).then(function (res) {
-      S.selected = {};
-      return updateDocument(true).then(function () { return res; });
+    queued(function () {
+      return W.insertCitation(S.lib, ids).then(function (res) {
+        S.selected = {};
+        return refreshNow(true).then(function () { return res; });
+      });
     }).then(function (res) {
       W.resetCursorFormat();
       if (res.mode === "new") toast("Citation inserted.");
@@ -262,10 +275,12 @@
 
   function insertBibliography() {
     if (!S.inWord) { toast("Preview mode: in Word this inserts the reference list at the cursor."); return; }
-    W.insertBibliography().then(function (made) {
-      if (!made) toast("This document already has a bibliography (now selected). Use Update to refresh it.");
-      return updateDocument(true);
-    }).catch(function (e) { toast("Could not insert the bibliography: " + e.message, 6000); });
+    queued(function () {
+      return W.insertBibliography().then(function (made) {
+        if (!made) toast("This document already has a bibliography (now selected). Use Update to refresh it.");
+        return refreshNow(true);
+      });
+    }).catch(function (e) { showError("Could not insert the bibliography", e); });
   }
 
   // --------------------------------------------------- citation at the cursor
@@ -337,17 +352,19 @@
   }
 
   function removeWholeCitation(tag) {
-    W.deleteCitation(tag).then(function () {
-      delete S.lib.citations[tag];
-      S.ctx = { kind: "none" }; renderCtx();
-      return updateDocument(true);
+    queued(function () {
+      return W.deleteCitation(tag).then(function () {
+        delete S.lib.citations[tag];
+        S.ctx = { kind: "none" }; renderCtx();
+        return refreshNow(true);
+      });
     }).then(function () { toast("Citation removed. Numbers updated."); })
-      .catch(function (e) { toast("Could not remove the citation: " + e.message, 6000); });
+      .catch(function (e) { showError("Could not remove the citation", e); });
   }
 
   function convertPlain() {
     if (!S.inWord) { toast("Preview mode: open the panel inside Word."); return; }
-    W.convertToPlainText().then(function (n) {
+    queued(function () { return W.convertToPlainText(); }).then(function (n) {
       S.lib.citations = {};
       S.ctx = { kind: "none" };
       save();
@@ -355,7 +372,7 @@
       render();
       toast(n ? "Done: citations and bibliography are now plain text. The references stay in the library." :
         "There were no citations to convert.", 6000);
-    }).catch(function (e) { toast("Could not convert: " + e.message, 6000); });
+    }).catch(function (e) { showError("Could not convert", e); });
   }
 
   // ---------------------------------------------------------------- list
@@ -646,6 +663,8 @@
 
   if (typeof Office !== "undefined" && Office.onReady) {
     Office.onReady(function (info) { start(info.host === Office.HostType.Word); });
+  } else if (document.readyState !== "loading") {
+    start(false);
   } else {
     document.addEventListener("DOMContentLoaded", function () { start(false); });
   }
