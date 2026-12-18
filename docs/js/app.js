@@ -562,10 +562,6 @@
       });
     }).then(function (res) {
       W.resetCursorFormat().then(W.focusDocument);
-      if (res.debug) {   // temporary: what Word reported about the citations near the cursor
-        var st = $("status");
-        st.innerHTML = esc(st.textContent) + '<br><span class="dbg">insert: ' + esc(res.mode) + " \u00B7 " + esc(res.debug) + "</span>";
-      }
       if (res.mode === "new") toast("Citation inserted.");
       else if (res.added) toast("Added " + res.added + " reference" + (res.added > 1 ? "s" : "") + " to the citation next to the cursor.");
       else toast("Already in the citation at the cursor, so nothing changed.\nTo cite it again elsewhere, put the cursor somewhere else in the text first.", 6000);
@@ -708,6 +704,7 @@
         '<div class="ref-meta">' + esc(p.meta) + "</div></div>" +
         (S.cited[id] ? '<span class="badge" title="Cited in this document">[' + S.cited[id] + "]</span>" : "") +
         (it.type === "article-journal" && !it["container-title-short"] ? '<span class="badge warn" title="No journal abbreviation">abbr?</span>' : "") +
+        '<button class="expand" data-act="editNow" title="Edit">\u270E</button>' +
         '<button class="expand" data-act="open" title="Details">' + (S.open[id] ? "\u25B2" : "\u25BC") + "</button>" +
         "</div>" + (S.open[id] ? (S.editing === id ? editHtml(it) : detailsHtml(it)) : "") + "</div>";
     });
@@ -721,43 +718,10 @@
     return (arr || []).map(function (a) { return a.literal || (a.family + (a.given ? ", " + a.given : "")); }).join("; ");
   }
 
-  function abbrPromptHtml(it) {
-    var p = S.abbrPrompt;
-    if (!p || p.id !== it.id) return "";
-    return '<div class="abbr-prompt">PubMed\u2019s abbreviation for <i>' + esc(p.full) + "</i>: <b>" + esc(p.official) +
-      "</b><br>You typed: <b>" + esc(p.mine) + "</b>" +
-      '<div class="actions"><button class="link" data-act="abbrOfficial">Use PubMed\u2019s</button>' +
-      '<button class="link" data-act="abbrMine">Keep mine for this journal</button>' +
-      '<button class="link" data-act="abbrOnly">Only this reference</button></div></div>';
-  }
-
-  function chooseAbbr(choice) {
-    var p = S.abbrPrompt; if (!p) return;
-    var it = S.lib.items[p.id], changed = [p.id];
-    S.abbrPrompt = null;
-    if (!it) { render(); return; }
-    if (choice === "official") {
-      delete it.cpAbbrLocal;
-      it["container-title-short"] = p.official;
-      changed = changed.concat(applyJournalMemory());
-    } else if (choice === "mine") {
-      delete it.cpAbbrLocal;
-      setJournalAbbr(p.full, p.mine);
-      syncMemory();
-      changed = changed.concat(applyJournalMemory());
-      toast(p.full + ": \u201C" + p.mine + "\u201D will be used for all its references.");
-    } else {
-      it["container-title-short"] = p.mine;
-      it.cpAbbrLocal = true;
-      toast("Only this reference uses \u201C" + p.mine + "\u201D.");
-    }
-    render(); save(); renderJournals(); refreshIfCited(changed); refocus();
-  }
-
   function detailsHtml(it) {
     var y = ((it.issued || {})["date-parts"] || [[]])[0].join("-");
     var vol = [it.volume && "vol. " + it.volume, it.issue && "no. " + it.issue, it.page && "pp. " + it.page].filter(Boolean).join(", ");
-    return '<div class="details">' + abbrPromptHtml(it) +
+    return '<div class="details">' +
       "<div><b>Authors:</b> " + esc(names(it.author) || "\u2014") + "</div>" +
       (it.editor ? "<div><b>Editors:</b> " + esc(names(it.editor)) + "</div>" : "") +
       "<div><b>Journal/book:</b> " + esc(it["container-title"] || "\u2014") +
@@ -772,27 +736,77 @@
 
   function editHtml(it) {
     var y = ((it.issued || {})["date-parts"] || [[]])[0];
-    function field(label, name, value, area) {
-      return "<label>" + label + "</label>" + (area
-        ? '<textarea rows="3" data-f="' + name + '">' + esc(value) + "</textarea>"
-        : '<input type="text" data-f="' + name + '" value="' + esc(value) + '">');
+    function field(label, name, value, rows) {
+      return "<div><label>" + label + "</label>" + (rows
+        ? '<textarea rows="' + rows + '" data-f="' + name + '">' + esc(value) + "</textarea>"
+        : '<input type="text" data-f="' + name + '" value="' + esc(value) + '">') + "</div>";
     }
-    var typeSel = '<label>Type</label><select data-f="type">' + TYPES.map(function (t) {
+    var typeSel = '<div><label>Type</label><select data-f="type">' + TYPES.map(function (t) {
       return '<option value="' + t[0] + '"' + (t[0] === it.type ? " selected" : "") + ">" + t[1] + "</option>";
-    }).join("") + "</select>";
-    return '<div class="details edit">' + typeSel +
-      field("Title", "title", it.title || "", true) +
+    }).join("") + "</select></div>";
+    var buttons = '<button class="primary small" data-act="saveEdit" title="Ctrl+Enter">Save</button>' +
+      '<button class="small" data-act="cancelEdit" title="Esc">Cancel</button>';
+    return '<div class="details edit">' +
+      '<div class="edit-bar"><b>Edit reference</b><span class="sp"></span>' + buttons + "</div>" +
+      field("Title", "title", it.title || "", 2) +
       field("Authors (one per line: Family, Given)", "author", (it.author || []).map(function (a) {
         return a.literal ? "#" + a.literal : a.family + (a.given ? ", " + a.given : "");
-      }).join("\n"), true) +
+      }).join("\n"), 3) +
       field("Journal / book title", "container-title", it["container-title"] || "") +
       field("Journal abbreviation (e.g. J. Am. Chem. Soc.)", "container-title-short", it["container-title-short"] || "") +
-      field("Year", "year", y[0] || "") + field("Month (1-12, optional)", "month", y[1] || "") +
-      field("Volume", "volume", it.volume || "") + field("Issue", "issue", it.issue || "") +
-      field("Pages / article number", "page", it.page || "") + field("DOI", "DOI", it.DOI || "") +
-      field("Publisher", "publisher", it.publisher || "") + field("URL", "URL", it.URL || "") +
-      '<div class="actions"><button class="link" data-act="saveEdit">Save</button>' +
-      '<button class="link" data-act="cancelEdit">Cancel</button></div></div>';
+      '<div class="abbr-hint" hidden></div>' +
+      '<div class="edit-grid">' +
+        field("Year", "year", y[0] || "") + field("Month (1-12)", "month", y[1] || "") +
+        field("Volume", "volume", it.volume || "") + field("Issue", "issue", it.issue || "") +
+        field("Pages / article no.", "page", it.page || "") + field("DOI", "DOI", it.DOI || "") +
+      "</div>" +
+      '<details class="more"><summary>More fields</summary>' + typeSel +
+        field("Publisher", "publisher", it.publisher || "") + field("URL", "URL", it.URL || "") + "</details>" +
+      '<div class="edit-foot">' + buttons + "</div></div>";
+  }
+
+  // Live check of the abbreviation while you type: compare with PubMed's, ask where it applies.
+  function updateAbbrHint(box, id) {
+    var it = S.lib.items[id], hint = box.querySelector(".abbr-hint");
+    if (!it || !hint) return;
+    var full = box.querySelector('[data-f="container-title"]').value.trim();
+    var val = box.querySelector('[data-f="container-title-short"]').value.trim();
+    var e = mem()[jkey(full)], official = e && e.official;
+    var original = it["container-title-short"] || "";
+    var prev = hint.querySelector('input[name="abbrScope"]:checked');
+    var kept = prev && hint.getAttribute("data-touched") ? prev.value : null;
+    var changed = val !== original, local = !!it.cpAbbrLocal;
+    var show = val && JOURNAL_TYPES.test(box.querySelector('[data-f="type"]').value) &&
+      (changed || local || (official && val !== official));
+    if (!show) { hint.hidden = true; hint.innerHTML = ""; return; }
+    var html = "", scope;
+    if (official && val === official) {
+      html = "Matches PubMed\u2019s abbreviation. All references from this journal will use it.";
+    } else {
+      scope = kept || (local && !changed ? "only" : official ? "only" : "all");
+      html = (official
+        ? 'PubMed: <b>' + esc(official) + '</b> <button class="link" data-act="useOfficial">Use it</button><br>'
+        : "") +
+        'Apply to: <label><input type="radio" name="abbrScope" value="all"' + (scope === "all" ? " checked" : "") +
+        "> all references from this journal</label>" +
+        '<label><input type="radio" name="abbrScope" value="only"' + (scope === "only" ? " checked" : "") +
+        "> only this reference</label>";
+    }
+    hint.innerHTML = html;
+    if (kept) hint.setAttribute("data-touched", "1");
+    hint.hidden = false;
+  }
+
+  function openEditor(id) {
+    S.open[id] = true; S.editing = id; S.confirmDelete = null;
+    render();
+    var box = document.querySelector('.ref[data-id="' + id + '"] .edit');
+    if (box) {
+      box.parentNode.scrollIntoView({ block: "start" });
+      updateAbbrHint(box, id);
+      var t = box.querySelector('[data-f="title"]');
+      if (t) t.focus();
+    }
   }
 
   function saveEdit(id, box) {
@@ -811,11 +825,11 @@
       it.issued = { "date-parts": [parts] };
     }
     var also = [], newShort = it["container-title-short"] || "";
+    var scopeEl = box.querySelector('input[name="abbrScope"]:checked'), scope = scopeEl ? scopeEl.value : "all";
     if (newShort !== oldShort && newShort && it["container-title"] && JOURNAL_TYPES.test(it.type)) {
-      var je = mem()[jkey(it["container-title"])];
-      if (je && je.official && newShort !== je.official) {
-        it["container-title-short"] = oldShort || je.short;      // unchanged until you choose
-        S.abbrPrompt = { id: id, mine: newShort, official: je.official, full: it["container-title"] };
+      if (scope === "only") {
+        it.cpAbbrLocal = true;
+        toast("Only this reference uses \u201C" + newShort + "\u201D.");
       } else {
         delete it.cpAbbrLocal;
         setJournalAbbr(it["container-title"], newShort);
@@ -826,9 +840,8 @@
     }
     also = also.concat(learnAll());
     S.editing = null;
-    if (S.abbrPrompt) S.open[id] = true;
     render(); save(); refreshIfCited([id].concat(also));
-    if (!S.abbrPrompt) refocus();
+    refocus();
   }
 
   function deleteRef(id) {
@@ -1019,15 +1032,35 @@
       var id = refEl.getAttribute("data-id"), actEl = e.target.closest("[data-act]");
       var act = actEl && actEl.getAttribute("data-act");
       if (act === "open") { S.open[id] = !S.open[id]; if (!S.open[id] && S.editing === id) S.editing = null; render(); }
-      else if (act === "edit") { S.editing = id; render(); }
+      else if (act === "edit") openEditor(id);
       else if (act === "cancelEdit") { S.editing = null; render(); refocus(); }
       else if (act === "saveEdit") saveEdit(id, refEl.querySelector(".edit"));
       else if (act === "delete") deleteRef(id);
-      else if (act === "abbrOfficial") chooseAbbr("official");
-      else if (act === "abbrMine") chooseAbbr("mine");
-      else if (act === "abbrOnly") chooseAbbr("only");
+      else if (act === "editNow") openEditor(id);
+      else if (act === "useOfficial") {
+        var bx = refEl.querySelector(".edit"), je = mem()[jkey(bx.querySelector('[data-f="container-title"]').value.trim())];
+        if (je && je.official) { bx.querySelector('[data-f="container-title-short"]').value = je.official; updateAbbrHint(bx, id); }
+      }
       else if (act === "toggle") { S.selected[id] = !S.selected[id]; S.confirmDelete = null; render(); }
     };
+    $("list").addEventListener("input", function (e) {
+      var f = e.target.getAttribute && e.target.getAttribute("data-f");
+      if (f !== "container-title-short" && f !== "container-title") return;
+      var refEl = e.target.closest(".ref");
+      updateAbbrHint(refEl.querySelector(".edit"), refEl.getAttribute("data-id"));
+    });
+    $("list").addEventListener("change", function (e) {
+      if (e.target.name === "abbrScope") e.target.closest(".abbr-hint").setAttribute("data-touched", "1");
+      if (e.target.getAttribute("data-f") === "type") {
+        var refEl = e.target.closest(".ref"); updateAbbrHint(refEl.querySelector(".edit"), refEl.getAttribute("data-id"));
+      }
+    });
+    $("list").addEventListener("keydown", function (e) {
+      var box = e.target.closest && e.target.closest(".edit"); if (!box) return;
+      var id = box.closest(".ref").getAttribute("data-id");
+      if (e.key === "Escape") { e.preventDefault(); S.editing = null; render(); refocus(); }
+      else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); saveEdit(id, box); }
+    });
     $("list").ondblclick = function (e) {
       var head = e.target.closest(".ref-head"); if (!head) return;
       var id = head.parentNode.getAttribute("data-id");
