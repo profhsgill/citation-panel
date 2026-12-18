@@ -192,6 +192,7 @@
   function refreshDocument(lib, styleXml, localeXml) {
     var fmt = lib.format || {};
     var useStyles = supports("WordApi", "1.5");
+    var warning = "";
     return Word.run(function (ctx) {
       var ccs = ctx.document.body.contentControls;
       ccs.load("items/tag");
@@ -210,7 +211,14 @@
         var applied = lib.formatApplied;
         if (useStyles) {
           if (citeStyle.isNullObject) { citeStyle = ctx.document.addStyle(CITE_STYLE, "Character"); applied.cite = {}; }
-          if (bibBefore.isNullObject) applied.bib = {};      // style will be (re)created with the bibliography
+          if (bibBefore.isNullObject) {
+            applied.bib = {};
+            // Create the bibliography style if the document does not have it. (Word does not always take
+            // the style sent along with the reference list.) Hanging indent of 1 cm, like before.
+            var nbs = ctx.document.addStyle(BIB_STYLE, "Paragraph");
+            nbs.paragraphFormat.leftIndent = 28.35;
+            nbs.paragraphFormat.firstLineIndent = -28.35;
+          }
           setStyleFormat(citeStyle, { font: fmt.citeFont, color: fmt.citeColor }, applied.cite, normal.isNullObject ? null : normal);
         }
 
@@ -275,10 +283,16 @@
           }).then(function () {
             nb.items.forEach(function (c) {
               c.cannotEdit = false;
-              c.paragraphs.items.forEach(function (p) { p.style = BIB_STYLE; });
+              c.paragraphs.items.forEach(function (p) {
+                if (useStyles) p.style = BIB_STYLE;
+                else { p.leftIndent = 28.35; p.firstLineIndent = -28.35; }   // older Word: indent directly
+              });
               c.cannotEdit = true;
             });
             return ctx.sync();
+          }).catch(function (e) {
+            // the reference list is already updated; a styling problem must not stop the update
+            warning = "The reference list was updated, but its style could not be applied (" + e.message + ").";
           });
         }).then(function () {
           if (!useStyles || !bibs.length) return;
@@ -293,7 +307,7 @@
           });
         }).then(function () {
           return { order: out.order, citationCount: cites.length, hasBibliography: bibs.length > 0,
-                   tags: cites.map(function (c) { return c.tag; }) };
+                   tags: cites.map(function (c) { return c.tag; }), warning: warning };
         });
       });
     });

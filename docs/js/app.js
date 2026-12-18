@@ -510,6 +510,7 @@
     return withStyle(function (sx, lx) { return W.refreshDocument(S.lib, sx, lx); }).then(function (info) {
       applyScan(info);
       render(); save();
+      if (info.warning) toast(info.warning, 8000);
       if (!quietly) toast("Updated " + info.citationCount + " citation" + (info.citationCount === 1 ? "" : "s") +
         (info.hasBibliography ? " and the bibliography." : ". (No bibliography yet: use Bibliography to add one.)"));
     }).catch(function (e) { showError("Update failed", e); });
