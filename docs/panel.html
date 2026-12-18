@@ -7,16 +7,23 @@
   </div>
   <div id="status" class="status">Loading&hellip;</div>
   <div id="menu" class="menu" hidden>
+    <div class="mhd">Library</div>
     <button data-act="exportLib">Export library (.json)</button>
     <button data-act="importLib">Import library (.json)</button>
     <button data-act="exportRis">Export library as RIS</button>
-    <button data-act="format">Citation &amp; bibliography format&hellip;</button>
-    <button data-act="journals">Journal abbreviations&hellip;</button>
+    <div class="msep"></div>
+    <div class="mhd">Journal abbreviations</div>
+    <button data-act="journals">Edit journal abbreviations&hellip;</button>
     <button data-act="exportJournals">Export journal abbreviations&hellip;</button>
     <button data-act="importJournals">Import journal abbreviations&hellip;</button>
+    <button data-act="refreshAbbr">Fill missing abbreviations</button>
+    <div class="msep"></div>
+    <div class="mhd">Style</div>
+    <button data-act="format">Format citations and bibliography&hellip;</button>
     <button data-act="addStyle">Add citation style (.csl)&hellip;</button>
-    <button data-act="convertPlain" id="mConvert">Convert citations to plain text&hellip;</button>
-    <button data-act="refreshAbbr">Fill missing journal abbreviations</button>
+    <div class="msep"></div>
+    <button data-act="convertPlain" id="mConvert" class="danger">Convert citations to plain text&hellip;</button>
+    <div class="msep"></div>
     <button data-act="about">About</button>
   </div>
 </header>

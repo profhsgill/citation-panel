@@ -1011,7 +1011,7 @@
       if (!S.confirmConvert) {
         S.confirmConvert = true;
         $("mConvert").textContent = "Click again: citations become ordinary text and can no longer be updated (save a copy first)";
-        $("mConvert").className = "danger";
+        $("mConvert").className = "danger confirm";
         return;
       }
       resetConvertItem(); $("menu").hidden = true; convertPlain(); return;
@@ -1037,7 +1037,7 @@
   function resetConvertItem() {
     S.confirmConvert = false;
     $("mConvert").textContent = "Convert citations to plain text\u2026";
-    $("mConvert").className = "";
+    $("mConvert").className = "danger";
   }
 
   function importLibrary(file) {

@@ -8,7 +8,7 @@ It replaces EndNote's Cite While You Write for numbered styles such as ACS and R
   use *Import files* or drag files onto the panel. Duplicates (same DOI, PMID or title) are merged.
 - **Journal names**: full names are stored properly capitalized (PubMed's lower-case names and
   ' : subtitle' / '(place)' extras are cleaned). The style decides whether the full name or the abbreviation is printed.
-  *Journal abbreviations* (... menu): one entry per journal, shared by all documents on this computer and copied
+  *Edit journal abbreviations* (... menu): one entry per journal, shared by all documents on this computer and copied
   into every document. PubMed's official abbreviation is looked up online once per journal (by ISSN, else title)
   and stored; .nbib files already carry it. When you edit a reference (pencil button), a different abbreviation
   shows PubMed's next to it and asks whether it applies to all references from the journal or only this one. Your most recent decision wins in every document.
