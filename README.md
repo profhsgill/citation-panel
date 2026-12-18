@@ -3,7 +3,7 @@
 A citation side panel for Microsoft Word 365 (Windows and Mac), built as an Office Add-in.
 It replaces EndNote's Cite While You Write for numbered styles such as ACS and RSC.
 
-## What it does (version 0.5.4)
+## What it does (version 0.5.5)
 - **Import** .ris (publishers), .nbib (PubMed), .bib (BibTeX), .enw and EndNote .xml files:
   use *Import files* or drag files onto the panel. Duplicates (same DOI, PMID or title) are merged.
 - **Journal names**: full names are stored properly capitalized (PubMed's lower-case names and
@@ -26,6 +26,9 @@ It replaces EndNote's Cite While You Write for numbered styles such as ACS and R
   These change the Word styles *Citation Panel Citation* and *Citation Panel Bibliography*;
   anything else can be changed in Word's Styles pane and survives Update.
 - **Convert citations to plain text** (... menu) for final versions.
+- **Editing** (pencil button): the form shows the fields of the reference type (journal, web page, book, chapter,
+  report...). Web pages have Website name, URL and *Accessed on* (with a Today button). Save, Cancel or Esc close it.
+  For web pages and reports, an author line without a comma is an organisation (e.g. World Health Organization).
 - **Library inside the document**: references are stored in the .docx itself (saved when you save the document).
   Use the ... menu to export/import the library (.json) or export it as RIS.
 

@@ -720,55 +720,112 @@
 
   function detailsHtml(it) {
     var y = ((it.issued || {})["date-parts"] || [[]])[0].join("-");
-    var vol = [it.volume && "vol. " + it.volume, it.issue && "no. " + it.issue, it.page && "pp. " + it.page].filter(Boolean).join(", ");
+    var web = /^(webpage|post|post-weblog)$/.test(it.type);
+    var vol = web ? "" : [it.volume && "vol. " + it.volume, it.issue && "no. " + it.issue, it.page && "pp. " + it.page].filter(Boolean).join(", ");
     return '<div class="details">' +
       "<div><b>Authors:</b> " + esc(names(it.author) || "\u2014") + "</div>" +
       (it.editor ? "<div><b>Editors:</b> " + esc(names(it.editor)) + "</div>" : "") +
-      "<div><b>Journal/book:</b> " + esc(it["container-title"] || "\u2014") +
-      (it["container-title-short"] ? " (" + esc(it["container-title-short"]) + (it.cpAbbrLocal ? ", this reference only" : "") + ")" : "") + "</div>" +
+      "<div><b>" + (/^(webpage|post|post-weblog)$/.test(it.type) ? "Website" : "Journal/book") + ":</b> " + esc(it["container-title"] || "\u2014") +
+      (it["container-title-short"] && !web ? " (" + esc(it["container-title-short"]) + (it.cpAbbrLocal ? ", this reference only" : "") + ")" : "") + "</div>" +
       "<div><b>Date:</b> " + esc(y || "\u2014") + (vol ? " \u00B7 " + esc(vol) : "") + "</div>" +
       (it.DOI ? '<div><b>DOI:</b> ' + esc(it.DOI) + "</div>" : "") +
+      (it.URL ? '<div class="url"><b>URL:</b> ' + esc(it.URL) + "</div>" : "") +
+      (it.accessed ? "<div><b>Accessed:</b> " + esc(fieldValue(it, "accessed")) + "</div>" : "") +
       (it.PMID ? "<div><b>PMID:</b> " + esc(it.PMID) + (it.PMCID ? " \u00B7 " + esc(it.PMCID) : "") + "</div>" : "") +
       (it.abstract ? '<div class="abs">' + esc(it.abstract) + "</div>" : "") +
       '<div class="actions"><button class="link" data-act="edit">Edit</button>' +
       '<button class="link danger" data-act="delete">' + (S.confirmDelete === it.id ? "Click again to delete" : "Delete") + "</button></div></div>";
   }
 
-  function editHtml(it) {
-    var y = ((it.issued || {})["date-parts"] || [[]])[0];
-    function field(label, name, value, rows) {
-      return "<div><label>" + label + "</label>" + (rows
-        ? '<textarea rows="' + rows + '" data-f="' + name + '">' + esc(value) + "</textarea>"
-        : '<input type="text" data-f="' + name + '" value="' + esc(value) + '">') + "</div>";
+  // Which fields the edit form shows for each type of reference (label, field, half = side by side).
+  function formFields(type) {
+    var J = /^article-(journal|magazine|newspaper)$/.test(type), W = /^(webpage|post|post-weblog)$/.test(type);
+    if (J) return { main: [["Journal", "container-title"], ["Journal abbreviation (e.g. J. Am. Chem. Soc.)", "container-title-short"], ["#hint"],
+        ["Year", "year", 1], ["Month (1-12)", "month", 1], ["Volume", "volume", 1], ["Issue", "issue", 1],
+        ["Pages / article no.", "page", 1], ["DOI", "DOI", 1]],
+      more: [["Publisher", "publisher"], ["URL", "URL"]] };
+    if (W) return { main: [["Website name (e.g. WHO)", "container-title"], ["URL", "URL"],
+        ["Accessed on", "accessed", 1], ["Published (year)", "year", 1]],
+      more: [["Published (month 1-12)", "month"], ["DOI", "DOI"]] };
+    if (type === "book") return { main: [["Editors (one per line: Family, Given)", "editor", 0, 2],
+        ["Publisher", "publisher", 1], ["Place", "publisher-place", 1], ["Year", "year", 1], ["Edition", "edition", 1],
+        ["ISBN", "ISBN", 1], ["DOI", "DOI", 1]],
+      more: [["URL", "URL"]] };
+    if (type === "chapter" || type === "paper-conference") return { main: [
+        [type === "chapter" ? "Book title" : "Conference / proceedings title", "container-title"],
+        ["Editors (one per line: Family, Given)", "editor", 0, 2],
+        ["Publisher", "publisher", 1], ["Place", "publisher-place", 1], ["Year", "year", 1], ["Pages", "page", 1],
+        ["DOI", "DOI", 1], ["ISBN", "ISBN", 1]],
+      more: [["URL", "URL"]] };
+    if (type === "report" || type === "thesis") return { main: [
+        [type === "thesis" ? "University" : "Institution", "publisher", 1], ["Place", "publisher-place", 1],
+        ["Year", "year", 1], ["Month (1-12)", "month", 1],
+        [type === "thesis" ? "Thesis type (e.g. PhD thesis)" : "Report number", type === "thesis" ? "genre" : "number", 1], ["DOI", "DOI", 1],
+        ["URL", "URL"]],
+      more: [] };
+    return { main: [["Year", "year", 1], ["Month (1-12)", "month", 1], ["Publisher", "publisher", 1], ["DOI", "DOI", 1], ["URL", "URL"]],
+      more: [["Journal / book / website", "container-title"]] };
+  }
+
+  function fieldValue(src, f) {
+    var d = ((src.issued || {})["date-parts"] || [[]])[0];
+    if (f === "year") return d[0] || "";
+    if (f === "month") return d[1] || "";
+    if (f === "accessed") {
+      var x = ((src.accessed || {})["date-parts"] || [[]])[0];
+      return x[0] && x[1] && x[2] ? x[0] + "-" + ("0" + x[1]).slice(-2) + "-" + ("0" + x[2]).slice(-2) : "";
     }
+    if (f === "author" || f === "editor") return (src[f] || []).map(function (a) {
+      return a.literal ? a.literal : a.family + (a.given ? ", " + a.given : "");
+    }).join("\n");
+    return src[f] || "";
+  }
+
+  function editHtml(it) {
+    var draft = S.editDraft && S.editDraft[it.id];          // values typed before switching type
+    var type = draft ? draft.type : it.type;
+    function val(f) { return draft && f in draft ? draft[f] : fieldValue(it, f); }
+    function field(label, f, rows) {
+      if (f === "accessed")
+        return "<div><label>" + label + ' <button class="link" data-act="accessedToday">today</button></label>' +
+          '<input type="date" data-f="accessed" value="' + esc(val(f)) + '"></div>';
+      return "<div><label>" + label + "</label>" + (rows
+        ? '<textarea rows="' + rows + '" data-f="' + f + '">' + esc(val(f)) + "</textarea>"
+        : '<input type="text" data-f="' + f + '" value="' + esc(val(f)) + '">') + "</div>";
+    }
+    function list(defs) {
+      var html = "", half = "";
+      defs.forEach(function (d) {
+        if (d[0] === "#hint") { html += half ? '<div class="edit-grid">' + half + "</div>" : ""; half = ""; html += '<div class="abbr-hint" hidden></div>'; return; }
+        var h = field(d[0], d[1], d[3]);
+        if (d[2]) { half += h; return; }
+        if (half) { html += '<div class="edit-grid">' + half + "</div>"; half = ""; }
+        html += h;
+      });
+      if (half) html += '<div class="edit-grid">' + half + "</div>";
+      return html;
+    }
+    var spec = formFields(type);
     var typeSel = '<div><label>Type</label><select data-f="type">' + TYPES.map(function (t) {
-      return '<option value="' + t[0] + '"' + (t[0] === it.type ? " selected" : "") + ">" + t[1] + "</option>";
+      return '<option value="' + t[0] + '"' + (t[0] === type ? " selected" : "") + ">" + t[1] + "</option>";
     }).join("") + "</select></div>";
     var buttons = '<button class="primary small" data-act="saveEdit" title="Ctrl+Enter">Save</button>' +
       '<button class="small" data-act="cancelEdit" title="Esc">Cancel</button>';
+    var authorLabel = /^(webpage|post|post-weblog|report)$/.test(type)
+      ? "Authors (one per line: Family, Given \u2014 or an organisation, e.g. World Health Organization)"
+      : "Authors (one per line: Family, Given)";
     return '<div class="details edit">' +
       '<div class="edit-bar"><b>Edit reference</b><span class="sp"></span>' + buttons + "</div>" +
-      field("Title", "title", it.title || "", 2) +
-      field("Authors (one per line: Family, Given)", "author", (it.author || []).map(function (a) {
-        return a.literal ? "#" + a.literal : a.family + (a.given ? ", " + a.given : "");
-      }).join("\n"), 3) +
-      field("Journal / book title", "container-title", it["container-title"] || "") +
-      field("Journal abbreviation (e.g. J. Am. Chem. Soc.)", "container-title-short", it["container-title-short"] || "") +
-      '<div class="abbr-hint" hidden></div>' +
-      '<div class="edit-grid">' +
-        field("Year", "year", y[0] || "") + field("Month (1-12)", "month", y[1] || "") +
-        field("Volume", "volume", it.volume || "") + field("Issue", "issue", it.issue || "") +
-        field("Pages / article no.", "page", it.page || "") + field("DOI", "DOI", it.DOI || "") +
-      "</div>" +
-      '<details class="more"><summary>More fields</summary>' + typeSel +
-        field("Publisher", "publisher", it.publisher || "") + field("URL", "URL", it.URL || "") + "</details>" +
+      typeSel + field("Title", "title", 2) + field(authorLabel, "author", 3) +
+      list(spec.main) +
+      (spec.more.length ? '<details class="more"><summary>More fields</summary>' + list(spec.more) + "</details>" : "") +
       '<div class="edit-foot">' + buttons + "</div></div>";
   }
 
   // Live check of the abbreviation while you type: compare with PubMed's, ask where it applies.
   function updateAbbrHint(box, id) {
-    var it = S.lib.items[id], hint = box.querySelector(".abbr-hint");
-    if (!it || !hint) return;
+    var it = S.lib.items[id], hint = box && box.querySelector(".abbr-hint");
+    if (!it || !hint || !box.querySelector('[data-f="container-title-short"]')) return;
     var full = box.querySelector('[data-f="container-title"]').value.trim();
     var val = box.querySelector('[data-f="container-title-short"]').value.trim();
     var e = mem()[jkey(full)], official = e && e.official;
@@ -812,21 +869,45 @@
   function saveEdit(id, box) {
     var it = S.lib.items[id], v = {}, oldShort = it["container-title-short"] || "";
     box.querySelectorAll("[data-f]").forEach(function (el) { v[el.getAttribute("data-f")] = el.value.trim(); });
+    if (S.editDraft) delete S.editDraft[id];
     it.type = v.type;
-    ["title", "container-title", "container-title-short", "volume", "issue", "page", "publisher", "URL"].forEach(function (k) {
+    // only fields that are in the form are changed; fields hidden for this type keep their values
+    ["title", "container-title", "container-title-short", "volume", "issue", "page", "publisher", "publisher-place",
+     "URL", "edition", "ISBN", "genre", "number"].forEach(function (k) {
+      if (!(k in v)) return;
       if (v[k]) it[k] = v[k]; else delete it[k];
     });
-    if (v.DOI) it.DOI = P.cleanDOI(v.DOI) || v.DOI; else delete it.DOI;
-    var authors = v.author.split("\n").map(function (l) { return P.parseName(l); }).filter(Boolean);
-    if (authors.length) it.author = authors; else delete it.author;
-    if (/^\d{4}$/.test(v.year)) {
-      var parts = [parseInt(v.year, 10)], m = parseInt(v.month, 10);
-      if (m >= 1 && m <= 12) parts.push(m);
+    if ("DOI" in v) { if (v.DOI) it.DOI = P.cleanDOI(v.DOI) || v.DOI; else delete it.DOI; }
+    // a line without a comma is an organisation for web pages and reports, or if it was one before
+    var orgType = /^(webpage|post|post-weblog|report)$/.test(v.type);
+    ["author", "editor"].forEach(function (k) {
+      if (!(k in v)) return;
+      var wasOrg = {};
+      (it[k] || []).forEach(function (n) { if (n.literal) wasOrg[n.literal.toLowerCase()] = true; });
+      var ns = v[k].split("\n").map(function (l) {
+        l = l.trim();
+        if (!l) return null;
+        if (l.charAt(0) === "#") return { literal: l.slice(1).trim() };
+        if (l.indexOf(",") < 0 && (orgType || wasOrg[l.toLowerCase()])) return { literal: l };
+        return P.parseName(l);
+      }).filter(Boolean);
+      if (ns.length) it[k] = ns; else delete it[k];
+    });
+    if ("year" in v && /^\d{4}$/.test(v.year)) {
+      var parts = [parseInt(v.year, 10)], mo = parseInt("month" in v ? v.month : fieldValue(it, "month"), 10);
+      if (mo >= 1 && mo <= 12) parts.push(mo);
+      var oldParts = ((it.issued || {})["date-parts"] || [[]])[0];
+      if (parts.length === 2 && oldParts[0] === parts[0] && oldParts[1] === parts[1] && oldParts[2]) parts.push(oldParts[2]);
       it.issued = { "date-parts": [parts] };
+    }
+    if ("accessed" in v) {
+      var ac = v.accessed.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      if (ac) it.accessed = { "date-parts": [[parseInt(ac[1], 10), parseInt(ac[2], 10), parseInt(ac[3], 10)]] };
+      else delete it.accessed;
     }
     var also = [], newShort = it["container-title-short"] || "";
     var scopeEl = box.querySelector('input[name="abbrScope"]:checked'), scope = scopeEl ? scopeEl.value : "all";
-    if (newShort !== oldShort && newShort && it["container-title"] && JOURNAL_TYPES.test(it.type)) {
+    if ("container-title-short" in v && newShort !== oldShort && newShort && it["container-title"] && JOURNAL_TYPES.test(it.type)) {
       if (scope === "only") {
         it.cpAbbrLocal = true;
         toast("Only this reference uses \u201C" + newShort + "\u201D.");
@@ -840,6 +921,7 @@
     }
     also = also.concat(learnAll());
     S.editing = null;
+    S.open[id] = false;                  // saving closes the reference
     render(); save(); refreshIfCited([id].concat(also));
     refocus();
   }
@@ -886,6 +968,7 @@
     add("TI", it.title); add(it.type === "chapter" ? "T2" : "JO", it["container-title"]); add("J2", it["container-title-short"]);
     var dp = ((it.issued || {})["date-parts"] || [[]])[0];
     add("PY", dp[0]); if (dp.length > 1) add("DA", dp.join("/"));
+    var acc = ((it.accessed || {})["date-parts"] || [[]])[0]; if (acc.length) add("Y2", acc.join("/"));
     add("VL", it.volume); add("IS", it.issue);
     if (it.page) { var pp = it.page.split("-"); add("SP", pp[0]); add("EP", pp[1]); }
     add("DO", it.DOI); add("UR", it.URL); add("PB", it.publisher); add("CY", it["publisher-place"]);
@@ -1031,9 +1114,13 @@
       var refEl = e.target.closest(".ref"); if (!refEl) return;
       var id = refEl.getAttribute("data-id"), actEl = e.target.closest("[data-act]");
       var act = actEl && actEl.getAttribute("data-act");
-      if (act === "open") { S.open[id] = !S.open[id]; if (!S.open[id] && S.editing === id) S.editing = null; render(); }
+      if (act === "open") { S.open[id] = !S.open[id]; if (!S.open[id] && S.editing === id) { S.editing = null; if (S.editDraft) delete S.editDraft[id]; } render(); }
       else if (act === "edit") openEditor(id);
-      else if (act === "cancelEdit") { S.editing = null; render(); refocus(); }
+      else if (act === "cancelEdit") { S.editing = null; S.open[id] = false; if (S.editDraft) delete S.editDraft[id]; render(); refocus(); }
+      else if (act === "accessedToday") {
+        var dd = new Date(), inp = refEl.querySelector('[data-f="accessed"]');
+        if (inp) inp.value = dd.getFullYear() + "-" + ("0" + (dd.getMonth() + 1)).slice(-2) + "-" + ("0" + dd.getDate()).slice(-2);
+      }
       else if (act === "saveEdit") saveEdit(id, refEl.querySelector(".edit"));
       else if (act === "delete") deleteRef(id);
       else if (act === "editNow") openEditor(id);
@@ -1052,13 +1139,18 @@
     $("list").addEventListener("change", function (e) {
       if (e.target.name === "abbrScope") e.target.closest(".abbr-hint").setAttribute("data-touched", "1");
       if (e.target.getAttribute("data-f") === "type") {
-        var refEl = e.target.closest(".ref"); updateAbbrHint(refEl.querySelector(".edit"), refEl.getAttribute("data-id"));
+        var refEl = e.target.closest(".ref"), rid = refEl.getAttribute("data-id"), d = {};
+        refEl.querySelectorAll(".edit [data-f]").forEach(function (el) { d[el.getAttribute("data-f")] = el.value; });
+        S.editDraft = S.editDraft || {}; S.editDraft[rid] = d;
+        render();
+        var nb = document.querySelector('.ref[data-id="' + rid + '"] .edit');
+        if (nb) { updateAbbrHint(nb, rid); nb.querySelector('[data-f="type"]').focus(); }
       }
     });
     $("list").addEventListener("keydown", function (e) {
       var box = e.target.closest && e.target.closest(".edit"); if (!box) return;
       var id = box.closest(".ref").getAttribute("data-id");
-      if (e.key === "Escape") { e.preventDefault(); S.editing = null; render(); refocus(); }
+      if (e.key === "Escape") { e.preventDefault(); S.editing = null; S.open[id] = false; if (S.editDraft) delete S.editDraft[id]; render(); refocus(); }
       else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); saveEdit(id, box); }
     });
     $("list").ondblclick = function (e) {

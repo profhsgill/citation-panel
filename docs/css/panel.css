@@ -98,3 +98,5 @@ button.small { padding:3px 10px; font-size:12px; }
 .edit .abbr-hint label { display:block; margin:0; color:#333; font-size:11px; }
 .edit .abbr-hint label { display:flex; align-items:center; gap:4px; }
 .edit .abbr-hint input[type=radio] { width:auto; margin:0; }
+.details .url { word-break:break-all; }
+.edit input[type=date] { width:100%; }

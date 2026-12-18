@@ -221,6 +221,7 @@
         var d = parseDate(v);
         if (d && (!it.issued || d["date-parts"][0].length > it.issued["date-parts"][0].length)) it.issued = d;
         break;
+      case "Y2": set(it, "accessed", parseDate(v)); break;        // RIS: date accessed
       case "VL": set(it, "volume", v); break;
       case "IS": set(it, "issue", v); break;
       case "SP": set(it, "_sp", v); break;
@@ -316,6 +317,7 @@
       var dates = xmlFirst(r, "dates"), year = xmlText(xmlFirst(dates, "year"));
       var pub = xmlText(xmlFirst(xmlFirst(dates, "pub-dates"), "date"));
       set(it, "issued", parseDate(pub, year) || parseDate(year));
+      set(it, "accessed", parseDate(xmlText(xmlFirst(r, "access-date"))));
       set(it, "volume", xmlText(xmlFirst(r, "volume")));
       set(it, "issue", xmlText(xmlFirst(r, "number")));
       set(it, "page", xmlText(xmlFirst(r, "pages")));
