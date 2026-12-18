@@ -1,5 +1,4 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Published version. Replace YOURNAME (4 places) with your GitHub user name. -->
 <OfficeApp xmlns="http://schemas.microsoft.com/office/appforoffice/1.1"
            xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
            xsi:type="TaskPaneApp">
@@ -9,14 +8,14 @@
   <DefaultLocale>en-US</DefaultLocale>
   <DisplayName DefaultValue="Citation Panel"/>
   <Description DefaultValue="Citation side panel for Word."/>
-  <IconUrl DefaultValue="https://YOURNAME.github.io/citation-panel/icon-32.png"/>
-  <HighResolutionIconUrl DefaultValue="https://YOURNAME.github.io/citation-panel/icon-64.png"/>
-  <SupportUrl DefaultValue="https://YOURNAME.github.io/citation-panel/"/>
+  <IconUrl DefaultValue="https://profhsgill.github.io/citation-panel/icon-32.png"/>
+  <HighResolutionIconUrl DefaultValue="https://profhsgill.github.io/citation-panel/icon-64.png"/>
+  <SupportUrl DefaultValue="https://profhsgill.github.io/citation-panel/"/>
   <Hosts>
     <Host Name="Document"/>
   </Hosts>
   <DefaultSettings>
-    <SourceLocation DefaultValue="https://YOURNAME.github.io/citation-panel/index.html"/>
+    <SourceLocation DefaultValue="https://profhsgill.github.io/citation-panel/index.html"/>
   </DefaultSettings>
   <Permissions>ReadWriteDocument</Permissions>
 </OfficeApp>
