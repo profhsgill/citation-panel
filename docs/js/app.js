@@ -186,7 +186,7 @@
     syncMemory();
     var out = { app: "citation-panel", kind: "journal-list", version: 1, exported: new Date().toISOString(),
                 count: journalCount(), journals: S.lib.journals || {} };
-    download("journal-list.json", JSON.stringify(out, null, 1), "application/json");
+    download("journal-abbreviations.json", JSON.stringify(out, null, 1), "application/json");
     refocus();
   }
 
@@ -194,13 +194,13 @@
     readFile(file).then(function (t) {
       var j;
       try { j = JSON.parse(t); } catch (e) { j = null; }
-      if (!j || j.kind !== "journal-list" || !j.journals) { toast("That file is not a Citation Panel journal list (.json).", 5000); return; }
+      if (!j || j.kind !== "journal-list" || !j.journals) { toast("That file is not a Citation Panel journal abbreviations file (.json).", 5000); return; }
       var before = journalCount();
       S.lib.journals = mergeMemories(S.lib.journals || {}, j.journals);
       syncMemory();
       var changed = applyJournalMemory();
       render(); save(); refreshIfCited(changed);
-      toast("Journal list imported: " + Object.keys(j.journals).length + " journals (" + (journalCount() - before) + " new). " +
+      toast("Journal abbreviations imported: " + Object.keys(j.journals).length + " journals (" + (journalCount() - before) + " new). " +
         changed.length + " reference" + (changed.length === 1 ? "" : "s") + " updated.", 6000);
       refocus();
     });
@@ -720,7 +720,7 @@
     else if (act === "exportJournals") exportJournals();
     else if (act === "importJournals") $("fileJournals").click();
     else if (act === "refreshAbbr") { setStatus("Looking up journal abbreviations\u2026"); fillAbbreviations(null, false).then(updateStatus).then(refocus); }
-    else if (act === "about") toast("Citation Panel " + VERSION + "\nCitation formatting: citeproc-js with CSL styles (citationstyles.org).\nThe library is stored inside this Word document.\nJournal memory: " + journalCount() + " journals (shared by all documents).", 7000);
+    else if (act === "about") toast("Citation Panel " + VERSION + "\nCitation formatting: citeproc-js with CSL styles (citationstyles.org).\nThe library is stored inside this Word document.\nJournal abbreviations remembered: " + journalCount() + " journals (shared by all documents).", 7000);
   }
 
   function resetConvertItem() {
@@ -733,7 +733,7 @@
     readFile(file).then(function (t) {
       try {
         var j = JSON.parse(t), items = j.items || {};
-        if (j.kind === "journal-list") { toast("This is a journal list: use \u22EF \u2192 Import journal list.", 5000); return; }
+        if (j.kind === "journal-list") { toast("This is a journal abbreviations file: use \u22EF \u2192 Import journal abbreviations.", 5000); return; }
         var arr = Object.keys(items).map(function (k) { var c = JSON.parse(JSON.stringify(items[k])); delete c.id; return c; });
         var res = addItems(arr);
         reportImport(res, "Library");
