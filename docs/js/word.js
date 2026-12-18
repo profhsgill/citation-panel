@@ -1,0 +1,201 @@
+/* Citation Panel - everything that talks to Word.
+ *
+ * Storage (option a): the library lives INSIDE the .docx as a custom XML part,
+ *   so the manuscript carries its own references. It is saved when the document is saved.
+ * Citations: each citation is a small content control tagged "cp-cite-<id>".
+ *   Which references it holds is recorded in the library ("citations" map).
+ * Bibliography: one content control tagged "cp-bib".
+ */
+(function (root) {
+  "use strict";
+
+  var NS = "urn:citation-panel:library:v1";
+  var CITE_PREFIX = "cp-cite-";
+  var BIB_TAG = "cp-bib";
+
+  function inWord() {
+    return typeof Office !== "undefined" && Office.context && Office.context.host === Office.HostType.Word;
+  }
+
+  // ------------------------------------------------------- library storage
+  function escapeXml(s) { return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+
+  function partsByNamespace() {
+    return new Promise(function (resolve) {
+      Office.context.document.customXmlParts.getByNamespaceAsync(NS, function (r) {
+        resolve(r.status === Office.AsyncResultStatus.Succeeded ? r.value : []);
+      });
+    });
+  }
+
+  function loadLibrary() {
+    if (!inWord()) return Promise.resolve(null);
+    return partsByNamespace().then(function (parts) {
+      if (!parts.length) return null;
+      return new Promise(function (resolve) {
+        parts[0].getXmlAsync(function (x) {
+          if (x.status !== Office.AsyncResultStatus.Succeeded) return resolve(null);
+          try {
+            var doc = new DOMParser().parseFromString(x.value, "application/xml");
+            var data = doc.getElementsByTagNameNS(NS, "data")[0];
+            resolve(data ? JSON.parse(data.textContent) : null);
+          } catch (e) { resolve(null); }
+        });
+      });
+    });
+  }
+
+  var saveChain = Promise.resolve();
+  function saveLibrary(lib) {
+    if (!inWord()) return Promise.resolve();
+    var xml = '<cp:library xmlns:cp="' + NS + '"><cp:data>' + escapeXml(JSON.stringify(lib)) + "</cp:data></cp:library>";
+    saveChain = saveChain.then(function () {
+      return partsByNamespace().then(function (parts) {
+        return Promise.all(parts.map(function (p) {
+          return new Promise(function (res) { p.deleteAsync(function () { res(); }); });
+        }));
+      }).then(function () {
+        return new Promise(function (resolve, reject) {
+          Office.context.document.customXmlParts.addAsync(xml, function (r) {
+            if (r.status === Office.AsyncResultStatus.Succeeded) resolve(); else reject(new Error(r.error.message));
+          });
+        });
+      });
+    });
+    return saveChain;
+  }
+
+  // ------------------------------------------------------------- formatting
+  function applyRun(range, run) {
+    range.font.bold = !!run.bold;
+    range.font.italic = !!run.italic;
+    if (run.sub) range.font.subscript = true;
+    else range.font.superscript = !!run.sup;
+  }
+
+  function newTag() { return CITE_PREFIX + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+
+  // Inserts a citation at the cursor. If the cursor is inside an existing citation,
+  // the references are added to that citation instead. Returns the citation's tag.
+  function insertCitation(lib, ids) {
+    return Word.run(function (ctx) {
+      var sel = ctx.document.getSelection();
+      var parent = sel.parentContentControlOrNullObject;
+      parent.load("tag");
+      return ctx.sync().then(function () {
+        if (!parent.isNullObject && parent.tag && parent.tag.indexOf(CITE_PREFIX) === 0) {
+          var cur = lib.citations[parent.tag] || [];
+          ids.forEach(function (id) { if (cur.indexOf(id) < 0) cur.push(id); });
+          lib.citations[parent.tag] = cur;
+          return parent.tag;
+        }
+        var tag = newTag();
+        var range = sel.insertText("\u2026", "End");
+        var cc = range.insertContentControl();
+        cc.tag = tag;
+        cc.title = "Citation";
+        cc.appearance = "BoundingBox";
+        lib.citations[tag] = ids.slice();
+        return ctx.sync().then(function () {
+          cc.getRange("After").select();
+          return ctx.sync();
+        }).then(function () { return tag; }, function () { return tag; });
+      });
+    });
+  }
+
+  // Inserts the bibliography placeholder after the paragraph holding the cursor.
+  function insertBibliography() {
+    return Word.run(function (ctx) {
+      var ccs = ctx.document.body.contentControls;
+      ccs.load("items/tag");
+      return ctx.sync().then(function () {
+        var existing = ccs.items.filter(function (c) { return c.tag === BIB_TAG; });
+        if (existing.length) { existing[0].select(); return ctx.sync().then(function () { return false; }); }
+        var para = ctx.document.getSelection().paragraphs.getLast().insertParagraph("", "After");
+        var cc = para.insertContentControl();
+        cc.tag = BIB_TAG;
+        cc.title = "Bibliography";
+        cc.appearance = "BoundingBox";
+        return ctx.sync().then(function () { return true; });
+      });
+    });
+  }
+
+  // Renumbers every citation and rebuilds the bibliography. Returns render info.
+  function refreshDocument(lib, styleXml, localeXml) {
+    return Word.run(function (ctx) {
+      var ccs = ctx.document.body.contentControls;
+      ccs.load("items/tag");
+      return ctx.sync().then(function () {
+        var cites = ccs.items.filter(function (c) { return c.tag && c.tag.indexOf(CITE_PREFIX) === 0; });
+        var bibs = ccs.items.filter(function (c) { return c.tag === BIB_TAG; });
+        var clusters = cites.map(function (c) { return lib.citations[c.tag] || []; });
+        var out = root.CPFormat.render(styleXml, localeXml, lib.items, clusters);
+
+        cites.forEach(function (cc, i) {
+          cc.cannotEdit = false;
+          var runs = out.citations[i];
+          runs.forEach(function (run, k) {
+            applyRun(cc.insertText(run.text, k === 0 ? "Replace" : "End"), run);
+          });
+          cc.cannotEdit = true;
+        });
+
+        bibs.forEach(function (cc) {
+          cc.cannotEdit = false;
+          cc.clear();
+          var para = cc.paragraphs.getFirst();
+          var entries = out.bibliography.length ? out.bibliography : [[{ text: "(No citations in this document yet.)" }]];
+          entries.forEach(function (runs, i) {
+            if (i > 0) para = para.insertParagraph("", "After");
+            runs.forEach(function (run) { applyRun(para.insertText(run.text, "End"), run); });
+            para.leftIndent = 28;
+            para.firstLineIndent = -28;
+          });
+          cc.cannotEdit = true;
+        });
+
+        // forget citations that were deleted from the document
+        var live = {};
+        cites.forEach(function (c) { live[c.tag] = true; });
+        Object.keys(lib.citations).forEach(function (t) { if (!live[t]) delete lib.citations[t]; });
+
+        return ctx.sync().then(function () {
+          return { order: out.order, citationCount: cites.length, hasBibliography: bibs.length > 0 };
+        });
+      });
+    });
+  }
+
+  // After a superscript citation, make sure the next typed text is not superscript.
+  function resetCursorFormat() {
+    return Word.run(function (ctx) {
+      var s = ctx.document.getSelection();
+      s.font.superscript = false;
+      s.font.subscript = false;
+      return ctx.sync();
+    }).catch(function () {});
+  }
+
+  // Reads (without changing anything) which references are cited, in document order.
+  function scanCitations(lib) {
+    return Word.run(function (ctx) {
+      var ccs = ctx.document.body.contentControls;
+      ccs.load("items/tag");
+      return ctx.sync().then(function () {
+        var order = [], count = 0, bib = false;
+        ccs.items.forEach(function (c) {
+          if (c.tag === BIB_TAG) bib = true;
+          if (!c.tag || c.tag.indexOf(CITE_PREFIX) !== 0) return;
+          count++;
+          (lib.citations[c.tag] || []).forEach(function (id) { if (lib.items[id] && order.indexOf(id) < 0) order.push(id); });
+        });
+        return { order: order, citationCount: count, hasBibliography: bib };
+      });
+    });
+  }
+
+  root.CPWord = { inWord: inWord, loadLibrary: loadLibrary, saveLibrary: saveLibrary, scanCitations: scanCitations, resetCursorFormat: resetCursorFormat,
+    insertCitation: insertCitation, insertBibliography: insertBibliography, refreshDocument: refreshDocument };
+})(typeof window !== "undefined" ? window : globalThis);

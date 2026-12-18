@@ -1,0 +1,515 @@
+/* Citation Panel - the panel's user interface. */
+(function () {
+  "use strict";
+  var P = window.CPParsers, F = window.CPFormat, W = window.CPWord;
+  var VERSION = "0.2.0";
+
+  var BUILTIN_STYLES = [
+    { id: "american-chemical-society", name: "ACS", file: "csl/american-chemical-society.csl" },
+    { id: "royal-society-of-chemistry", name: "RSC", file: "csl/royal-society-of-chemistry.csl" }
+  ];
+  var TYPES = [["article-journal", "Journal article"], ["book", "Book"], ["chapter", "Book chapter"],
+    ["paper-conference", "Conference paper"], ["report", "Report"], ["thesis", "Thesis"],
+    ["webpage", "Web page"], ["patent", "Patent"], ["dataset", "Dataset"], ["document", "Other"]];
+
+  var S = {
+    lib: emptyLibrary(), locale: null, styleCache: {}, selected: {}, open: {}, editing: null,
+    cited: {}, citationCount: 0, hasBib: false, query: "", inWord: false, confirmDelete: null
+  };
+
+  function emptyLibrary() {
+    return { version: 1, style: "american-chemical-society", items: {}, citations: {}, nextId: 1, customStyles: {} };
+  }
+
+  function $(id) { return document.getElementById(id); }
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; });
+  }
+  function toast(msg, ms) {
+    var t = $("toast"); t.textContent = msg; t.className = "show";
+    clearTimeout(t._h); t._h = setTimeout(function () { t.className = ""; }, ms || 3500);
+  }
+  function setStatus(msg, warn) { var s = $("status"); s.textContent = msg; s.className = "status" + (warn ? " warn" : ""); }
+
+  // ------------------------------------------------------------- styles
+  function styleXml(id) {
+    if (S.lib.customStyles && S.lib.customStyles[id]) return Promise.resolve(S.lib.customStyles[id].xml);
+    if (S.styleCache[id]) return Promise.resolve(S.styleCache[id]);
+    var b = BUILTIN_STYLES.filter(function (s) { return s.id === id; })[0] || BUILTIN_STYLES[0];
+    return fetch(b.file).then(function (r) { return r.text(); }).then(function (x) { S.styleCache[b.id] = x; return x; });
+  }
+  function loadLocale() {
+    if (S.locale) return Promise.resolve(S.locale);
+    return fetch("csl/locales-en-US.xml").then(function (r) { return r.text(); }).then(function (x) { S.locale = x; return x; });
+  }
+  function fillStyleMenu() {
+    var sel = $("style"), html = "";
+    BUILTIN_STYLES.forEach(function (s) { html += '<option value="' + s.id + '">' + s.name + "</option>"; });
+    Object.keys(S.lib.customStyles || {}).forEach(function (id) {
+      html += '<option value="' + esc(id) + '">' + esc(S.lib.customStyles[id].name) + "</option>";
+    });
+    sel.innerHTML = html;
+    sel.value = S.lib.style;
+    if (!sel.value) { sel.value = BUILTIN_STYLES[0].id; S.lib.style = sel.value; }
+  }
+
+  // ------------------------------------------------------------ library
+  function save() {
+    return W.saveLibrary(S.lib).catch(function (e) { toast("Could not save the library in the document: " + e.message, 6000); });
+  }
+
+  function keyIndex() {
+    var idx = {};
+    Object.keys(S.lib.items).forEach(function (id) { P.keysOf(S.lib.items[id]).forEach(function (k) { idx[k] = id; }); });
+    return idx;
+  }
+
+  // Adds parsed items to the library, merging duplicates. Returns {added, merged, ids}.
+  function addItems(items) {
+    var idx = keyIndex(), added = 0, merged = 0, ids = [];
+    items.forEach(function (it) {
+      var keys = P.keysOf(it), hit = null;
+      keys.forEach(function (k) { if (!hit && idx[k]) hit = idx[k]; });
+      if (hit) {
+        P.mergeInto(S.lib.items[hit], it);
+        P.keysOf(S.lib.items[hit]).forEach(function (k) { idx[k] = hit; });
+        merged++; ids.push(hit);
+      } else {
+        var id = "r" + (S.lib.nextId++);
+        var clean = {};
+        Object.keys(it).forEach(function (k) { if (k.charAt(0) !== "_") clean[k] = it[k]; });
+        clean.id = id;
+        clean._added = Date.now();
+        S.lib.items[id] = clean;
+        keys.forEach(function (k) { idx[k] = id; });
+        added++; ids.push(id);
+      }
+    });
+    return { added: added, merged: merged, ids: ids };
+  }
+
+  function reportImport(r, label) {
+    var msg = (label ? label + ": " : "") + r.added + " added";
+    if (r.merged) msg += ", " + r.merged + " duplicate" + (r.merged > 1 ? "s" : "") + " merged";
+    toast(msg + ".");
+  }
+
+  // --------------------------------------------------------------- import
+  function readFile(file) {
+    return new Promise(function (resolve) {
+      var fr = new FileReader();
+      fr.onload = function () {
+        var buf = new Uint8Array(fr.result), text;
+        try { text = new TextDecoder("utf-8", { fatal: true }).decode(buf); }
+        catch (e) { text = new TextDecoder("windows-1252").decode(buf); }
+        resolve(text);
+      };
+      fr.onerror = function () { resolve(""); };
+      fr.readAsArrayBuffer(file);
+    });
+  }
+
+  function importFiles(files) {
+    files = Array.prototype.slice.call(files || []);
+    if (!files.length) return;
+    Promise.all(files.map(readFile)).then(function (texts) {
+      var all = [], unreadable = [];
+      texts.forEach(function (t, i) {
+        var r = P.parseAny(t);
+        if (!r.items.length) unreadable.push(files[i].name);
+        all = all.concat(r.items);
+      });
+      var res = addItems(all);
+      reportImport(res, files.length + " file" + (files.length > 1 ? "s" : ""));
+      if (unreadable.length) setTimeout(function () { toast("No references found in: " + unreadable.join(", "), 5000); }, 3600);
+      render(); save();
+      fillAbbreviations(res.ids, true);
+    });
+  }
+
+  function fetchPubMed(pmids) {
+    var url = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pubmed&rettype=medline&retmode=text&tool=citation-panel&id=" + pmids.join(",");
+    return fetch(url).then(function (r) { if (!r.ok) throw new Error("PubMed " + r.status); return r.text(); })
+      .then(function (t) { return P.parseAny(t).items; });
+  }
+  function fetchCrossref(doi) {
+    return fetch("https://api.crossref.org/works/" + encodeURIComponent(doi).replace(/%2F/g, "/"))
+      .then(function (r) { if (!r.ok) throw new Error("not found"); return r.json(); })
+      .then(function (j) { return P.fromCrossref(j.message); });
+  }
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+
+  function addByIds() {
+    var raw = $("idInput").value.trim();
+    if (!raw) return;
+    var toks = raw.replace(/pmid:/gi, " ").split(/[\s,;]+/).filter(Boolean);
+    var pmids = [], dois = [], bad = [];
+    toks.forEach(function (t) {
+      if (/^\d{4,9}$/.test(t)) pmids.push(t);
+      else if (P.cleanDOI(t)) dois.push(P.cleanDOI(t));
+      else bad.push(t);
+    });
+    setStatus("Looking up " + (pmids.length + dois.length) + " reference(s)\u2026");
+    var found = [], failed = bad.slice();
+    var chain = pmids.length ? fetchPubMed(pmids).then(function (items) {
+      found = found.concat(items);
+      pmids.forEach(function (p) { if (!items.some(function (i) { return i.PMID === p; })) failed.push("PMID " + p); });
+    }, function () { failed = failed.concat(pmids.map(function (p) { return "PMID " + p; })); }) : Promise.resolve();
+    dois.forEach(function (d) {
+      chain = chain.then(function () {
+        return fetchCrossref(d).then(function (it) { found.push(it); }, function () { failed.push(d); });
+      });
+    });
+    chain.then(function () {
+      var res = addItems(found);
+      reportImport(res, "Lookup");
+      if (failed.length) setTimeout(function () { toast("Not found: " + failed.join(", "), 6000); }, 3600);
+      $("idInput").value = "";
+      render(); save(); updateStatus();
+    });
+  }
+
+  // Missing journal abbreviations: ask Crossref (by DOI), then PubMed (by PMID).
+  function fillAbbreviations(ids, quiet) {
+    ids = (ids || Object.keys(S.lib.items)).filter(function (id) {
+      var it = S.lib.items[id];
+      return it && it.type === "article-journal" && !it["container-title-short"] && (it.DOI || it.PMID);
+    });
+    if (!ids.length) { if (!quiet) toast("Every journal article already has an abbreviation."); return Promise.resolve(); }
+    var filled = 0;
+    var chain = Promise.resolve();
+    ids.forEach(function (id) {
+      chain = chain.then(function () {
+        var it = S.lib.items[id];
+        var get = it.DOI ? fetchCrossref(it.DOI) : fetchPubMed([it.PMID]).then(function (a) { return a[0]; });
+        return get.then(function (found) {
+          if (found && found["container-title-short"]) {
+            it["container-title-short"] = P.dotAbbrev(found["container-title-short"], it["container-title"] || found["container-title"]);
+            filled++;
+          }
+        }, function () {}).then(function () { return sleep(350); });
+      });
+    });
+    return chain.then(function () {
+      if (filled) { render(); save(); refreshIfCited(ids); }
+      if (!quiet || filled) toast(filled + " journal abbreviation" + (filled === 1 ? "" : "s") + " added.");
+    });
+  }
+
+  // ---------------------------------------------------------------- Word
+  function withStyle(fn) {
+    return Promise.all([styleXml(S.lib.style), loadLocale()]).then(function (r) { return fn(r[0], r[1]); });
+  }
+
+  function updateDocument(quietly) {
+    if (!S.inWord) { if (!quietly) toast("Preview mode: open the panel inside Word to update citations."); return Promise.resolve(); }
+    setStatus("Updating citations\u2026");
+    return withStyle(function (sx, lx) { return W.refreshDocument(S.lib, sx, lx); }).then(function (info) {
+      applyScan(info);
+      render(); save();
+      if (!quietly) toast("Updated " + info.citationCount + " citation" + (info.citationCount === 1 ? "" : "s") +
+        (info.hasBibliography ? " and the bibliography." : ". (No bibliography yet: use Bibliography to add one.)"));
+    }).catch(function (e) { setStatus("Update failed", true); toast("Update failed: " + e.message, 6000); });
+  }
+
+  function refreshIfCited(ids) {
+    if (ids.some(function (id) { return S.cited[id]; })) updateDocument(true);
+  }
+
+  function applyScan(info) {
+    S.cited = {};
+    info.order.forEach(function (id, i) { S.cited[id] = i + 1; });
+    S.citationCount = info.citationCount;
+    S.hasBib = info.hasBibliography;
+    updateStatus();
+  }
+
+  function updateStatus() {
+    var n = Object.keys(S.lib.items).length;
+    if (!S.inWord) { setStatus("Preview mode (not inside Word): nothing is saved. " + n + " references.", true); return; }
+    setStatus(n + " reference" + (n === 1 ? "" : "s") + " in this document's library \u00B7 " +
+      S.citationCount + " citation" + (S.citationCount === 1 ? "" : "s") + " in the text");
+  }
+
+  function selectedIds() { return Object.keys(S.selected).filter(function (id) { return S.selected[id] && S.lib.items[id]; }); }
+
+  function insertCitation() {
+    var ids = selectedIds();
+    if (!ids.length) return;
+    if (!S.inWord) { toast("Preview mode: in Word this inserts a citation at the cursor."); return; }
+    W.insertCitation(S.lib, ids).then(function () {
+      S.selected = {};
+      return updateDocument(true);
+    }).then(function () { return W.resetCursorFormat(); }).catch(function (e) { toast("Could not insert the citation: " + e.message, 6000); });
+  }
+
+  function insertBibliography() {
+    if (!S.inWord) { toast("Preview mode: in Word this inserts the reference list at the cursor."); return; }
+    W.insertBibliography().then(function (made) {
+      if (!made) toast("This document already has a bibliography (now selected). Use Update to refresh it.");
+      return updateDocument(true);
+    }).catch(function (e) { toast("Could not insert the bibliography: " + e.message, 6000); });
+  }
+
+  // ---------------------------------------------------------------- list
+  function matches(it, q) {
+    if (!q) return true;
+    var hay = [it.title, it["container-title"], it["container-title-short"], it.DOI, it.PMID,
+      ((it.issued || {})["date-parts"] || [[""]])[0][0]].concat((it.author || []).map(function (a) {
+        return (a.family || "") + " " + (a.given || "") + " " + (a.literal || "");
+      })).join(" ").toLowerCase();
+    return q.toLowerCase().split(/\s+/).every(function (w) { return hay.indexOf(w) >= 0; });
+  }
+
+  function render() {
+    var list = $("list"), ids = Object.keys(S.lib.items);
+    if (!ids.length) {
+      list.innerHTML = '<div class="empty">No references yet.<br>Use <b>Import files</b> (or drag files here) for .ris, .nbib, .bib, .enw or EndNote .xml files, or add by <b>PMID / DOI</b>.</div>';
+      updateButtons(); return;
+    }
+    ids.sort(function (a, b) {
+      var ca = S.cited[a] || 1e9, cb = S.cited[b] || 1e9;
+      if (ca !== cb) return ca - cb;
+      return (S.lib.items[b]._added || 0) - (S.lib.items[a]._added || 0);
+    });
+    var html = "", shown = 0;
+    ids.forEach(function (id) {
+      var it = S.lib.items[id];
+      if (!matches(it, S.query)) return;
+      shown++;
+      var p = F.preview(it), sel = !!S.selected[id];
+      html += '<div class="ref' + (sel ? " selected" : "") + '" data-id="' + id + '">' +
+        '<div class="ref-head" data-act="toggle">' +
+        '<input type="checkbox"' + (sel ? " checked" : "") + ' tabindex="-1">' +
+        '<div class="ref-body"><div class="ref-title">' + esc(p.title) + "</div>" +
+        '<div class="ref-meta">' + esc(p.meta) + "</div></div>" +
+        (S.cited[id] ? '<span class="badge" title="Cited in this document">[' + S.cited[id] + "]</span>" : "") +
+        (it.type === "article-journal" && !it["container-title-short"] ? '<span class="badge warn" title="No journal abbreviation">abbr?</span>' : "") +
+        '<button class="expand" data-act="open" title="Details">' + (S.open[id] ? "\u25B2" : "\u25BC") + "</button>" +
+        "</div>" + (S.open[id] ? (S.editing === id ? editHtml(it) : detailsHtml(it)) : "") + "</div>";
+    });
+    if (!shown) html = '<div class="empty">No references match \u201C' + esc(S.query) + "\u201D.</div>";
+    list.innerHTML = html;
+    updateButtons();
+  }
+
+  function names(arr) {
+    return (arr || []).map(function (a) { return a.literal || (a.family + (a.given ? ", " + a.given : "")); }).join("; ");
+  }
+
+  function detailsHtml(it) {
+    var y = ((it.issued || {})["date-parts"] || [[]])[0].join("-");
+    var vol = [it.volume && "vol. " + it.volume, it.issue && "no. " + it.issue, it.page && "pp. " + it.page].filter(Boolean).join(", ");
+    return '<div class="details">' +
+      "<div><b>Authors:</b> " + esc(names(it.author) || "\u2014") + "</div>" +
+      (it.editor ? "<div><b>Editors:</b> " + esc(names(it.editor)) + "</div>" : "") +
+      "<div><b>Journal/book:</b> " + esc(it["container-title"] || "\u2014") +
+      (it["container-title-short"] ? " (" + esc(it["container-title-short"]) + ")" : "") + "</div>" +
+      "<div><b>Date:</b> " + esc(y || "\u2014") + (vol ? " \u00B7 " + esc(vol) : "") + "</div>" +
+      (it.DOI ? '<div><b>DOI:</b> ' + esc(it.DOI) + "</div>" : "") +
+      (it.PMID ? "<div><b>PMID:</b> " + esc(it.PMID) + (it.PMCID ? " \u00B7 " + esc(it.PMCID) : "") + "</div>" : "") +
+      (it.abstract ? '<div class="abs">' + esc(it.abstract) + "</div>" : "") +
+      '<div class="actions"><button class="link" data-act="edit">Edit</button>' +
+      '<button class="link danger" data-act="delete">' + (S.confirmDelete === it.id ? "Click again to delete" : "Delete") + "</button></div></div>";
+  }
+
+  function editHtml(it) {
+    var y = ((it.issued || {})["date-parts"] || [[]])[0];
+    function field(label, name, value, area) {
+      return "<label>" + label + "</label>" + (area
+        ? '<textarea rows="3" data-f="' + name + '">' + esc(value) + "</textarea>"
+        : '<input type="text" data-f="' + name + '" value="' + esc(value) + '">');
+    }
+    var typeSel = '<label>Type</label><select data-f="type">' + TYPES.map(function (t) {
+      return '<option value="' + t[0] + '"' + (t[0] === it.type ? " selected" : "") + ">" + t[1] + "</option>";
+    }).join("") + "</select>";
+    return '<div class="details edit">' + typeSel +
+      field("Title", "title", it.title || "", true) +
+      field("Authors (one per line: Family, Given)", "author", (it.author || []).map(function (a) {
+        return a.literal ? "#" + a.literal : a.family + (a.given ? ", " + a.given : "");
+      }).join("\n"), true) +
+      field("Journal / book title", "container-title", it["container-title"] || "") +
+      field("Journal abbreviation (e.g. J. Am. Chem. Soc.)", "container-title-short", it["container-title-short"] || "") +
+      field("Year", "year", y[0] || "") + field("Month (1-12, optional)", "month", y[1] || "") +
+      field("Volume", "volume", it.volume || "") + field("Issue", "issue", it.issue || "") +
+      field("Pages / article number", "page", it.page || "") + field("DOI", "DOI", it.DOI || "") +
+      field("Publisher", "publisher", it.publisher || "") + field("URL", "URL", it.URL || "") +
+      '<div class="actions"><button class="link" data-act="saveEdit">Save</button>' +
+      '<button class="link" data-act="cancelEdit">Cancel</button></div></div>';
+  }
+
+  function saveEdit(id, box) {
+    var it = S.lib.items[id], v = {};
+    box.querySelectorAll("[data-f]").forEach(function (el) { v[el.getAttribute("data-f")] = el.value.trim(); });
+    it.type = v.type;
+    ["title", "container-title", "container-title-short", "volume", "issue", "page", "publisher", "URL"].forEach(function (k) {
+      if (v[k]) it[k] = v[k]; else delete it[k];
+    });
+    if (v.DOI) it.DOI = P.cleanDOI(v.DOI) || v.DOI; else delete it.DOI;
+    var authors = v.author.split("\n").map(function (l) { return P.parseName(l); }).filter(Boolean);
+    if (authors.length) it.author = authors; else delete it.author;
+    if (/^\d{4}$/.test(v.year)) {
+      var parts = [parseInt(v.year, 10)], m = parseInt(v.month, 10);
+      if (m >= 1 && m <= 12) parts.push(m);
+      it.issued = { "date-parts": [parts] };
+    }
+    S.editing = null;
+    render(); save(); refreshIfCited([id]);
+  }
+
+  function deleteRef(id) {
+    if (S.confirmDelete !== id) { S.confirmDelete = id; render(); return; }
+    S.confirmDelete = null;
+    var wasCited = !!S.cited[id];
+    delete S.lib.items[id]; delete S.selected[id]; delete S.open[id];
+    Object.keys(S.lib.citations).forEach(function (t) {
+      S.lib.citations[t] = S.lib.citations[t].filter(function (x) { return x !== id; });
+    });
+    render(); save();
+    if (wasCited) { toast("Deleted. It was cited in the text: those citations are being updated."); updateDocument(true); }
+  }
+
+  function updateButtons() {
+    var n = selectedIds().length, b = $("btnInsert");
+    b.disabled = !n;
+    b.textContent = n > 1 ? "Insert citation (" + n + ")" : "Insert citation";
+  }
+
+  // ------------------------------------------------------- export / menu
+  function download(filename, text, mime) {
+    try {
+      var url = URL.createObjectURL(new Blob([text], { type: mime }));
+      var a = document.createElement("a");
+      a.href = url; a.download = filename; document.body.appendChild(a); a.click();
+      setTimeout(function () { URL.revokeObjectURL(url); a.remove(); }, 2000);
+      toast("Saved " + filename + " to your Downloads folder.\nIf nothing appeared, your version of Word blocks downloads from panels.", 6000);
+    } catch (e) { toast("Could not save the file: " + e.message, 6000); }
+  }
+
+  function toRIS(it) {
+    var map = { "article-journal": "JOUR", book: "BOOK", chapter: "CHAP", "paper-conference": "CPAPER", report: "RPRT",
+      thesis: "THES", webpage: "ELEC", patent: "PAT", dataset: "DATA" };
+    var L = ["TY  - " + (map[it.type] || "GEN")];
+    (it.author || []).forEach(function (a) { L.push("AU  - " + (a.literal || a.family + (a.given ? ", " + a.given : ""))); });
+    (it.editor || []).forEach(function (a) { L.push("ED  - " + (a.literal || a.family + (a.given ? ", " + a.given : ""))); });
+    function add(tag, v) { if (v) L.push(tag + "  - " + v); }
+    add("TI", it.title); add(it.type === "chapter" ? "T2" : "JO", it["container-title"]); add("J2", it["container-title-short"]);
+    var dp = ((it.issued || {})["date-parts"] || [[]])[0];
+    add("PY", dp[0]); if (dp.length > 1) add("DA", dp.join("/"));
+    add("VL", it.volume); add("IS", it.issue);
+    if (it.page) { var pp = it.page.split("-"); add("SP", pp[0]); add("EP", pp[1]); }
+    add("DO", it.DOI); add("UR", it.URL); add("PB", it.publisher); add("CY", it["publisher-place"]);
+    add("SN", it.ISSN || it.ISBN); add("AN", it.PMID); add("AB", it.abstract);
+    L.push("ER  - ");
+    return L.join("\r\n");
+  }
+
+  function menuAction(act) {
+    $("menu").hidden = true;
+    if (act === "exportLib") {
+      var out = { app: "citation-panel", version: 1, exported: new Date().toISOString(), items: S.lib.items };
+      download("citation-library.json", JSON.stringify(out, null, 1), "application/json");
+    } else if (act === "importLib") $("fileLib").click();
+    else if (act === "exportRis") {
+      download("citation-library.ris", Object.keys(S.lib.items).map(function (id) { return toRIS(S.lib.items[id]); }).join("\r\n\r\n") + "\r\n", "application/x-research-info-systems");
+    } else if (act === "addStyle") $("fileCsl").click();
+    else if (act === "refreshAbbr") { setStatus("Looking up journal abbreviations\u2026"); fillAbbreviations(null, false).then(updateStatus); }
+    else if (act === "about") toast("Citation Panel " + VERSION + "\nCitation formatting: citeproc-js with CSL styles (citationstyles.org).\nThe library is stored inside this Word document.", 7000);
+  }
+
+  function importLibrary(file) {
+    readFile(file).then(function (t) {
+      try {
+        var j = JSON.parse(t), items = j.items || {};
+        var arr = Object.keys(items).map(function (k) { var c = JSON.parse(JSON.stringify(items[k])); delete c.id; return c; });
+        var res = addItems(arr);
+        reportImport(res, "Library");
+        render(); save();
+      } catch (e) { toast("That file is not a Citation Panel library (.json).", 5000); }
+    });
+  }
+
+  function addStyle(file) {
+    readFile(file).then(function (xml) {
+      var title = (xml.match(/<title>([^<]+)<\/title>/) || [])[1];
+      var id = ((xml.match(/<id>([^<]+)<\/id>/) || [])[1] || file.name).replace(/^.*\//, "").replace(/\.csl$/, "");
+      if (!/<style[\s>]/.test(xml) || !title) { toast("That file is not a CSL citation style.", 5000); return; }
+      try { new CSL.Engine({ retrieveLocale: function () { return S.locale; }, retrieveItem: function () { return {}; } }, xml, "en-US"); }
+      catch (e) { toast("This style could not be loaded: " + e.message, 6000); return; }
+      S.lib.customStyles = S.lib.customStyles || {};
+      S.lib.customStyles[id] = { name: title.length > 28 ? title.slice(0, 26) + "\u2026" : title, xml: xml };
+      S.lib.style = id;
+      fillStyleMenu(); save(); updateDocument(true);
+      toast("Added style: " + title);
+    });
+  }
+
+  // ---------------------------------------------------------------- wiring
+  function wire() {
+    $("btnImport").onclick = function () { $("fileRefs").click(); };
+    $("fileRefs").onchange = function (e) { importFiles(e.target.files); e.target.value = ""; };
+    $("fileLib").onchange = function (e) { if (e.target.files[0]) importLibrary(e.target.files[0]); e.target.value = ""; };
+    $("fileCsl").onchange = function (e) { if (e.target.files[0]) addStyle(e.target.files[0]); e.target.value = ""; };
+    $("btnId").onclick = function () { var r = $("idRow"); r.hidden = !r.hidden; if (!r.hidden) $("idInput").focus(); };
+    $("btnIdAdd").onclick = addByIds;
+    $("idInput").onkeydown = function (e) { if (e.key === "Enter") addByIds(); };
+    $("search").oninput = function (e) { S.query = e.target.value.trim(); render(); };
+    $("style").onchange = function (e) { S.lib.style = e.target.value; save(); updateDocument(true); };
+    $("btnInsert").onclick = insertCitation;
+    $("btnBib").onclick = insertBibliography;
+    $("btnUpdate").onclick = function () { updateDocument(false); };
+    $("btnMenu").onclick = function (e) { e.stopPropagation(); $("menu").hidden = !$("menu").hidden; };
+    $("menu").onclick = function (e) { var a = e.target.getAttribute("data-act"); if (a) menuAction(a); };
+    document.addEventListener("click", function (e) { if (!$("menu").contains(e.target)) $("menu").hidden = true; });
+
+    $("list").onclick = function (e) {
+      var refEl = e.target.closest(".ref"); if (!refEl) return;
+      var id = refEl.getAttribute("data-id"), actEl = e.target.closest("[data-act]");
+      var act = actEl && actEl.getAttribute("data-act");
+      if (act === "open") { S.open[id] = !S.open[id]; if (!S.open[id] && S.editing === id) S.editing = null; render(); }
+      else if (act === "edit") { S.editing = id; render(); }
+      else if (act === "cancelEdit") { S.editing = null; render(); }
+      else if (act === "saveEdit") saveEdit(id, refEl.querySelector(".edit"));
+      else if (act === "delete") deleteRef(id);
+      else if (act === "toggle") { S.selected[id] = !S.selected[id]; S.confirmDelete = null; render(); }
+    };
+    $("list").ondblclick = function (e) {
+      var head = e.target.closest(".ref-head"); if (!head) return;
+      var id = head.parentNode.getAttribute("data-id");
+      S.selected = {}; S.selected[id] = true; insertCitation();
+    };
+
+    var depth = 0;
+    document.addEventListener("dragenter", function (e) { e.preventDefault(); depth++; document.body.classList.add("dragging"); });
+    document.addEventListener("dragleave", function () { if (--depth <= 0) { depth = 0; document.body.classList.remove("dragging"); } });
+    document.addEventListener("dragover", function (e) { e.preventDefault(); });
+    document.addEventListener("drop", function (e) {
+      e.preventDefault(); depth = 0; document.body.classList.remove("dragging");
+      if (e.dataTransfer && e.dataTransfer.files.length) importFiles(e.dataTransfer.files);
+    });
+  }
+
+  function start(inWordHost) {
+    S.inWord = inWordHost;
+    wire();
+    var load = S.inWord ? W.loadLibrary() : Promise.resolve(null);
+    load.then(function (lib) {
+      if (lib && lib.items) {
+        S.lib = lib;
+        if (!S.lib.citations) S.lib.citations = {};
+        if (!S.lib.customStyles) S.lib.customStyles = {};
+        if (!S.lib.nextId) S.lib.nextId = Object.keys(lib.items).length + 1;
+      }
+      fillStyleMenu();
+      render(); updateStatus();
+      loadLocale();
+      if (S.inWord) return W.scanCitations(S.lib).then(function (info) { applyScan(info); render(); });
+    }).catch(function (e) { setStatus("Could not read this document's library: " + e.message, true); });
+  }
+
+  if (typeof Office !== "undefined" && Office.onReady) {
+    Office.onReady(function (info) { start(info.host === Office.HostType.Word); });
+  } else {
+    document.addEventListener("DOMContentLoaded", function () { start(false); });
+  }
+})();

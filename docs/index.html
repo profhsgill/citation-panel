@@ -3,153 +3,60 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Citation Panel (demo)</title>
-<!-- Office.js: lets this page talk to Word. Outside Word the page still opens, in preview mode. -->
+<title>Citation Panel</title>
 <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
-<style>
-  :root { --accent:#2b579a; --line:#e1e1e1; --muted:#666; --hover:#f3f6fb; --sel:#dce6f4; }
-  * { box-sizing:border-box; }
-  body { margin:0; font:13px "Segoe UI", system-ui, -apple-system, sans-serif; color:#222; background:#fff;
-         display:flex; flex-direction:column; height:100vh; }
-  header { padding:12px 14px 8px; border-bottom:1px solid var(--line); }
-  h1 { font-size:15px; margin:0 0 2px; color:var(--accent); }
-  .mode { font-size:11px; color:var(--muted); }
-  .mode b { color:#107c10; } .mode.preview b { color:#a4262c; }
-  .section { padding:10px 14px; border-bottom:1px solid var(--line); }
-  label { display:block; font-size:11px; color:var(--muted); margin-bottom:3px; text-transform:uppercase; letter-spacing:.03em; }
-  select, input[type=search] { width:100%; padding:6px 8px; border:1px solid #c8c8c8; border-radius:2px; font:inherit; }
-  .row { display:flex; gap:8px; } .row > div { flex:1; }
-  #list { flex:1; overflow-y:auto; }
-  .ref { padding:8px 14px; border-bottom:1px solid #f0f0f0; cursor:pointer; display:flex; gap:8px; }
-  .ref:hover { background:var(--hover); }
-  .ref.selected { background:var(--sel); }
-  .ref input { margin-top:3px; }
-  .ref .t { font-weight:600; }
-  .ref .m { color:var(--muted); font-size:12px; margin-top:2px; }
-  .ref .n { margin-left:auto; color:var(--accent); font-size:11px; white-space:nowrap; }
-  footer { padding:10px 14px; border-top:1px solid var(--line); display:flex; flex-wrap:wrap; gap:8px; background:#fafafa; }
-  button { font:inherit; padding:6px 12px; border-radius:2px; border:1px solid #8a8886; background:#fff; cursor:pointer; }
-  button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
-  button:hover { filter:brightness(.95); }
-  #toast { position:fixed; left:10px; right:10px; bottom:58px; background:#323130; color:#fff; padding:8px 10px;
-           border-radius:3px; font-size:12px; opacity:0; transition:opacity .2s; pointer-events:none; }
-  #toast.show { opacity:.95; }
-</style>
+<link rel="stylesheet" href="css/panel.css">
 </head>
 <body>
 <header>
-  <h1>Citations &mdash; demo panel</h1>
-  <div id="mode" class="mode preview">Status: <b>preview (not inside Word)</b></div>
+  <div class="title-row">
+    <h1>Citations</h1>
+    <button id="btnMenu" class="icon" title="More options">&#8943;</button>
+  </div>
+  <div id="status" class="status">Loading&hellip;</div>
+  <div id="menu" class="menu" hidden>
+    <button data-act="exportLib">Export library (.json)</button>
+    <button data-act="importLib">Import library (.json)</button>
+    <button data-act="exportRis">Export library as RIS</button>
+    <button data-act="addStyle">Add citation style (.csl)&hellip;</button>
+    <button data-act="refreshAbbr">Fill missing journal abbreviations</button>
+    <button data-act="about">About</button>
+  </div>
 </header>
 
-<div class="section">
-  <label>Library</label>
-  <select>
-    <option>Grant R01 &mdash; references (demo)</option>
-    <option>Manuscript 2027 &mdash; references (demo)</option>
-    <option>Browse for a library&hellip;</option>
-  </select>
-</div>
-
-<div class="section row">
-  <div>
-    <label>Search</label>
-    <input id="q" type="search" placeholder="author, title, year&hellip;">
+<section class="tools">
+  <div class="row">
+    <button id="btnImport" class="primary">&#xFF0B; Import files</button>
+    <button id="btnId">PMID / DOI</button>
   </div>
-  <div style="flex:0 0 110px">
-    <label>Style</label>
-    <select><option>ACS</option><option>RSC</option><option>Vancouver</option></select>
+  <div id="idRow" class="row" hidden>
+    <input id="idInput" type="text" placeholder="e.g. 40696115  10.1038/s41551-025-01451-3">
+    <button id="btnIdAdd">Add</button>
   </div>
-</div>
+  <div class="row">
+    <input id="search" type="search" placeholder="Search author, title, journal, year&hellip;">
+    <select id="style" title="Citation style"></select>
+  </div>
+</section>
 
-<div id="list"></div>
+<div id="drop" class="drop">Drop .ris .nbib .bib .enw or EndNote .xml files here</div>
+<main id="list"></main>
 
 <footer>
-  <button class="primary" id="btnInsert">Insert citation</button>
-  <button id="btnClose">Close this</button>
+  <button id="btnInsert" class="primary" disabled>Insert citation</button>
+  <button id="btnBib" title="Insert the reference list at the cursor">Bibliography</button>
+  <button id="btnUpdate" title="Renumber all citations and rebuild the reference list">Update</button>
 </footer>
 <div id="toast"></div>
 
-<script>
-// Dummy references: placeholders only, not real papers.
-var refs = [
-  {a:"Author A; Author B", t:"Example title one about catalysis", j:"J. Demo Chem.", y:2021},
-  {a:"Author C; Author D; Author E", t:"Example title two on nanoparticles", j:"Demo Lett.", y:2019},
-  {a:"Author F", t:"Example title three, a review", j:"Demo Rev.", y:2023},
-  {a:"Author G; Author H", t:"Example title four on spectroscopy", j:"Phys. Demo", y:2018},
-  {a:"Author I; Author J", t:"Example title five on polymers", j:"Demo Mater.", y:2022}
-];
-var cited = [];          // order of first citation -> number
-var inWord = false;
+<input id="fileRefs" type="file" multiple accept=".ris,.nbib,.medline,.txt,.bib,.bibtex,.enw,.xml" hidden>
+<input id="fileLib" type="file" accept=".json" hidden>
+<input id="fileCsl" type="file" accept=".csl,.xml" hidden>
 
-function render() {
-  var q = document.getElementById("q").value.toLowerCase();
-  var list = document.getElementById("list");
-  list.innerHTML = "";
-  refs.forEach(function (r, i) {
-    var text = (r.a + " " + r.t + " " + r.j + " " + r.y).toLowerCase();
-    if (q && text.indexOf(q) < 0) return;
-    var num = cited.indexOf(i);
-    var div = document.createElement("div");
-    div.className = "ref" + (r.sel ? " selected" : "");
-    div.innerHTML = '<input type="checkbox"' + (r.sel ? " checked" : "") + '>' +
-      '<div><div class="t">' + r.t + '</div><div class="m">' + r.a + ' &middot; <i>' + r.j + '</i> ' + r.y + '</div></div>' +
-      (num >= 0 ? '<div class="n">cited [' + (num + 1) + ']</div>' : "");
-    div.onclick = function () { r.sel = !r.sel; render(); };
-    list.appendChild(div);
-  });
-}
-
-function toast(msg) {
-  var t = document.getElementById("toast");
-  t.textContent = msg; t.className = "show";
-  clearTimeout(t._h); t._h = setTimeout(function () { t.className = ""; }, 3000);
-}
-
-function numbersFor(selIdx) {
-  var nums = selIdx.map(function (i) {
-    if (cited.indexOf(i) < 0) cited.push(i);
-    return cited.indexOf(i) + 1;
-  });
-  return nums.sort(function (a, b) { return a - b; }).join(",");
-}
-
-document.getElementById("btnInsert").onclick = function () {
-  var selIdx = [];
-  refs.forEach(function (r, i) { if (r.sel) selIdx.push(i); });
-  if (!selIdx.length) { toast("Tick one or more references first."); return; }
-  var label = numbersFor(selIdx);
-  refs.forEach(function (r) { r.sel = false; });
-  render();
-  if (!inWord) { toast("Preview mode: in Word this would insert superscript " + label + " at the cursor."); return; }
-  Word.run(function (ctx) {
-    var r = ctx.document.getSelection().insertText(label, "End");
-    r.font.superscript = true;
-    return ctx.sync();
-  }).then(function () { toast("Inserted superscript " + label + " (demo)."); })
-    .catch(function (e) { toast("Could not insert: " + e.message); });
-};
-
-document.getElementById("btnClose").onclick = function () {
-  try {
-    if (inWord && Office.context.ui && Office.context.ui.closeContainer) { Office.context.ui.closeContainer(); return; }
-  } catch (e) {}
-  toast("To close the panel, use the \u00D7 at its top-right corner.");
-};
-
-document.getElementById("q").oninput = render;
-render();
-
-if (typeof Office !== "undefined") {
-  Office.onReady(function (info) {
-    if (info.host === Office.HostType.Word) {
-      inWord = true;
-      var m = document.getElementById("mode");
-      m.className = "mode";
-      m.innerHTML = "Status: <b>connected to Word</b>";
-    }
-  });
-}
-</script>
+<script src="lib/citeproc.js"></script>
+<script src="js/parsers.js"></script>
+<script src="js/format.js"></script>
+<script src="js/word.js"></script>
+<script src="js/app.js"></script>
 </body>
 </html>
