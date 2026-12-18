@@ -264,6 +264,23 @@
         Object.keys(lib.citations).forEach(function (t) { if (!live[t]) delete lib.citations[t]; });
 
         return ctx.sync().then(function () {
+          if (!bibs.length) return;
+          // Make sure every entry carries the bibliography style. (Word may drop the formatting of the
+          // last paragraph of inserted content, which showed as a wrongly indented last entry.)
+          var nb = ctx.document.contentControls.getByTag(BIB_TAG);
+          nb.load("items/tag");
+          return ctx.sync().then(function () {
+            nb.items.forEach(function (c) { c.paragraphs.load("items/text"); });
+            return ctx.sync();
+          }).then(function () {
+            nb.items.forEach(function (c) {
+              c.cannotEdit = false;
+              c.paragraphs.items.forEach(function (p) { p.style = BIB_STYLE; });
+              c.cannotEdit = true;
+            });
+            return ctx.sync();
+          });
+        }).then(function () {
           if (!useStyles || !bibs.length) return;
           // the bibliography style now exists in the document: apply the quick format settings to it
           var bibStyle = ctx.document.getStyles().getByNameOrNullObject(BIB_STYLE);
