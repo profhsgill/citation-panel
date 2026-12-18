@@ -127,7 +127,7 @@
   // Applies the panel's quick format settings to a Word style, but only the settings that changed
   // since last time (recorded in "applied"), so changes made in Word's Styles pane are kept.
   function setStyleFormat(style, want, applied, normal) {
-    if (!style || style.isNullObject) return;
+    if (!style) return;   // callers pass only real styles (a new style has no loaded isNullObject)
     ["font", "size", "color", "spaceAfter"].forEach(function (k) {
       var w = want[k] == null ? "" : String(want[k]), had = applied[k] == null ? "" : String(applied[k]);
       if (w === had) return;
@@ -269,6 +269,7 @@
           var bibStyle = ctx.document.getStyles().getByNameOrNullObject(BIB_STYLE);
           bibStyle.load("nameLocal");
           return ctx.sync().then(function () {
+            if (bibStyle.isNullObject) return;   // loaded above, so safe to read here
             setStyleFormat(bibStyle, { font: fmt.bibFont, size: fmt.bibSize, color: fmt.bibColor, spaceAfter: fmt.bibSpaceAfter },
               lib.formatApplied.bib, normal.isNullObject ? null : normal);
             return ctx.sync();
