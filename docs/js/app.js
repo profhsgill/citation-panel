@@ -266,7 +266,7 @@
         return refreshNow(true).then(function () { return res; });
       });
     }).then(function (res) {
-      W.resetCursorFormat();
+      W.resetCursorFormat().then(W.focusDocument);
       if (res.mode === "new") toast("Citation inserted.");
       else if (res.added) toast("Added " + res.added + " reference" + (res.added > 1 ? "s" : "") + " to the citation at the cursor.");
       else toast("Those references are already in the citation at the cursor.\nTo cite them elsewhere, click in the text outside the citation first.", 6000);
@@ -280,7 +280,7 @@
         if (!made) toast("This document already has a bibliography (now selected). Use Update to refresh it.");
         return refreshNow(true);
       });
-    }).catch(function (e) { showError("Could not insert the bibliography", e); });
+    }).then(W.focusDocument).catch(function (e) { showError("Could not insert the bibliography", e); });
   }
 
   // --------------------------------------------------- citation at the cursor
@@ -341,12 +341,12 @@
       var i = ((S.whereIdx[id] == null ? -1 : S.whereIdx[id]) + 1) % tags.length;
       if (S.ctx.kind === "cite" && tags[i] === tag && tags.length > 1) i = (i + 1) % tags.length;
       S.whereIdx[id] = i;
-      W.selectCitation(tags[i]).then(function () {
+      W.selectCitation(tags[i]).then(W.focusDocument).then(function () {
         toast("[" + (S.cited[id] || "?") + "] cited here: " + (i + 1) + " of " + tags.length + ". Click again for the next place.");
       });
     } else if (act === "remove") {
       var left = (S.lib.citations[tag] || []).filter(function (x) { return x !== id; });
-      if (left.length) { S.lib.citations[tag] = left; updateDocument(true); }
+      if (left.length) { S.lib.citations[tag] = left; updateDocument(true).then(W.focusDocument); }
       else removeWholeCitation(tag);
     } else if (act === "delcite") removeWholeCitation(tag);
   }
@@ -358,7 +358,7 @@
         S.ctx = { kind: "none" }; renderCtx();
         return refreshNow(true);
       });
-    }).then(function () { toast("Citation removed. Numbers updated."); })
+    }).then(function () { toast("Citation removed. Numbers updated."); W.focusDocument(); })
       .catch(function (e) { showError("Could not remove the citation", e); });
   }
 
@@ -599,7 +599,7 @@
     $("style").onchange = function (e) { S.lib.style = e.target.value; save(); updateDocument(true); };
     $("btnInsert").onclick = insertCitation;
     $("btnBib").onclick = insertBibliography;
-    $("btnUpdate").onclick = function () { updateDocument(false); };
+    $("btnUpdate").onclick = function () { updateDocument(false).then(W.focusDocument); };
     $("btnMenu").onclick = function (e) { e.stopPropagation(); $("menu").hidden = !$("menu").hidden; };
     $("menu").onclick = function (e) { var a = e.target.getAttribute("data-act"); if (a) menuAction(a); };
     document.addEventListener("click", function (e) {

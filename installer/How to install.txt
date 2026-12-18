@@ -1,0 +1,17 @@
+CITATION PANEL FOR WORD - INSTALLATION (Windows, Microsoft 365 Word)
+
+1. Unzip this download (right-click > Extract All). Do not run the files from inside the zip.
+2. Double-click install-windows.bat
+   - If Windows says "Windows protected your PC": click More info > Run anyway.
+   - When Windows asks "Do you want to allow this app to make changes?": click Yes.
+3. Close ALL Word windows, then open Word again.
+4. In Word: Home > Add-ins > Advanced...
+   Click the SHARED FOLDER tab at the top, choose Citation Panel, click Add.
+   (Only needed once.)
+5. Done. Open the panel any time with References > Citations.
+
+TO REMOVE: double-click uninstall-windows.bat, then restart Word.
+
+NOTE: Word shows only one shared-folder catalog. If you already added another one in
+File > Options > Trust Center > Trust Center Settings > Trusted Add-in Catalogs,
+remove it there before installing.

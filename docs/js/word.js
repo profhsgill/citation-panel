@@ -201,6 +201,17 @@
     }).catch(function () {});
   }
 
+  // Gives keyboard focus back to the document, so typing continues there (Word 365 desktop, WordApiDesktop 1.4).
+  function focusDocument() {
+    try {
+      if (!Office.context.requirements.isSetSupported("WordApiDesktop", "1.4")) return Promise.resolve(false);
+    } catch (e) { return Promise.resolve(false); }
+    return Word.run(function (ctx) {
+      ctx.document.activeWindow.setFocus();
+      return ctx.sync();
+    }).then(function () { return true; }, function () { return false; });
+  }
+
   // Reads (without changing anything) which references are cited, in document order.
   function scanCitations(lib) {
     return Word.run(function (ctx) {
@@ -284,6 +295,6 @@
   }
 
   root.CPWord = { cursorContext: cursorContext, selectCitation: selectCitation, deleteCitation: deleteCitation,
-    convertToPlainText: convertToPlainText, inWord: inWord, loadLibrary: loadLibrary, saveLibrary: saveLibrary, scanCitations: scanCitations, resetCursorFormat: resetCursorFormat, _bibliographyOoxml: bibliographyOoxml,
+    convertToPlainText: convertToPlainText, inWord: inWord, loadLibrary: loadLibrary, saveLibrary: saveLibrary, scanCitations: scanCitations, resetCursorFormat: resetCursorFormat, focusDocument: focusDocument, _bibliographyOoxml: bibliographyOoxml,
     insertCitation: insertCitation, insertBibliography: insertBibliography, refreshDocument: refreshDocument };
 })(typeof window !== "undefined" ? window : globalThis);
