@@ -73,6 +73,32 @@
     else range.font.superscript = !!run.sup;
   }
 
+  // --- bibliography as Office Open XML: one paragraph per entry, hanging indent, tab after the number
+  function xmlText(t) { return t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+  function runXml(run) {
+    var pr = (run.bold ? "<w:b/>" : "") + (run.italic ? "<w:i/>" : "") +
+      (run.sup ? '<w:vertAlign w:val="superscript"/>' : run.sub ? '<w:vertAlign w:val="subscript"/>' : "");
+    return run.text.split("\t").map(function (piece, i) {
+      var x = i > 0 ? "<w:r>" + (pr ? "<w:rPr>" + pr + "</w:rPr>" : "") + "<w:tab/></w:r>" : "";
+      if (piece) x += "<w:r>" + (pr ? "<w:rPr>" + pr + "</w:rPr>" : "") + '<w:t xml:space="preserve">' + xmlText(piece) + "</w:t></w:r>";
+      return x;
+    }).join("");
+  }
+  function bibliographyOoxml(entries) {
+    var paras = entries.map(function (runs) {
+      return '<w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="567"/></w:tabs><w:ind w:left="567" w:hanging="567"/></w:pPr>' +
+        runs.map(runXml).join("") + "</w:p>";
+    }).join("");
+    return '<pkg:package xmlns:pkg="http://schemas.microsoft.com/office/2006/xmlPackage">' +
+      '<pkg:part pkg:name="/_rels/.rels" pkg:contentType="application/vnd.openxmlformats-package.relationships+xml"><pkg:xmlData>' +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>' +
+      "</Relationships></pkg:xmlData></pkg:part>" +
+      '<pkg:part pkg:name="/word/document.xml" pkg:contentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"><pkg:xmlData>' +
+      '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' + paras +
+      "</w:body></w:document></pkg:xmlData></pkg:part></pkg:package>";
+  }
+
   function newTag() { return CITE_PREFIX + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
 
   // Inserts a citation at the cursor. If the cursor is inside an existing citation,
@@ -112,7 +138,7 @@
       return ctx.sync().then(function () {
         var existing = ccs.items.filter(function (c) { return c.tag === BIB_TAG; });
         if (existing.length) { existing[0].select(); return ctx.sync().then(function () { return false; }); }
-        var para = ctx.document.getSelection().paragraphs.getLast().insertParagraph("", "After");
+        var para = ctx.document.getSelection().paragraphs.getLast().insertParagraph("Bibliography", "After");
         var cc = para.insertContentControl();
         cc.tag = BIB_TAG;
         cc.title = "Bibliography";
@@ -142,17 +168,11 @@
           cc.cannotEdit = true;
         });
 
+        var ooxml = bibliographyOoxml(out.bibliography.length ? out.bibliography
+          : [[{ text: "(No citations in this document yet.)" }]]);
         bibs.forEach(function (cc) {
           cc.cannotEdit = false;
-          cc.clear();
-          var para = cc.paragraphs.getFirst();
-          var entries = out.bibliography.length ? out.bibliography : [[{ text: "(No citations in this document yet.)" }]];
-          entries.forEach(function (runs, i) {
-            if (i > 0) para = para.insertParagraph("", "After");
-            runs.forEach(function (run) { applyRun(para.insertText(run.text, "End"), run); });
-            para.leftIndent = 28;
-            para.firstLineIndent = -28;
-          });
+          cc.insertOoxml(ooxml, "Replace");      // replaces the whole list in one step
           cc.cannotEdit = true;
         });
 
@@ -196,6 +216,6 @@
     });
   }
 
-  root.CPWord = { inWord: inWord, loadLibrary: loadLibrary, saveLibrary: saveLibrary, scanCitations: scanCitations, resetCursorFormat: resetCursorFormat,
+  root.CPWord = { inWord: inWord, loadLibrary: loadLibrary, saveLibrary: saveLibrary, scanCitations: scanCitations, resetCursorFormat: resetCursorFormat, _bibliographyOoxml: bibliographyOoxml,
     insertCitation: insertCitation, insertBibliography: insertBibliography, refreshDocument: refreshDocument };
 })(typeof window !== "undefined" ? window : globalThis);

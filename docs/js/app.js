@@ -2,7 +2,7 @@
 (function () {
   "use strict";
   var P = window.CPParsers, F = window.CPFormat, W = window.CPWord;
-  var VERSION = "0.2.0";
+  var VERSION = "0.2.1";
 
   var BUILTIN_STYLES = [
     { id: "american-chemical-society", name: "ACS", file: "csl/american-chemical-society.csl" },
