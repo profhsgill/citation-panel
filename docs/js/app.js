@@ -818,8 +818,7 @@
       '<div class="edit-bar"><b>Edit reference</b><span class="sp"></span>' + buttons + "</div>" +
       typeSel + field("Title", "title", 2) + field(authorLabel, "author", 3) +
       list(spec.main) +
-      (spec.more.length ? '<details class="more"><summary>More fields</summary>' + list(spec.more) + "</details>" : "") +
-      '<div class="edit-foot">' + buttons + "</div></div>";
+      (spec.more.length ? '<details class="more"><summary>More fields</summary>' + list(spec.more) + "</details>" : "") + "</div>";
   }
 
   // Live check of the abbreviation while you type: compare with PubMed's, ask where it applies.
