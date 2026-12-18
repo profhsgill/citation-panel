@@ -84,3 +84,4 @@ footer { padding:8px 12px; border-top:1px solid var(--line); display:flex; gap:6
 .jm-src.warn, .jm-off { color:var(--warn); }
 .abbr-prompt { background:#fff4ce; border:1px solid #f1d78c; padding:6px 8px; margin:2px 0 8px; line-height:1.45; }
 .abbr-prompt .actions button { margin-right:6px; }
+.dbg { font-size:10px; color:#999; word-break:break-all; }

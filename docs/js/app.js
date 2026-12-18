@@ -562,6 +562,10 @@
       });
     }).then(function (res) {
       W.resetCursorFormat().then(W.focusDocument);
+      if (res.debug) {   // temporary: what Word reported about the citations near the cursor
+        var st = $("status");
+        st.innerHTML = esc(st.textContent) + '<br><span class="dbg">insert: ' + esc(res.mode) + " \u00B7 " + esc(res.debug) + "</span>";
+      }
       if (res.mode === "new") toast("Citation inserted.");
       else if (res.added) toast("Added " + res.added + " reference" + (res.added > 1 ? "s" : "") + " to the citation next to the cursor.");
       else toast("Already in the citation at the cursor, so nothing changed.\nTo cite it again elsewhere, put the cursor somewhere else in the text first.", 6000);

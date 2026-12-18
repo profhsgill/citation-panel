@@ -166,13 +166,27 @@
         all.load("items/tag");
         return ctx.sync().then(function () {
           var cites = all.items.filter(function (c) { return c.tag && c.tag.indexOf(CITE_PREFIX) === 0; });
-          var rels = cites.map(function (c) { return c.getRange("Whole").compareLocationWith(sel); });
+          // three ways of asking Word whether a citation touches the cursor
+          var rels = cites.map(function (c) {
+            return { whole: c.getRange("Whole").compareLocationWith(sel),
+                     after: c.getRange("After").compareLocationWith(sel),
+                     before: c.getRange("Before").compareLocationWith(sel) };
+          });
           return ctx.sync().then(function () {
+            // for the diagnostic line: the citation just before the cursor and the one just after
+            var prev = -1;
+            rels.forEach(function (r, i) { if (r.whole.value === "Before" || r.whole.value === "AdjacentBefore") prev = i; });
+            var debug = [prev, prev + 1].filter(function (i) { return i >= 0 && i < cites.length; }).map(function (i) {
+              return "#" + (i + 1) + " whole=" + rels[i].whole.value + " after=" + rels[i].after.value + " before=" + rels[i].before.value;
+            });
             for (var i = 0; i < cites.length; i++) {
-              var v = rels[i].value;
-              if (v === "AdjacentBefore" || v === "AdjacentAfter") return mergeInto(cites[i].tag);
+              var w = rels[i].whole.value, a = rels[i].after.value, b = rels[i].before.value;
+              if (w === "AdjacentBefore" || w === "AdjacentAfter" || a === "Equal" || b === "Equal") {
+                var r = mergeInto(cites[i].tag); r.debug = debug.join("; "); return r;
+              }
             }
-            return insertNew();
+            var n = insertNew();
+            return n.then(function (res) { res.debug = debug.join("; ") || "no citations yet"; return res; });
           });
         });
       });
