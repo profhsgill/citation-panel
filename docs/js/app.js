@@ -92,38 +92,81 @@
   }
 
   // ------------------------------------------------------ journal memory
-  // Remembers each journal's full name and abbreviation (lib.journals), learned from any reference
-  // that has both, and fills them into references from the same journal that lack one.
+  // Remembers each journal's full name and abbreviation, learned from any reference that has both,
+  // and fills them into references from the same journal that lack one.
+  // Shared by all documents: kept in the panel's storage on this computer AND copied in full into
+  // every document's library, so opening any document restores it if that storage is ever cleared.
+  // Entry: { full, short, t: time learned, manual: true if you corrected it by hand }
   var JOURNAL_TYPES = /^article-(journal|magazine|newspaper)$/;
+  var STORE_KEY = "cp.journals.v1";
   function jkey(s) { return String(s || "").toLowerCase().replace(/[^a-z0-9]/g, ""); }
 
-  function learnJournal(it, overwrite) {
+  function storeKey() {
+    var pk = "";
+    try { pk = (window.Office && Office.context && Office.context.partitionKey) || ""; } catch (e) {}
+    return pk + STORE_KEY;
+  }
+  function readShared() {
+    try { return JSON.parse(window.localStorage.getItem(storeKey()) || "{}") || {}; } catch (e) { return {}; }
+  }
+  function writeShared(mem) {
+    try { window.localStorage.setItem(storeKey(), JSON.stringify(mem)); } catch (e) {}
+  }
+
+  // A hand correction beats a learned entry; otherwise the newer entry wins.
+  function better(a, b) {
+    if (!a) return b;
+    if (!b) return a;
+    if (!!a.manual !== !!b.manual) return a.manual ? a : b;
+    return (b.t || 0) > (a.t || 0) ? b : a;
+  }
+  function mergeMemories(a, b) {
+    var out = {};
+    Object.keys(a || {}).forEach(function (k) { out[k] = a[k]; });
+    Object.keys(b || {}).forEach(function (k) {
+      var e = b[k];
+      if (e && typeof e.full === "string" && typeof e.short === "string" && e.full && e.short) out[k] = better(out[k], e);
+    });
+    return out;
+  }
+
+  // Combines this document's memory with the shared one; both end up holding the full memory.
+  function syncMemory() {
+    var before = JSON.stringify(S.lib.journals || {});
+    var merged = mergeMemories(readShared(), S.lib.journals || {});
+    writeShared(merged);
+    S.lib.journals = merged;
+    if (JSON.stringify(merged) !== before) S.memDirty = true;
+  }
+
+  function learnJournal(it, overwrite, manual) {
     if (!it || !JOURNAL_TYPES.test(it.type)) return false;
     var full = it["container-title"], short = it["container-title-short"];
     if (!full || !short) return false;
     var mem = S.lib.journals = S.lib.journals || {}, k = jkey(full);
     if (mem[k] && !overwrite) return false;
-    mem[k] = { full: full, short: short };
+    if (mem[k] && mem[k].short === short && mem[k].full === full && (!manual || mem[k].manual)) return false;
+    mem[k] = { full: full, short: short, t: Date.now(), manual: !!manual };
+    S.memDirty = true;
     return true;
   }
 
-  // Fills missing names from memory. With "journal" set (a key), forces that journal's abbreviation
-  // onto all its references (used after you correct one by hand). Returns the ids that changed.
+  // Fills missing names from memory; hand-corrected abbreviations are applied everywhere.
+  // With onlyKey (a journal key), forces that journal's abbreviation onto all its references.
+  // Returns the ids that changed.
   function applyJournalMemory(onlyKey) {
     var mem = S.lib.journals || {}, byShort = {}, changed = [];
     Object.keys(mem).forEach(function (k) { byShort[jkey(mem[k].short)] = mem[k]; });
     Object.keys(S.lib.items).forEach(function (id) {
       var it = S.lib.items[id];
       if (!JOURNAL_TYPES.test(it.type)) return;
-      var k = jkey(it["container-title"]);
+      var k = jkey(it["container-title"]), m = mem[k];
       if (onlyKey) {
-        if (k === onlyKey && mem[k] && it["container-title-short"] !== mem[k].short) {
-          it["container-title-short"] = mem[k].short; changed.push(id);
-        }
+        if (k === onlyKey && m && it["container-title-short"] !== m.short) { it["container-title-short"] = m.short; changed.push(id); }
         return;
       }
-      if (it["container-title"] && !it["container-title-short"] && mem[k]) {
-        it["container-title-short"] = mem[k].short; changed.push(id);
+      if (it["container-title"] && m && (!it["container-title-short"] || (m.manual && it["container-title-short"] !== m.short))) {
+        it["container-title-short"] = m.short; changed.push(id);
       } else if (!it["container-title"] && it["container-title-short"] && byShort[jkey(it["container-title-short"])]) {
         it["container-title"] = byShort[jkey(it["container-title-short"])].full; changed.push(id);
       }
@@ -133,7 +176,34 @@
 
   function learnAll() {
     Object.keys(S.lib.items).forEach(function (id) { learnJournal(S.lib.items[id], false); });
+    syncMemory();
     return applyJournalMemory();
+  }
+
+  function journalCount() { return Object.keys(S.lib.journals || {}).length; }
+
+  function exportJournals() {
+    syncMemory();
+    var out = { app: "citation-panel", kind: "journal-list", version: 1, exported: new Date().toISOString(),
+                count: journalCount(), journals: S.lib.journals || {} };
+    download("journal-list.json", JSON.stringify(out, null, 1), "application/json");
+    refocus();
+  }
+
+  function importJournals(file) {
+    readFile(file).then(function (t) {
+      var j;
+      try { j = JSON.parse(t); } catch (e) { j = null; }
+      if (!j || j.kind !== "journal-list" || !j.journals) { toast("That file is not a Citation Panel journal list (.json).", 5000); return; }
+      var before = journalCount();
+      S.lib.journals = mergeMemories(S.lib.journals || {}, j.journals);
+      syncMemory();
+      var changed = applyJournalMemory();
+      render(); save(); refreshIfCited(changed);
+      toast("Journal list imported: " + Object.keys(j.journals).length + " journals (" + (journalCount() - before) + " new). " +
+        changed.length + " reference" + (changed.length === 1 ? "" : "s") + " updated.", 6000);
+      refocus();
+    });
   }
 
   function reportImport(r, label) {
@@ -535,7 +605,8 @@
       it.issued = { "date-parts": [parts] };
     }
     var also = [];
-    if ((it["container-title-short"] || "") !== oldShort && learnJournal(it, true)) {
+    if ((it["container-title-short"] || "") !== oldShort && learnJournal(it, true, true)) {
+      syncMemory();
       also = applyJournalMemory(jkey(it["container-title"])).filter(function (x) { return x !== id; });
       if (also.length) toast("Abbreviation also updated in " + also.length + " other reference" + (also.length > 1 ? "s" : "") + " from this journal.");
     }
@@ -646,8 +717,10 @@
       download("citation-library.ris", Object.keys(S.lib.items).map(function (id) { return toRIS(S.lib.items[id]); }).join("\r\n\r\n") + "\r\n", "application/x-research-info-systems");
       refocus();
     } else if (act === "addStyle") $("fileCsl").click();
+    else if (act === "exportJournals") exportJournals();
+    else if (act === "importJournals") $("fileJournals").click();
     else if (act === "refreshAbbr") { setStatus("Looking up journal abbreviations\u2026"); fillAbbreviations(null, false).then(updateStatus).then(refocus); }
-    else if (act === "about") toast("Citation Panel " + VERSION + "\nCitation formatting: citeproc-js with CSL styles (citationstyles.org).\nThe library is stored inside this Word document.", 7000);
+    else if (act === "about") toast("Citation Panel " + VERSION + "\nCitation formatting: citeproc-js with CSL styles (citationstyles.org).\nThe library is stored inside this Word document.\nJournal memory: " + journalCount() + " journals (shared by all documents).", 7000);
   }
 
   function resetConvertItem() {
@@ -660,6 +733,7 @@
     readFile(file).then(function (t) {
       try {
         var j = JSON.parse(t), items = j.items || {};
+        if (j.kind === "journal-list") { toast("This is a journal list: use \u22EF \u2192 Import journal list.", 5000); return; }
         var arr = Object.keys(items).map(function (k) { var c = JSON.parse(JSON.stringify(items[k])); delete c.id; return c; });
         var res = addItems(arr);
         reportImport(res, "Library");
@@ -689,6 +763,7 @@
     $("fileRefs").onchange = function (e) { importFiles(e.target.files); e.target.value = ""; };
     $("fileLib").onchange = function (e) { if (e.target.files[0]) importLibrary(e.target.files[0]); e.target.value = ""; };
     $("fileCsl").onchange = function (e) { if (e.target.files[0]) addStyle(e.target.files[0]); e.target.value = ""; };
+    $("fileJournals").onchange = function (e) { if (e.target.files[0]) importJournals(e.target.files[0]); e.target.value = ""; };
     $("btnId").onclick = function () { var r = $("idRow"); r.hidden = !r.hidden; if (!r.hidden) $("idInput").focus(); };
     $("btnIdAdd").onclick = addByIds;
     $("idInput").onkeydown = function (e) { if (e.key === "Enter") addByIds(); };
@@ -758,7 +833,8 @@
             if (nt !== t) { it["container-title"] = nt; fixed++; }
           }
         });
-        if (learnAll().length) fixed++;
+        S.memDirty = false;
+        if (learnAll().length || S.memDirty) fixed++;
         if (fixed) save();
       }
       fillStyleMenu();
