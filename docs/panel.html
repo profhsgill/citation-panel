@@ -11,6 +11,7 @@
     <button data-act="importLib">Import library (.json)</button>
     <button data-act="exportRis">Export library as RIS</button>
     <button data-act="format">Citation &amp; bibliography format&hellip;</button>
+    <button data-act="journals">Journal abbreviations&hellip;</button>
     <button data-act="exportJournals">Export journal abbreviations&hellip;</button>
     <button data-act="importJournals">Import journal abbreviations&hellip;</button>
     <button data-act="addStyle">Add citation style (.csl)&hellip;</button>
@@ -36,6 +37,13 @@
 </section>
 
 <section id="ctx" class="ctx" hidden></section>
+<section id="jm" class="ctx jm" hidden>
+  <div class="ctx-head"><b>Journal abbreviations</b><span class="sp"></span><button class="link" id="jmClose">Close</button></div>
+  <div class="fnote">Shared by all your documents. PubMed&rsquo;s official abbreviation is looked up online once per journal.
+    Change an abbreviation here to use it for every reference from that journal.</div>
+  <input id="jmSearch" type="search" placeholder="Find a journal&hellip;">
+  <div id="jmList"></div>
+</section>
 <section id="fmt" class="ctx fmt" hidden>
   <div class="ctx-head"><b>Citation &amp; bibliography format</b></div>
   <label class="chk"><input type="checkbox" id="fLink"> Link citation numbers to the bibliography (Ctrl+Click to jump)</label>

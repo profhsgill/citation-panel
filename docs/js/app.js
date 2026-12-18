@@ -68,8 +68,10 @@
 
   // Adds parsed items to the library, merging duplicates. Returns {added, merged, ids}.
   function addItems(items) {
-    var idx = keyIndex(), added = 0, merged = 0, ids = [];
+    var idx = keyIndex(), added = 0, merged = 0, ids = [], officials = [];
     items.forEach(function (it) {
+      if (it._abbrNLM && it["container-title"] && JOURNAL_TYPES.test(it.type))
+        officials.push([it["container-title"], P.dotAbbrev(it._abbrNLM, it["container-title"]), issnOf(it)]);
       var keys = P.keysOf(it), hit = null;
       keys.forEach(function (k) { if (!hit && idx[k]) hit = idx[k]; });
       if (hit) {
@@ -87,16 +89,18 @@
         added++; ids.push(id);
       }
     });
+    officials.forEach(function (o) { recordOfficial(o[0], o[1], o[2]); });
     var fromMemory = learnAll();
     return { added: added, merged: merged, ids: ids, fromMemory: fromMemory.length };
   }
 
   // ------------------------------------------------------ journal memory
-  // Remembers each journal's full name and abbreviation, learned from any reference that has both,
-  // and fills them into references from the same journal that lack one.
-  // Shared by all documents: kept in the panel's storage on this computer AND copied in full into
-  // every document's library, so opening any document restores it if that storage is ever cleared.
-  // Entry: { full, short, t: time learned, manual: true if you corrected it by hand }
+  // One entry per journal, shared by all documents (panel storage on this computer) and copied in
+  // full into every document's library, so opening any document restores it after a cache clear.
+  //   { full, short: abbreviation in use, official: PubMed's abbreviation (with periods),
+  //     source: "pubmed" | "crossref" | "file" | "you", manual: you chose a different one,
+  //     issn: [..], noPubMed: time PubMed was asked and did not know the journal, t: time }
+  // The official form is looked up ONLINE in PubMed's journal catalog, once per journal, then stored.
   var JOURNAL_TYPES = /^article-(journal|magazine|newspaper)$/;
   var STORE_KEY = "cp.journals.v1";
   function jkey(s) { return String(s || "").toLowerCase().replace(/[^a-z0-9]/g, ""); }
@@ -113,19 +117,36 @@
     try { window.localStorage.setItem(storeKey(), JSON.stringify(mem)); } catch (e) {}
   }
 
-  // A hand correction beats a learned entry; otherwise the newer entry wins.
+  // Which entry wins when two copies disagree: your most recent decision (typing your own OR going back
+  // to PubMed's); without any decision, the one with PubMed's form; otherwise the newer.
+  function decidedAt(e) { return e.chosen || (e.manual ? (e.t || 1) : 0); }   // older entries: "manual" counts as a decision
   function better(a, b) {
     if (!a) return b;
     if (!b) return a;
-    if (!!a.manual !== !!b.manual) return a.manual ? a : b;
+    if (decidedAt(a) !== decidedAt(b)) return decidedAt(a) > decidedAt(b) ? a : b;
+    if (!!a.official !== !!b.official) return a.official ? a : b;
     return (b.t || 0) > (a.t || 0) ? b : a;
+  }
+  function mergeEntry(a, b) {
+    var w = better(a, b), o = w === a ? b : a, out = {};
+    Object.keys(w).forEach(function (k) { out[k] = w[k]; });
+    if (o) {
+      if (!out.official && o.official) out.official = o.official;
+      var issn = (out.issn || []).slice();
+      (o.issn || []).forEach(function (x) { if (issn.indexOf(x) < 0) issn.push(x); });
+      if (issn.length) out.issn = issn;
+      if (!out.official && o.noPubMed && !out.noPubMed) out.noPubMed = o.noPubMed;
+    }
+    if (out.official) delete out.noPubMed;
+    return out;
   }
   function mergeMemories(a, b) {
     var out = {};
     Object.keys(a || {}).forEach(function (k) { out[k] = a[k]; });
     Object.keys(b || {}).forEach(function (k) {
       var e = b[k];
-      if (e && typeof e.full === "string" && typeof e.short === "string" && e.full && e.short) out[k] = better(out[k], e);
+      if (e && typeof e.full === "string" && typeof e.short === "string" && e.full && e.short)
+        out[k] = out[k] ? mergeEntry(out[k], e) : e;
     });
     return out;
   }
@@ -139,34 +160,65 @@
     if (JSON.stringify(merged) !== before) S.memDirty = true;
   }
 
-  function learnJournal(it, overwrite, manual) {
+  function mem() { return (S.lib.journals = S.lib.journals || {}); }
+  function issnOf(it) {
+    var m = String(it.ISSN || "").match(/\d{4}-?\d{3}[\dX]/i);
+    return m ? m[0].toUpperCase().replace(/^(\d{4})(\d{3}[\dX])$/, "$1-$2") : "";
+  }
+  function addIssn(e, issn) {
+    if (!issn) return;
+    e.issn = e.issn || [];
+    if (e.issn.indexOf(issn) < 0) e.issn.push(issn);
+  }
+
+  // A reference teaches the memory only about journals it does not know yet (source "file").
+  function learnJournal(it) {
     if (!it || !JOURNAL_TYPES.test(it.type)) return false;
     var full = it["container-title"], short = it["container-title-short"];
-    if (!full || !short) return false;
-    var mem = S.lib.journals = S.lib.journals || {}, k = jkey(full);
-    if (mem[k] && !overwrite) return false;
-    if (mem[k] && mem[k].short === short && mem[k].full === full && (!manual || mem[k].manual)) return false;
-    mem[k] = { full: full, short: short, t: Date.now(), manual: !!manual };
+    if (!full) return false;
+    var m = mem(), k = jkey(full);
+    if (m[k]) { addIssn(m[k], issnOf(it)); return false; }
+    if (!short || it.cpAbbrLocal) return false;
+    m[k] = { full: full, short: short, source: "file", t: Date.now() };
+    addIssn(m[k], issnOf(it));
     S.memDirty = true;
     return true;
   }
 
-  // Fills missing names from memory; hand-corrected abbreviations are applied everywhere.
-  // With onlyKey (a journal key), forces that journal's abbreviation onto all its references.
-  // Returns the ids that changed.
-  function applyJournalMemory(onlyKey) {
-    var mem = S.lib.journals || {}, byShort = {}, changed = [];
-    Object.keys(mem).forEach(function (k) { byShort[jkey(mem[k].short)] = mem[k]; });
+  // PubMed's abbreviation for a journal (from a .nbib file or from the online lookup).
+  function recordOfficial(full, official, issn) {
+    if (!full || !official) return;
+    var m = mem(), k = jkey(full), e = m[k];
+    if (!e) e = m[k] = { full: full, short: official };
+    e.official = official;
+    delete e.noPubMed;
+    if (!e.manual) { e.short = official; e.source = "pubmed"; }
+    addIssn(e, issn);
+    e.t = Date.now();
+    S.memDirty = true;
+  }
+
+  // Your choice for a journal's abbreviation (from the editor or the Journal abbreviations list).
+  function setJournalAbbr(full, value) {
+    var m = mem(), k = jkey(full), e = m[k] || (m[k] = { full: full });
+    e.short = value;
+    e.manual = !!e.official ? value !== e.official : true;
+    e.source = e.manual ? "you" : (e.official ? "pubmed" : "you");
+    e.t = e.chosen = Date.now();
+    S.memDirty = true;
+  }
+
+  // Puts each journal's abbreviation into its references (except "only this reference" ones).
+  // Also fills a missing full name from a known abbreviation. Returns the ids that changed.
+  function applyJournalMemory() {
+    var m = mem(), byShort = {}, changed = [];
+    Object.keys(m).forEach(function (k) { byShort[jkey(m[k].short)] = m[k]; });
     Object.keys(S.lib.items).forEach(function (id) {
       var it = S.lib.items[id];
       if (!JOURNAL_TYPES.test(it.type)) return;
-      var k = jkey(it["container-title"]), m = mem[k];
-      if (onlyKey) {
-        if (k === onlyKey && m && it["container-title-short"] !== m.short) { it["container-title-short"] = m.short; changed.push(id); }
-        return;
-      }
-      if (it["container-title"] && m && (!it["container-title-short"] || (m.manual && it["container-title-short"] !== m.short))) {
-        it["container-title-short"] = m.short; changed.push(id);
+      var e = m[jkey(it["container-title"])];
+      if (it["container-title"] && e && !it.cpAbbrLocal && it["container-title-short"] !== e.short) {
+        it["container-title-short"] = e.short; changed.push(id);
       } else if (!it["container-title"] && it["container-title-short"] && byShort[jkey(it["container-title-short"])]) {
         it["container-title"] = byShort[jkey(it["container-title-short"])].full; changed.push(id);
       }
@@ -175,17 +227,90 @@
   }
 
   function learnAll() {
-    Object.keys(S.lib.items).forEach(function (id) { learnJournal(S.lib.items[id], false); });
+    Object.keys(S.lib.items).forEach(function (id) { learnJournal(S.lib.items[id]); });
     syncMemory();
     return applyJournalMemory();
   }
 
-  function journalCount() { return Object.keys(S.lib.journals || {}).length; }
+  function journalCount() { return Object.keys(mem()).length; }
 
+  // ---------------------------------------- online lookup in PubMed's journal catalog
+  var EUTILS = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/";
+  function nlmSearch(term) {
+    return fetch(EUTILS + "esearch.fcgi?db=nlmcatalog&retmode=json&retmax=10&tool=citation-panel&term=" + encodeURIComponent(term))
+      .then(function (r) { if (!r.ok) throw new Error("PubMed " + r.status); return r.json(); })
+      .then(function (j) { return (j.esearchresult && j.esearchresult.idlist) || []; });
+  }
+  function nlmSummaries(ids) {
+    if (!ids.length) return Promise.resolve([]);
+    return fetch(EUTILS + "esummary.fcgi?db=nlmcatalog&retmode=json&tool=citation-panel&id=" + ids.join(","))
+      .then(function (r) { if (!r.ok) throw new Error("PubMed " + r.status); return r.json(); })
+      .then(function (j) {
+        var res = j.result || {};
+        return (res.uids || []).map(function (u) {
+          var r = res[u] || {}, t = (r.titlemainlist && r.titlemainlist[0] && r.titlemainlist[0].title) || r.titlemain || "";
+          return { title: t, ta: r.medlineta || "" };
+        });
+      });
+  }
+  // Resolves to PubMed's abbreviation (NLM form, no periods), "" if PubMed does not know the journal.
+  // Rejects on network trouble (then nothing is stored and it is tried again later).
+  function lookupJournal(full, issns) {
+    var byIssn = (issns || []).length
+      ? nlmSearch(issns.map(function (x) { return x + "[issn]"; }).join(" OR ")).then(nlmSummaries)
+      : Promise.resolve([]);
+    return byIssn.then(function (list) {
+      var hit = list.filter(function (s) { return s.ta; })[0];
+      if (hit) return hit.ta;
+      return sleep(350).then(function () { return nlmSearch('"' + full + '"[Title]'); }).then(nlmSummaries).then(function (l2) {
+        var want = jkey(P.nlmJournal(full));
+        var exact = l2.filter(function (s) { return s.ta && jkey(P.nlmJournal(s.title.replace(/\.$/, ""))) === want; })[0];
+        return exact ? exact.ta : "";
+      });
+    });
+  }
+
+  // Checks every journal in this document that has no official form yet (once per journal).
+  var verifying = null, triedThisSession = {};
+  function verifyJournals() {
+    if (verifying) return verifying;
+    var m = mem(), todo = {};
+    Object.keys(S.lib.items).forEach(function (id) {
+      var it = S.lib.items[id], full = it["container-title"];
+      if (!JOURNAL_TYPES.test(it.type) || !full) return;
+      var k = jkey(full), e = m[k];
+      if ((e && (e.official || e.noPubMed)) || triedThisSession[k]) return;
+      var t = todo[k] || (todo[k] = { full: full, issn: [] });
+      (e && e.issn || []).concat(issnOf(it) ? [issnOf(it)] : []).forEach(function (x) { if (t.issn.indexOf(x) < 0) t.issn.push(x); });
+    });
+    var keys = Object.keys(todo);
+    if (!keys.length) return Promise.resolve(0);
+    var found = 0, chain = Promise.resolve();
+    keys.forEach(function (k) {
+      chain = chain.then(function () {
+        triedThisSession[k] = true;
+        return lookupJournal(todo[k].full, todo[k].issn).then(function (ta) {
+          if (ta) { recordOfficial(todo[k].full, P.dotAbbrev(ta, todo[k].full), todo[k].issn[0]); found++; }
+          else if (mem()[k]) { mem()[k].noPubMed = Date.now(); S.memDirty = true; }   // remembered: not asked again
+          // (a journal with no abbreviation at all has no entry to mark; it is asked again next session)
+        }, function () { delete triedThisSession[k]; }).then(function () { return sleep(350); });
+      });
+    });
+    verifying = chain.then(function () {
+      verifying = null;
+      syncMemory();
+      var changed = applyJournalMemory();
+      if (S.memDirty || changed.length) { render(); save(); renderJournals(); refreshIfCited(changed); }
+      return found;
+    });
+    return verifying;
+  }
+
+  // ---------------------------------------- export / import of the journal abbreviations
   function exportJournals() {
     syncMemory();
-    var out = { app: "citation-panel", kind: "journal-list", version: 1, exported: new Date().toISOString(),
-                count: journalCount(), journals: S.lib.journals || {} };
+    var out = { app: "citation-panel", kind: "journal-list", version: 2, exported: new Date().toISOString(),
+                count: journalCount(), journals: mem() };
     download("journal-abbreviations.json", JSON.stringify(out, null, 1), "application/json");
     refocus();
   }
@@ -196,14 +321,51 @@
       try { j = JSON.parse(t); } catch (e) { j = null; }
       if (!j || j.kind !== "journal-list" || !j.journals) { toast("That file is not a Citation Panel journal abbreviations file (.json).", 5000); return; }
       var before = journalCount();
-      S.lib.journals = mergeMemories(S.lib.journals || {}, j.journals);
+      S.lib.journals = mergeMemories(mem(), j.journals);
       syncMemory();
       var changed = applyJournalMemory();
-      render(); save(); refreshIfCited(changed);
+      render(); save(); renderJournals(); refreshIfCited(changed);
       toast("Journal abbreviations imported: " + Object.keys(j.journals).length + " journals (" + (journalCount() - before) + " new). " +
         changed.length + " reference" + (changed.length === 1 ? "" : "s") + " updated.", 6000);
       refocus();
     });
+  }
+
+  // ---------------------------------------- the "Journal abbreviations" list
+  var SOURCE_LABEL = { pubmed: "PubMed", crossref: "Crossref", file: "from file", you: "yours" };
+  function refsPerJournal() {
+    var n = {};
+    Object.keys(S.lib.items).forEach(function (id) { var k = jkey(S.lib.items[id]["container-title"]); if (k) n[k] = (n[k] || 0) + 1; });
+    return n;
+  }
+  function renderJournals() {
+    var box = $("jmList");
+    if (!box || $("jm").hidden) return;
+    var m = mem(), n = refsPerJournal(), q = jkey($("jmSearch").value);
+    var keys = Object.keys(m).filter(function (k) { return !q || k.indexOf(q) >= 0 || jkey(m[k].short).indexOf(q) >= 0; })
+      .sort(function (a, b) { return (n[b] ? 1 : 0) - (n[a] ? 1 : 0) || m[a].full.localeCompare(m[b].full); });
+    if (!keys.length) { box.innerHTML = '<div class="fnote">No journals remembered yet.</div>'; return; }
+    box.innerHTML = keys.map(function (k) {
+      var e = m[k], differs = e.official && e.short !== e.official;
+      var src = e.official ? (differs ? "yours (PubMed differs)" : "PubMed") : (SOURCE_LABEL[e.source] || "from file") +
+        (e.noPubMed ? " \u00B7 not in PubMed" : "");
+      return '<div class="jm-row" data-k="' + esc(k) + '"><div class="jm-full">' + esc(e.full) +
+        (n[k] ? ' <span class="jm-n">' + n[k] + " ref" + (n[k] > 1 ? "s" : "") + " here</span>" : "") + "</div>" +
+        '<div class="jm-line"><input type="text" data-jm="abbr" value="' + esc(e.short) + '">' +
+        '<span class="jm-src' + (differs ? " warn" : "") + '">' + esc(src) + "</span></div>" +
+        (differs ? '<div class="jm-line"><span class="jm-off">PubMed: ' + esc(e.official) + '</span>' +
+          '<button class="link" data-jm="reset">Use PubMed\u2019s</button></div>' : "") + "</div>";
+    }).join("");
+  }
+  function openJournals() { $("jm").hidden = false; $("jmSearch").value = ""; renderJournals(); $("jm").scrollIntoView({ block: "nearest" }); }
+  function changeJournal(k, value) {
+    var e = mem()[k];
+    if (!e || !value || value === e.short) { renderJournals(); return; }
+    setJournalAbbr(e.full, value);
+    syncMemory();
+    var changed = applyJournalMemory();
+    render(); save(); renderJournals(); refreshIfCited(changed);
+    toast(e.full + ": now \u201C" + value + "\u201D" + (changed.length ? " in " + changed.length + " reference" + (changed.length > 1 ? "s" : "") + " here." : "."));
   }
 
   function reportImport(r, label) {
@@ -243,7 +405,7 @@
       if (unreadable.length) setTimeout(function () { toast("No references found in: " + unreadable.join(", "), 5000); }, 3600);
       render(); save();
       refocus();
-      fillAbbreviations(res.ids, true);
+      verifyJournals().then(function () { return fillAbbreviations(res.ids, true); });
     });
   }
 
@@ -286,6 +448,7 @@
       if (failed.length) setTimeout(function () { toast("Not found: " + failed.join(", "), 6000); }, 3600);
       $("idInput").value = "";
       render(); save(); updateStatus();
+      verifyJournals();
       refocus();
     });
   }
@@ -304,8 +467,13 @@
         var it = S.lib.items[id];
         var get = it.DOI ? fetchCrossref(it.DOI) : fetchPubMed([it.PMID]).then(function (a) { return a[0]; });
         return get.then(function (found) {
-          if (found && found["container-title-short"]) {
+          if (found && found["container-title-short"] && !it["container-title-short"]) {
             it["container-title-short"] = P.dotAbbrev(found["container-title-short"], it["container-title"] || found["container-title"]);
+            var ck = jkey(it["container-title"]);
+            if (it["container-title"] && !mem()[ck]) {
+              mem()[ck] = { full: it["container-title"], short: it["container-title-short"], source: "crossref", t: Date.now() };
+              S.memDirty = true;
+            }
             filled++;
           }
         }, function () {}).then(function () { return sleep(350); });
@@ -548,14 +716,47 @@
     return (arr || []).map(function (a) { return a.literal || (a.family + (a.given ? ", " + a.given : "")); }).join("; ");
   }
 
+  function abbrPromptHtml(it) {
+    var p = S.abbrPrompt;
+    if (!p || p.id !== it.id) return "";
+    return '<div class="abbr-prompt">PubMed\u2019s abbreviation for <i>' + esc(p.full) + "</i>: <b>" + esc(p.official) +
+      "</b><br>You typed: <b>" + esc(p.mine) + "</b>" +
+      '<div class="actions"><button class="link" data-act="abbrOfficial">Use PubMed\u2019s</button>' +
+      '<button class="link" data-act="abbrMine">Keep mine for this journal</button>' +
+      '<button class="link" data-act="abbrOnly">Only this reference</button></div></div>';
+  }
+
+  function chooseAbbr(choice) {
+    var p = S.abbrPrompt; if (!p) return;
+    var it = S.lib.items[p.id], changed = [p.id];
+    S.abbrPrompt = null;
+    if (!it) { render(); return; }
+    if (choice === "official") {
+      delete it.cpAbbrLocal;
+      it["container-title-short"] = p.official;
+      changed = changed.concat(applyJournalMemory());
+    } else if (choice === "mine") {
+      delete it.cpAbbrLocal;
+      setJournalAbbr(p.full, p.mine);
+      syncMemory();
+      changed = changed.concat(applyJournalMemory());
+      toast(p.full + ": \u201C" + p.mine + "\u201D will be used for all its references.");
+    } else {
+      it["container-title-short"] = p.mine;
+      it.cpAbbrLocal = true;
+      toast("Only this reference uses \u201C" + p.mine + "\u201D.");
+    }
+    render(); save(); renderJournals(); refreshIfCited(changed); refocus();
+  }
+
   function detailsHtml(it) {
     var y = ((it.issued || {})["date-parts"] || [[]])[0].join("-");
     var vol = [it.volume && "vol. " + it.volume, it.issue && "no. " + it.issue, it.page && "pp. " + it.page].filter(Boolean).join(", ");
-    return '<div class="details">' +
+    return '<div class="details">' + abbrPromptHtml(it) +
       "<div><b>Authors:</b> " + esc(names(it.author) || "\u2014") + "</div>" +
       (it.editor ? "<div><b>Editors:</b> " + esc(names(it.editor)) + "</div>" : "") +
       "<div><b>Journal/book:</b> " + esc(it["container-title"] || "\u2014") +
-      (it["container-title-short"] ? " (" + esc(it["container-title-short"]) + ")" : "") + "</div>" +
+      (it["container-title-short"] ? " (" + esc(it["container-title-short"]) + (it.cpAbbrLocal ? ", this reference only" : "") + ")" : "") + "</div>" +
       "<div><b>Date:</b> " + esc(y || "\u2014") + (vol ? " \u00B7 " + esc(vol) : "") + "</div>" +
       (it.DOI ? '<div><b>DOI:</b> ' + esc(it.DOI) + "</div>" : "") +
       (it.PMID ? "<div><b>PMID:</b> " + esc(it.PMID) + (it.PMCID ? " \u00B7 " + esc(it.PMCID) : "") + "</div>" : "") +
@@ -604,16 +805,25 @@
       if (m >= 1 && m <= 12) parts.push(m);
       it.issued = { "date-parts": [parts] };
     }
-    var also = [];
-    if ((it["container-title-short"] || "") !== oldShort && learnJournal(it, true, true)) {
-      syncMemory();
-      also = applyJournalMemory(jkey(it["container-title"])).filter(function (x) { return x !== id; });
-      if (also.length) toast("Abbreviation also updated in " + also.length + " other reference" + (also.length > 1 ? "s" : "") + " from this journal.");
+    var also = [], newShort = it["container-title-short"] || "";
+    if (newShort !== oldShort && newShort && it["container-title"] && JOURNAL_TYPES.test(it.type)) {
+      var je = mem()[jkey(it["container-title"])];
+      if (je && je.official && newShort !== je.official) {
+        it["container-title-short"] = oldShort || je.short;      // unchanged until you choose
+        S.abbrPrompt = { id: id, mine: newShort, official: je.official, full: it["container-title"] };
+      } else {
+        delete it.cpAbbrLocal;
+        setJournalAbbr(it["container-title"], newShort);
+        syncMemory();
+        also = applyJournalMemory().filter(function (x) { return x !== id; });
+        if (also.length) toast("Abbreviation also updated in " + also.length + " other reference" + (also.length > 1 ? "s" : "") + " from this journal.");
+      }
     }
     also = also.concat(learnAll());
     S.editing = null;
+    if (S.abbrPrompt) S.open[id] = true;
     render(); save(); refreshIfCited([id].concat(also));
-    refocus();
+    if (!S.abbrPrompt) refocus();
   }
 
   function deleteRef(id) {
@@ -717,6 +927,7 @@
       download("citation-library.ris", Object.keys(S.lib.items).map(function (id) { return toRIS(S.lib.items[id]); }).join("\r\n\r\n") + "\r\n", "application/x-research-info-systems");
       refocus();
     } else if (act === "addStyle") $("fileCsl").click();
+    else if (act === "journals") openJournals();
     else if (act === "exportJournals") exportJournals();
     else if (act === "importJournals") $("fileJournals").click();
     else if (act === "refreshAbbr") { setStatus("Looking up journal abbreviations\u2026"); fillAbbreviations(null, false).then(updateStatus).then(refocus); }
@@ -763,6 +974,18 @@
     $("fileRefs").onchange = function (e) { importFiles(e.target.files); e.target.value = ""; };
     $("fileLib").onchange = function (e) { if (e.target.files[0]) importLibrary(e.target.files[0]); e.target.value = ""; };
     $("fileCsl").onchange = function (e) { if (e.target.files[0]) addStyle(e.target.files[0]); e.target.value = ""; };
+    $("jmClose").onclick = function () { $("jm").hidden = true; refocus(); };
+    $("jmSearch").oninput = renderJournals;
+    $("jmList").addEventListener("change", function (e) {
+      if (e.target.getAttribute("data-jm") !== "abbr") return;
+      changeJournal(e.target.closest(".jm-row").getAttribute("data-k"), e.target.value.trim());
+    });
+    $("jmList").addEventListener("keydown", function (e) { if (e.key === "Enter" && e.target.getAttribute("data-jm") === "abbr") e.target.blur(); });
+    $("jmList").addEventListener("click", function (e) {
+      if (e.target.getAttribute("data-jm") !== "reset") return;
+      var k = e.target.closest(".jm-row").getAttribute("data-k"), je = mem()[k];
+      if (je && je.official) changeJournal(k, je.official);
+    });
     $("fileJournals").onchange = function (e) { if (e.target.files[0]) importJournals(e.target.files[0]); e.target.value = ""; };
     $("btnId").onclick = function () { var r = $("idRow"); r.hidden = !r.hidden; if (!r.hidden) $("idInput").focus(); };
     $("btnIdAdd").onclick = addByIds;
@@ -795,6 +1018,9 @@
       else if (act === "cancelEdit") { S.editing = null; render(); refocus(); }
       else if (act === "saveEdit") saveEdit(id, refEl.querySelector(".edit"));
       else if (act === "delete") deleteRef(id);
+      else if (act === "abbrOfficial") chooseAbbr("official");
+      else if (act === "abbrMine") chooseAbbr("mine");
+      else if (act === "abbrOnly") chooseAbbr("only");
       else if (act === "toggle") { S.selected[id] = !S.selected[id]; S.confirmDelete = null; render(); }
     };
     $("list").ondblclick = function (e) {
@@ -836,6 +1062,7 @@
         S.memDirty = false;
         if (learnAll().length || S.memDirty) fixed++;
         if (fixed) save();
+        setTimeout(verifyJournals, 800);
       }
       fillStyleMenu();
       render(); updateStatus();

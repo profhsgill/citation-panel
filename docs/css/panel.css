@@ -73,3 +73,14 @@ footer { padding:8px 12px; border-top:1px solid var(--line); display:flex; gap:6
 .frow select { max-width:none; flex:1; }
 .frow input[type=color] { width:36px; height:24px; padding:0; border:1px solid #c8c8c8; }
 .fnote { font-size:11px; color:var(--muted); margin:8px 0 6px; line-height:1.4; }
+.jm #jmSearch { width:100%; margin:4px 0 6px; }
+#jmList { max-height:320px; overflow-y:auto; }
+.jm-row { padding:5px 0; border-top:1px solid #e3eaf5; }
+.jm-full { font-size:12px; font-weight:600; }
+.jm-n { font-weight:normal; color:var(--muted); font-size:11px; }
+.jm-line { display:flex; align-items:center; gap:6px; margin-top:3px; font-size:11px; }
+.jm-line input { flex:1; min-width:0; padding:3px 6px; }
+.jm-src { color:var(--muted); white-space:nowrap; }
+.jm-src.warn, .jm-off { color:var(--warn); }
+.abbr-prompt { background:#fff4ce; border:1px solid #f1d78c; padding:6px 8px; margin:2px 0 8px; line-height:1.45; }
+.abbr-prompt .actions button { margin-right:6px; }
