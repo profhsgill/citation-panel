@@ -152,12 +152,32 @@
         if (!parent.isNullObject && parent.tag === BIB_TAG) {
           throw new Error("the cursor is inside the bibliography. Click in the text where the citation should go");
         }
-        if (!parent.isNullObject && parent.tag && parent.tag.indexOf(CITE_PREFIX) === 0) {
-          var cur = lib.citations[parent.tag] || [], added = 0;
+        function mergeInto(tag) {
+          var cur = lib.citations[tag] || [], added = 0;
           ids.forEach(function (id) { if (cur.indexOf(id) < 0) { cur.push(id); added++; } });
-          lib.citations[parent.tag] = cur;
-          return { mode: "merge", tag: parent.tag, added: added };
+          lib.citations[tag] = cur;
+          return { mode: "merge", tag: tag, added: added };
         }
+        if (!parent.isNullObject && parent.tag && parent.tag.indexOf(CITE_PREFIX) === 0) return mergeInto(parent.tag);
+
+        // A citation touching the cursor (right before or right after it) is extended too, instead of
+        // putting a second citation next to it (two citations "1" side by side read as "11").
+        var all = ctx.document.body.contentControls;
+        all.load("items/tag");
+        return ctx.sync().then(function () {
+          var cites = all.items.filter(function (c) { return c.tag && c.tag.indexOf(CITE_PREFIX) === 0; });
+          var rels = cites.map(function (c) { return c.getRange("Whole").compareLocationWith(sel); });
+          return ctx.sync().then(function () {
+            for (var i = 0; i < cites.length; i++) {
+              var v = rels[i].value;
+              if (v === "AdjacentBefore" || v === "AdjacentAfter") return mergeInto(cites[i].tag);
+            }
+            return insertNew();
+          });
+        });
+      });
+
+      function insertNew() {
         var tag = newTag();
         var range = sel.insertText("\u2026", "End");
         var cc = range.insertContentControl();
@@ -169,7 +189,7 @@
           cc.getRange("After").select();
           return ctx.sync();
         }).then(function () { return { mode: "new", tag: tag }; }, function () { return { mode: "new", tag: tag }; });
-      });
+      }
     });
   }
 

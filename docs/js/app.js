@@ -563,8 +563,8 @@
     }).then(function (res) {
       W.resetCursorFormat().then(W.focusDocument);
       if (res.mode === "new") toast("Citation inserted.");
-      else if (res.added) toast("Added " + res.added + " reference" + (res.added > 1 ? "s" : "") + " to the citation at the cursor.");
-      else toast("Those references are already in the citation at the cursor.\nTo cite them elsewhere, click in the text outside the citation first.", 6000);
+      else if (res.added) toast("Added " + res.added + " reference" + (res.added > 1 ? "s" : "") + " to the citation next to the cursor.");
+      else toast("Already in the citation at the cursor, so nothing changed.\nTo cite it again elsewhere, put the cursor somewhere else in the text first.", 6000);
     }).catch(function (e) { showError("Could not insert the citation", e); });
   }
 
