@@ -1,15 +1,18 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- Published version (GitHub Pages). -->
 <OfficeApp xmlns="http://schemas.microsoft.com/office/appforoffice/1.1"
            xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+           xmlns:bt="http://schemas.microsoft.com/office/officeappbasictypes/1.0"
+           xmlns:ov="http://schemas.microsoft.com/office/taskpaneappversionoverrides"
            xsi:type="TaskPaneApp">
   <Id>7879c512-c04c-42d1-930d-3eda0af71b73</Id>
-  <Version>0.1.0.0</Version>
+  <Version>0.3.0.0</Version>
   <ProviderName>Lab citation tools</ProviderName>
   <DefaultLocale>en-US</DefaultLocale>
   <DisplayName DefaultValue="Citation Panel"/>
-  <Description DefaultValue="Citation side panel for Word."/>
-  <IconUrl DefaultValue="https://profhsgill.github.io/citation-panel/icon-32.png"/>
-  <HighResolutionIconUrl DefaultValue="https://profhsgill.github.io/citation-panel/icon-64.png"/>
+  <Description DefaultValue="Import references (PubMed, publishers, EndNote) and cite them in ACS, RSC or any CSL style."/>
+  <IconUrl DefaultValue="https://profhsgill.github.io/citation-panel/assets/icon-32.png"/>
+  <HighResolutionIconUrl DefaultValue="https://profhsgill.github.io/citation-panel/assets/icon-64.png"/>
   <SupportUrl DefaultValue="https://profhsgill.github.io/citation-panel/"/>
   <Hosts>
     <Host Name="Document"/>
@@ -18,4 +21,69 @@
     <SourceLocation DefaultValue="https://profhsgill.github.io/citation-panel/index.html"/>
   </DefaultSettings>
   <Permissions>ReadWriteDocument</Permissions>
+
+  <!-- Adds a "Citations" button to Word's References tab -->
+  <VersionOverrides xmlns="http://schemas.microsoft.com/office/taskpaneappversionoverrides" xsi:type="VersionOverridesV1_0">
+    <Hosts>
+      <Host xsi:type="Document">
+        <DesktopFormFactor>
+          <GetStarted>
+            <Title resid="GetStarted.Title"/>
+            <Description resid="GetStarted.Description"/>
+            <LearnMoreUrl resid="GetStarted.LearnMoreUrl"/>
+          </GetStarted>
+          <FunctionFile resid="Commands.Url"/>
+          <ExtensionPoint xsi:type="PrimaryCommandSurface">
+            <OfficeTab id="TabReferences">
+              <Group id="CP.Group">
+                <Label resid="CP.GroupLabel"/>
+                <Icon>
+                  <bt:Image size="16" resid="Icon.16"/>
+                  <bt:Image size="32" resid="Icon.32"/>
+                  <bt:Image size="80" resid="Icon.80"/>
+                </Icon>
+                <Control xsi:type="Button" id="CP.OpenPanel">
+                  <Label resid="CP.ButtonLabel"/>
+                  <Supertip>
+                    <Title resid="CP.ButtonLabel"/>
+                    <Description resid="CP.ButtonTip"/>
+                  </Supertip>
+                  <Icon>
+                    <bt:Image size="16" resid="Icon.16"/>
+                    <bt:Image size="32" resid="Icon.32"/>
+                    <bt:Image size="80" resid="Icon.80"/>
+                  </Icon>
+                  <Action xsi:type="ShowTaskpane">
+                    <TaskpaneId>CP.Taskpane</TaskpaneId>
+                    <SourceLocation resid="Taskpane.Url"/>
+                  </Action>
+                </Control>
+              </Group>
+            </OfficeTab>
+          </ExtensionPoint>
+        </DesktopFormFactor>
+      </Host>
+    </Hosts>
+    <Resources>
+      <bt:Images>
+        <bt:Image id="Icon.16" DefaultValue="https://profhsgill.github.io/citation-panel/assets/icon-16.png"/>
+        <bt:Image id="Icon.32" DefaultValue="https://profhsgill.github.io/citation-panel/assets/icon-32.png"/>
+        <bt:Image id="Icon.80" DefaultValue="https://profhsgill.github.io/citation-panel/assets/icon-80.png"/>
+      </bt:Images>
+      <bt:Urls>
+        <bt:Url id="GetStarted.LearnMoreUrl" DefaultValue="https://profhsgill.github.io/citation-panel/"/>
+        <bt:Url id="Commands.Url" DefaultValue="https://profhsgill.github.io/citation-panel/commands.html"/>
+        <bt:Url id="Taskpane.Url" DefaultValue="https://profhsgill.github.io/citation-panel/index.html"/>
+      </bt:Urls>
+      <bt:ShortStrings>
+        <bt:String id="GetStarted.Title" DefaultValue="Citation Panel is ready"/>
+        <bt:String id="CP.GroupLabel" DefaultValue="Citation Panel"/>
+        <bt:String id="CP.ButtonLabel" DefaultValue="Citations"/>
+      </bt:ShortStrings>
+      <bt:LongStrings>
+        <bt:String id="GetStarted.Description" DefaultValue="Open it from References &gt; Citations."/>
+        <bt:String id="CP.ButtonTip" DefaultValue="Open the citation panel: import references, insert citations and build the bibliography."/>
+      </bt:LongStrings>
+    </Resources>
+  </VersionOverrides>
 </OfficeApp>
