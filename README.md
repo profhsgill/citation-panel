@@ -5,7 +5,7 @@ It replaces EndNote's Cite While You Write for numbered styles such as ACS and R
 
 ## What it does (version 0.5.5)
 - **Import** .ris (publishers), .nbib (PubMed), .bib (BibTeX), .enw and EndNote .xml files:
-  use *Import files* or drag files onto the panel. Duplicates (same DOI, PMID or title) are merged.
+  use *Add citations → From files* or drag files onto the panel. Duplicates (same DOI, PMID or title) are merged.
 - **Journal names**: full names are stored properly capitalized (PubMed's lower-case names and
   ' : subtitle' / '(place)' extras are cleaned). The style decides whether the full name or the abbreviation is printed.
   *Edit journal abbreviations* (... menu): one entry per journal, shared by all documents on this computer and copied
