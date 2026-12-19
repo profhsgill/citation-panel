@@ -1,0 +1,63 @@
+CITATION JEDI (Mac) - collecting citations
+==========================================
+
+Collects the citation files you download (PubMed .nbib, publisher .ris, .bib, .enw,
+EndNote .xml) into a citation library for your project. Later, in Word, the
+Citation Jedi panel brings that library into your document.
+
+Nothing to install from the internet: it uses what comes with macOS.
+
+
+SET IT UP (once)
+----------------
+1. Unzip the download (double-click the zip).
+2. Double-click "Set up Citation Jedi.command".
+   - If the Mac says it cannot verify the file (or "unidentified developer"):
+     click Done (or OK), open System Settings > Privacy & Security, scroll down,
+     click "Open Anyway" next to the file's name, and confirm.
+   - It puts "Citation Jedi" in the Applications folder inside your home folder,
+     and shows it in Finder. Press any key to close the Terminal window.
+(After a new version, run "Set up Citation Jedi.command" again.)
+
+
+START AND STOP
+--------------
+Start: double-click "Start Citation Jedi.command", or open Citation Jedi from
+Applications, Launchpad or Spotlight (Cmd+Space, type Citation Jedi).
+Its icon appears in the Dock.
+A message confirms which folder it watches (normally Downloads).
+
+The first time, the Mac asks whether Citation Jedi may use your Downloads folder
+and send notifications: click Allow for both.
+
+Stop: right-click Citation Jedi in the Dock > Quit. Nothing keeps running after that.
+Tip: right-click its Dock icon > Options > Keep in Dock, to start it from there.
+
+
+COLLECTING
+----------
+1. Download a citation file from PubMed or a publisher, as usual.
+2. Citation Jedi asks "Add this to a citation library?" and shows the paper.
+   Pick a library from the list (the last one you used is already selected):
+   - one of your recent libraries, or
+   - "Choose another library..." to pick an existing library file (.json), or
+   - "Create a new library..." to choose a folder and a name for a new one.
+3. Click Add. Click "Don't add" to leave the file where it is.
+
+After adding, the downloaded file is moved into a "Citation records" folder next
+to the library, so Downloads stays clean. These are the original files from
+PubMed or the publisher; the library itself is the .json file.
+A notification says what was added.
+
+If a paper is already in the library (same DOI, PubMed ID, or same title and
+year), it is not added twice; any missing details are filled in.
+
+Files that were in Downloads before you started are left alone. To add them,
+click the Citation Jedi icon in the Dock and choose "Add files...".
+If your browser saves downloads somewhere else, choose "Change folder..." there.
+
+
+IN WORD
+-------
+In the Citation Jedi panel: under "Add citations from", click Library and choose
+the library (.json). You can do this again later: only new papers are added.

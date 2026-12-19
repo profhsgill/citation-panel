@@ -1,7 +1,7 @@
 @echo off
 setlocal EnableDelayedExpansion
 title Citation Jedi - uninstall
-REM Removes everything install-windows.bat set up (also an older C:\CitationPanel install).
+REM Removes everything "Install Citation Jedi in Word.bat" set up (also an older C:\CitationPanel install).
 set "CATKEY=HKCU\Software\Microsoft\Office\16.0\WEF\TrustedCatalogs\{6a3c0d2e-8f41-4b7e-9c1a-2f5e7d9b4c11}"
 
 echo Removing the add-in folder from Word...

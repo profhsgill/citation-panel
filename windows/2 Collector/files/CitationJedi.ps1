@@ -1,4 +1,4 @@
-# Citation Jedi for Windows
+﻿# Citation Jedi for Windows
 # While this window is open, it watches your Downloads folder. When a citation file arrives
 # (.nbib, .ris, .bib, .enw, EndNote .xml, PubMed .txt) it asks whether to add it to a citation
 # library, then moves the file into a "Citation records" folder next to that library.

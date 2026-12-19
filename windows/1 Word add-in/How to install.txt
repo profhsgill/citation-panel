@@ -1,7 +1,7 @@
 CITATION JEDI FOR WORD - INSTALLATION (Windows, Microsoft 365 Word)
 
 1. Unzip this download (right-click > Extract All). Do not run the files from inside the zip.
-2. Double-click install-windows.bat
+2. Double-click "Install Citation Jedi in Word.bat"
    - If Windows says "Windows protected your PC": click More info > Run anyway.
    - When Windows asks "Do you want to allow this app to make changes?": click Yes.
 3. Close ALL Word windows, then open Word again.
@@ -14,7 +14,7 @@ What the installer sets up: a folder C:\CitationJedi holding the add-in's descri
 (manifest-github.xml), shared on this PC as \\YOUR-PC\CitationJedi. Word calls such a
 folder a "trusted add-in catalog": a place where it looks for add-ins.
 
-TO REMOVE: double-click uninstall-windows.bat, then restart Word.
+TO REMOVE: double-click "Remove Citation Jedi from Word.bat", then restart Word.
 
 NOTE: Word shows only one shared-folder catalog. If the installer lists other folders,
 remove them in File > Options > Trust Center > Trust Center Settings >

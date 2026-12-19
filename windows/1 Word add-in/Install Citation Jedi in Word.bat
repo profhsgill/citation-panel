@@ -19,7 +19,7 @@ set "CATROOT=HKCU\Software\Microsoft\Office\16.0\WEF\TrustedCatalogs"
 
 if not exist "%SRC%" (
   echo manifest-github.xml was not found next to this file.
-  echo Unzip the whole download first, then run install-windows.bat from that folder.
+  echo Unzip the whole download first, then run "Install Citation Jedi in Word.bat" from that folder.
   pause & exit /b 1
 )
 

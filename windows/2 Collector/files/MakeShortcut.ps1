@@ -1,4 +1,4 @@
-# Puts a "Citation Jedi" shortcut, with its icon, on the desktop.
+﻿# Puts a "Citation Jedi" shortcut, with its icon, on the desktop.
 $files = Split-Path -Parent $MyInvocation.MyCommand.Path
 $desktop = [Environment]::GetFolderPath('Desktop')
 $link = Join-Path $desktop 'Citation Jedi.lnk'

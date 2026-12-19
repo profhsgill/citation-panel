@@ -8,10 +8,14 @@ Citation Panel brings that library into your document.
 Nothing to install. Keep this whole folder together (for example in Documents).
 
 
+SET IT UP (optional, once)
+--------------------------
+Double-click "Set up Citation Jedi.cmd": it puts a Citation Jedi icon on your desktop.
+(If you move this folder later, run it again.)
+
 START IT
 --------
-Double-click "Citation Jedi.cmd".
-(Optional, once: double-click "Make desktop shortcut.cmd" to get a desktop icon.)
+Double-click "Start Citation Jedi.cmd" (or the desktop icon).
 
 A small window opens. While it is open, it watches your Downloads folder.
 To stop, close the window. Nothing keeps running after that.
@@ -52,9 +56,10 @@ You can import the same library again later: only the new papers are added.
 
 FILES IN THIS FOLDER
 --------------------
-Citation Jedi.cmd            starts Citation Jedi
-Make desktop shortcut.cmd    puts a Citation Jedi icon on your desktop
+Start Citation Jedi.cmd      starts Citation Jedi
+Set up Citation Jedi.cmd     puts a Citation Jedi icon on your desktop
 files\                       the program (CitationJedi.ps1), the file reader
                              shared with the Citation Panel (parsers.js,
                              jedi-core.js) and the icon
+How to use Citation Jedi.txt this file
 Settings (recent libraries) are kept in %APPDATA%\CitationJedi.
