@@ -683,7 +683,7 @@
   function render() {
     var list = $("list"), ids = Object.keys(S.lib.items);
     if (!ids.length) {
-      list.innerHTML = '<div class="empty">No references yet.<br>Use <b>From files</b> (or drag files here) for .ris, .nbib, .bib, .enw or EndNote .xml files, or add <b>By PMID / DOI</b>.</div>';
+      list.innerHTML = '<div class="empty">No references yet.<br>Add citations from a <b>Library</b>, from <b>Citation files</b> (or drag files here: .ris, .nbib, .bib, .enw, EndNote .xml), or by <b>PMID / DOI</b>.</div>';
       updateButtons(); return;
     }
     ids.sort(function (a, b) {
@@ -1071,14 +1071,16 @@
   // ---------------------------------------------------------------- wiring
   function wire() {
     // "From files" looks pressed while the file window is open; afterwards no focus ring is left on it.
-    var importDone = function () { var b = $("btnImport"); b.classList.remove("on"); b.blur(); };
+    // "Library" and "Citation files" look pressed while their file window is open; afterwards no focus ring is left.
+    var importDone = function () { ["btnImport", "btnLib"].forEach(function (id) { var b = $(id); b.classList.remove("on"); b.blur(); }); };
     $("btnImport").onclick = function () { this.classList.add("on"); $("fileRefs").click(); };
+    $("btnLib").onclick = function () { this.classList.add("on"); $("fileLib").click(); };
     $("fileRefs").onchange = function (e) { importDone(); importFiles(e.target.files); e.target.value = ""; };
-    $("fileRefs").addEventListener("cancel", importDone);
+    ["fileRefs", "fileLib"].forEach(function (id) { $(id).addEventListener("cancel", importDone); });
     // older engines have no "cancel" event: the panel gets focus back when the file window closes
-    window.addEventListener("focus", function () { setTimeout(function () { if (!$("fileRefs").files.length) importDone(); }, 300); });
+    window.addEventListener("focus", function () { setTimeout(function () { if (!$("fileRefs").files.length && !$("fileLib").files.length) importDone(); }, 300); });
     $("btnId").addEventListener("click", function () { this.blur(); });
-    $("fileLib").onchange = function (e) { if (e.target.files[0]) importLibrary(e.target.files[0]); e.target.value = ""; };
+    $("fileLib").onchange = function (e) { importDone(); if (e.target.files[0]) importLibrary(e.target.files[0]); e.target.value = ""; };
     $("fileCsl").onchange = function (e) { if (e.target.files[0]) addStyle(e.target.files[0]); e.target.value = ""; };
     $("jmClose").onclick = function () { $("jm").hidden = true; refocus(); };
     $("jmSearch").oninput = renderJournals;

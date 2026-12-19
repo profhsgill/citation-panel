@@ -5,7 +5,7 @@ It replaces EndNote's Cite While You Write for numbered styles such as ACS and R
 
 ## What it does (version 0.5.5)
 - **Import** .ris (publishers), .nbib (PubMed), .bib (BibTeX), .enw and EndNote .xml files:
-  use *Add citations → From files* or drag files onto the panel. Duplicates (same DOI, PMID or title) are merged.
+  use *Add citations from → Citation files* or drag files onto the panel. Duplicates (same DOI, PMID or title) are merged.
 - **Journal names**: full names are stored properly capitalized (PubMed's lower-case names and
   ' : subtitle' / '(place)' extras are cleaned). The style decides whether the full name or the abbreviation is printed.
   *Edit journal abbreviations* (... menu): one entry per journal, shared by all documents on this computer and copied
@@ -63,7 +63,7 @@ Always bump `version.json` when publishing.
 `jedi/` holds Citation Jedi: you start it when you want to collect references, and close it when done.
 While open, it watches Downloads; for each citation file it asks which library to add it to (or
 creates one), then moves the file into a "Citation records" folder next to that library. The library
-is the same .json format the panel's *Import library* reads, and importing again only adds new papers.
+is the same .json format the panel's *Add citations from → Library* reads, and importing again only adds new papers.
 
 - `jedi/shared/jedi-core.js`: shared logic (uses the panel's `docs/js/parsers.js`, plain ES5)
 - `jedi/windows/`: Windows version (PowerShell + Windows Forms, nothing to install)

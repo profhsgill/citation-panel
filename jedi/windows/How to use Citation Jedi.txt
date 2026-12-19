@@ -45,7 +45,8 @@ folder name.
 
 IN WORD
 -------
-In the Citation Panel: ... menu -> Import library (.json) -> choose the library.
+In Word, in the Citation Jedi panel: under "Add citations from", click Library
+and choose the library (.json).
 You can import the same library again later: only the new papers are added.
 
 
