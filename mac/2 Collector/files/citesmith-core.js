@@ -1,4 +1,4 @@
-/* Citation Jedi - shared logic for Windows and Mac.
+/* CiteSmith - shared logic for Windows and Mac.
  * Uses the Citation Panel's own reader (parsers.js, loaded before this file), so a downloaded
  * file is read exactly as the panel in Word would read it.
  * Plain older JavaScript (ES5) on purpose: Windows runs it in its built-in browser engine.
@@ -25,7 +25,7 @@
 
   // text of a downloaded file -> {format, count, labels[], items[]}
   var lastItems = [];
-  function jediParse(text) {
+  function csParse(text) {
     var r = { format: "", items: [] };
     try { r = P.parseAny(text); } catch (e) { r = { format: "", items: [] }; }
     lastItems = r.items;
@@ -45,16 +45,16 @@
   }
 
   // Number of references in a library file, or -1 if the text is not a library.
-  function jediCount(text) {
+  function csCount(text) {
     try { var j = readLibrary(text); return j ? Object.keys(j.items).length : -1; } catch (e) { return -1; }
   }
 
-  function jediNewLibrary(name) { return JSON.stringify(newLibrary(name), null, 1); }
+  function csNewLibrary(name) { return JSON.stringify(newLibrary(name), null, 1); }
 
-  // Adds items (JSON array from jediParse) to a library (its text). Duplicates (same DOI, PMID,
+  // Adds items (JSON array from csParse) to a library (its text). Duplicates (same DOI, PMID,
   // or same title and year) are merged: the existing record only gains fields it lacked.
   // -> {library: new text, added, already, labelsAdded[], labelsAlready[], total}
-  function jediAdd(libText, itemsJson) {
+  function csAdd(libText, itemsJson) {
     var lib = readLibrary(libText);
     if (!lib) throw new Error("not a library");
     var items = JSON.parse(itemsJson), idx = {}, out = { added: 0, already: 0, labelsAdded: [], labelsAlready: [] };
@@ -92,29 +92,29 @@
     return JSON.stringify(out);
   }
 
-  // Adds what jediParse read last (saves passing the references back and forth).
-  // The new library text is kept apart (jediLastLibrary), so the summary stays small.
+  // Adds what csParse read last (saves passing the references back and forth).
+  // The new library text is kept apart (csLastLibrary), so the summary stays small.
   var lastLibrary = "";
-  function jediAddParsed(libText) {
-    var r = JSON.parse(jediAdd(libText, JSON.stringify(lastItems)));
+  function csAddParsed(libText) {
+    var r = JSON.parse(csAdd(libText, JSON.stringify(lastItems)));
     lastLibrary = r.library; delete r.library;
     return JSON.stringify(r);
   }
-  function jediLastLibrary() { return lastLibrary; }
+  function csLastLibrary() { return lastLibrary; }
 
   // Quick self-check for the Windows script: "ok" when this engine can run the reader.
-  function jediSelfTest() {
-    var r = JSON.parse(jediParse("TY  - JOUR\nTI  - A test title for the self check\nPY  - 2020\nER  - \n"));
-    return r.count === 1 && jediCount(jediNewLibrary("t")) === 0 ? "ok" : "failed";
+  function csSelfTest() {
+    var r = JSON.parse(csParse("TY  - JOUR\nTI  - A test title for the self check\nPY  - 2020\nER  - \n"));
+    return r.count === 1 && csCount(csNewLibrary("t")) === 0 ? "ok" : "failed";
   }
 
-  root.jediParse = jediParse;
-  root.jediAddParsed = jediAddParsed;
-  root.jediLastLibrary = jediLastLibrary;
-  root.jediSelfTest = jediSelfTest;
-  root.jediCount = jediCount;
-  root.jediNewLibrary = jediNewLibrary;
-  root.jediAdd = jediAdd;
+  root.csParse = csParse;
+  root.csAddParsed = csAddParsed;
+  root.csLastLibrary = csLastLibrary;
+  root.csSelfTest = csSelfTest;
+  root.csCount = csCount;
+  root.csNewLibrary = csNewLibrary;
+  root.csAdd = csAdd;
   if (typeof module !== "undefined" && module.exports)
-    module.exports = { jediParse: jediParse, jediAddParsed: jediAddParsed, jediLastLibrary: jediLastLibrary, jediSelfTest: jediSelfTest, jediCount: jediCount, jediNewLibrary: jediNewLibrary, jediAdd: jediAdd };
+    module.exports = { csParse: csParse, csAddParsed: csAddParsed, csLastLibrary: csLastLibrary, csSelfTest: csSelfTest, csCount: csCount, csNewLibrary: csNewLibrary, csAdd: csAdd };
 })(typeof window !== "undefined" ? window : this);

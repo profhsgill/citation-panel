@@ -1,19 +1,19 @@
-CITATION JEDI FOR WORD - INSTALLATION (Mac, Microsoft 365 Word)
+CITESMITH FOR WORD - INSTALLATION (Mac, Microsoft 365 Word)
 
 1. Unzip the download (double-click the zip).
-2. Double-click "Install Citation Jedi in Word.command".
+2. Double-click "Install CiteSmith in Word.command".
    - If the Mac says it cannot verify the file (or "unidentified developer"):
      click Done (or OK), open System Settings > Privacy & Security, scroll down,
      click "Open Anyway" next to the file's name, and confirm.
      (Only needed the first time for each file.)
    - A Terminal window shows what was done. Press any key to close it.
 3. Quit Word completely (Word > Quit Word), then open Word again.
-4. In Word: Home > Add-ins (or Insert > Add-ins > My Add-ins) > Citation Jedi.
+4. In Word: Home > Add-ins (or Insert > Add-ins > My Add-ins) > CiteSmith.
    (Only needed once.)
 5. Done. Open the panel any time with References > Citations.
-   If the Citations button ever disappears, use Home > Add-ins > Citation Jedi.
+   If the Citations button ever disappears, use Home > Add-ins > CiteSmith.
 
-TO REMOVE: double-click "Remove Citation Jedi from Word.command", then restart Word.
+TO REMOVE: double-click "Remove CiteSmith from Word.command", then restart Word.
 
 What the installer does: it copies the add-in's description file (manifest-github.xml)
 into Word's add-in folder:

@@ -1,5 +1,5 @@
-CITATION JEDI (Windows)
-=======================
+CITESMITH (Windows)
+===================
 
 Collects the citation files you download (PubMed .nbib, publisher .ris, .bib, .enw,
 EndNote .xml) into a citation library for your project. Later, in Word, the
@@ -10,12 +10,12 @@ Nothing to install. Keep this whole folder together (for example in Documents).
 
 SET IT UP (optional, once)
 --------------------------
-Double-click "Set up Citation Jedi.cmd": it puts a Citation Jedi icon on your desktop.
+Double-click "Set up CiteSmith.cmd": it puts a CiteSmith icon on your desktop.
 (If you move this folder later, run it again.)
 
 START IT
 --------
-Double-click "Start Citation Jedi.cmd" (or the desktop icon).
+Double-click "Start CiteSmith.cmd" (or the desktop icon).
 
 A small window opens. While it is open, it watches your Downloads folder.
 To stop, close the window. Nothing keeps running after that.
@@ -27,7 +27,7 @@ Choose "More info" -> "Run anyway".
 COLLECTING
 ----------
 1. Download a citation file from PubMed or a publisher, as usual.
-2. Citation Jedi asks: "Add this to a citation library?"
+2. CiteSmith asks: "Add this to a citation library?"
    - Pick a library from the list (the last one you used is already picked), or
    - "Choose another library..." to pick an existing library file, or
    - "Create a new library..." to choose a folder and a name for a new one.
@@ -41,7 +41,7 @@ If a paper is already in the library (same DOI, PubMed ID, or same title and
 year), it is not added twice; any missing details are filled in.
 
 Files that were in Downloads before you started are left alone. To add them,
-use "Add files..." in the Citation Jedi window.
+use "Add files..." in the CiteSmith window.
 
 If your browser saves downloads somewhere else, click "Change..." next to the
 folder name.
@@ -49,17 +49,17 @@ folder name.
 
 IN WORD
 -------
-In Word, in the Citation Jedi panel: under "Add citations from", click Library
+In Word, in the CiteSmith panel: under "Add citations from", click Library
 and choose the library (.json).
 You can import the same library again later: only the new papers are added.
 
 
 FILES IN THIS FOLDER
 --------------------
-Start Citation Jedi.cmd      starts Citation Jedi
-Set up Citation Jedi.cmd     puts a Citation Jedi icon on your desktop
-files\                       the program (CitationJedi.ps1), the file reader
+Start CiteSmith.cmd      starts CiteSmith
+Set up CiteSmith.cmd     puts a CiteSmith icon on your desktop
+files\                       the program (CiteSmith.ps1), the file reader
                              shared with the Citation Panel (parsers.js,
-                             jedi-core.js) and the icon
-How to use Citation Jedi.txt this file
-Settings (recent libraries) are kept in %APPDATA%\CitationJedi.
+                             citesmith-core.js) and the icon
+How to use CiteSmith.txt this file
+Settings (recent libraries) are kept in %APPDATA%\CiteSmith.

@@ -1,4 +1,4 @@
-# Citation Jedi
+# CiteSmith
 
 Citations and bibliographies in Microsoft Word (ACS, RSC and other CSL styles), plus a collector
 that gathers downloaded citation files (PubMed, publishers) into a library for each project.
@@ -11,9 +11,9 @@ Website (the Word panel): https://profhsgill.github.io/citation-panel/
 |---|---|
 | `docs/` | The Word panel. GitHub Pages serves it from here. |
 | `windows/1 Word add-in/` | Adds the Citations button to Word on Windows. |
-| `windows/2 Collector/` | Citation Jedi collector for Windows. |
+| `windows/2 Collector/` | CiteSmith collector for Windows. |
 | `mac/1 Word add-in/` | Adds the Citations button to Word on Mac. |
-| `mac/2 Collector/` | Citation Jedi collector for Mac. |
+| `mac/2 Collector/` | CiteSmith collector for Mac. |
 
 `windows/` and `mac/` are ready to hand out as they are; each has its own instructions (.txt).
 
@@ -22,6 +22,6 @@ Website (the Word panel): https://profhsgill.github.io/citation-panel/
 - Publishing a new panel version: change the number in `docs/version.json`. Never change
   `docs/index.html` (Word keeps an old copy of it; it only loads the current version).
 - The collectors' `files/` folders hold copies of `docs/js/parsers.js` (the file reader shared
-  with the panel) and `jedi-core.js`.
+  with the panel) and `citesmith-core.js`.
 - Word styles created in documents: "Citation Panel Citation" and "Citation Panel Bibliography"
   (names kept so existing documents keep working).
