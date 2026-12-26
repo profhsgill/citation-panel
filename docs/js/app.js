@@ -20,7 +20,7 @@
   var S = {
     lib: emptyLibrary(), locale: null, styleCache: {}, selected: {}, open: {}, editing: null,
     cited: {}, citationCount: 0, hasBib: false, query: "", inWord: false, confirmDelete: null,
-    tags: [], order: [], ctx: { kind: "none" }, whereIdx: {}, confirmConvert: false, numeric: true, tab: "library", scrollPos: {}, newRef: null
+    tags: [], order: [], ctx: { kind: "none" }, whereIdx: {}, confirmConvert: false, numeric: true, tab: "library", scrollPos: {}, newRef: null, lookupFailed: {}, notInPubMed: {}
   };
 
   function emptyLibrary() {
@@ -302,22 +302,28 @@
     });
     var keys = Object.keys(todo);
     if (!keys.length) return Promise.resolve(0);
-    var found = 0, chain = Promise.resolve();
+    var found = 0, failed = 0, chain = Promise.resolve();
     keys.forEach(function (k) {
       chain = chain.then(function () {
         triedThisSession[k] = true;
         return lookupJournal(todo[k].full, todo[k].issn).then(function (ta) {
-          if (ta) { recordOfficial(todo[k].full, P.dotAbbrev(ta, todo[k].full), todo[k].issn[0]); found++; }
-          else if (mem()[k]) { mem()[k].noPubMed = Date.now(); S.memDirty = true; }   // remembered: not asked again
-          // (a journal with no abbreviation at all has no entry to mark; it is asked again next session)
-        }, function () { delete triedThisSession[k]; }).then(function () { return sleep(350); });
+          delete S.lookupFailed[k];
+          if (ta) { recordOfficial(todo[k].full, P.dotAbbrev(ta, todo[k].full), todo[k].issn[0]); found++; delete S.notInPubMed[k]; }
+          else {
+            S.notInPubMed[k] = true;
+            if (mem()[k]) { mem()[k].noPubMed = Date.now(); S.memDirty = true; }   // remembered: not asked again
+          }
+        }, function () { delete triedThisSession[k]; S.lookupFailed[k] = true; failed++; }).then(function () { return sleep(350); });
       });
     });
     verifying = chain.then(function () {
       verifying = null;
       syncMemory();
       var changed = applyJournalMemory();
-      if (S.memDirty || changed.length) { render(); save(); renderJournals(); refreshIfCited(changed); }
+      if (S.memDirty || changed.length) { render(); save(); refreshIfCited(changed); }
+      renderJournals();
+      if (failed) toast("PubMed could not be reached to look up " + failed + " journal abbreviation" + (failed > 1 ? "s" : "") +
+        ". Check the internet connection, then use Style \u2192 Journal abbreviations \u2192 Fill missing.", 7000);
       return found;
     });
     return verifying;
@@ -359,17 +365,27 @@
     var box = $("jmList");
     if (!box) return;
     var m = mem(), n = refsPerJournal(), q = jkey($("jmSearch").value);
-    var keys = Object.keys(m).filter(function (k) { return !q || k.indexOf(q) >= 0 || jkey(m[k].short).indexOf(q) >= 0; })
-      .sort(function (a, b) { return (n[b] ? 1 : 0) - (n[a] ? 1 : 0) || m[a].full.localeCompare(m[b].full); });
-    if (!keys.length) { box.innerHTML = '<div class="fnote">No journals remembered yet.</div>'; return; }
+    // journals in this document that have no abbreviation anywhere yet are listed too, with an empty box
+    var all = {};
+    Object.keys(m).forEach(function (k) { all[k] = m[k]; });
+    Object.keys(S.lib.items).forEach(function (id) {
+      var it = S.lib.items[id], full = it["container-title"];
+      if (JOURNAL_TYPES.test(it.type) && full && !all[jkey(full)]) all[jkey(full)] = { full: full, short: "", missing: true };
+    });
+    var keys = Object.keys(all).filter(function (k) { return !q || k.indexOf(q) >= 0 || jkey(all[k].short).indexOf(q) >= 0; })
+      .sort(function (a, b) {
+        return (all[b].missing ? 1 : 0) - (all[a].missing ? 1 : 0) || (n[b] ? 1 : 0) - (n[a] ? 1 : 0) || all[a].full.localeCompare(all[b].full);
+      });
+    if (!keys.length) { box.innerHTML = '<div class="muted">' + (q ? "No journal matches." : "No journals yet.") + "</div>"; return; }
     box.innerHTML = keys.map(function (k) {
-      var e = m[k], differs = e.official && e.short !== e.official;
-      var src = e.official ? (differs ? "yours (PubMed differs)" : "PubMed") : (SOURCE_LABEL[e.source] || "from file") +
+      var e = all[k], differs = e.official && e.short !== e.official;
+      var src = e.missing ? (S.lookupFailed[k] ? "PubMed could not be reached" : S.notInPubMed[k] ? "no abbreviation \u00B7 not found in PubMed" : "no abbreviation yet") :
+        e.official ? (differs ? "yours (PubMed differs)" : "PubMed") : (SOURCE_LABEL[e.source] || "from file") +
         (e.noPubMed ? " \u00B7 not in PubMed" : "");
       return '<div class="jm-row" data-k="' + esc(k) + '"><div class="jm-full">' + esc(e.full) +
         (n[k] ? ' <span class="jm-n">' + n[k] + " ref" + (n[k] > 1 ? "s" : "") + " here</span>" : "") + "</div>" +
-        '<div class="jm-line"><input type="text" data-jm="abbr" value="' + esc(e.short) + '">' +
-        '<span class="jm-src' + (differs ? " warn" : "") + '">' + esc(src) + "</span></div>" +
+        '<div class="jm-line"><input type="text" data-jm="abbr" value="' + esc(e.short) + '"' + (e.missing ? ' placeholder="Type the abbreviation"' : "") + ">" +
+        '<span class="jm-src' + (differs || e.missing ? " warn" : "") + '">' + esc(src) + "</span></div>" +
         (differs ? '<div class="jm-line"><span class="jm-off">PubMed: ' + esc(e.official) + '</span>' +
           '<button class="link" data-jm="reset">Use PubMed\u2019s</button></div>' : "") + "</div>";
     }).join("");
@@ -377,6 +393,12 @@
   function openJournals() { switchTab("style"); $("jmSearch").value = ""; renderJournals(); $("jm").scrollIntoView({ block: "nearest" }); }
   function changeJournal(k, value) {
     var e = mem()[k];
+    if (!e) {                                    // a journal of this document that was not remembered yet
+      Object.keys(S.lib.items).some(function (id) {
+        var it = S.lib.items[id];
+        if (it["container-title"] && jkey(it["container-title"]) === k) { e = { full: it["container-title"], short: "" }; return true; }
+      });
+    }
     if (!e || !value || value === e.short) { renderJournals(); return; }
     setJournalAbbr(e.full, value);
     syncMemory();
@@ -1077,7 +1099,16 @@
     } else if (act === "addStyle") $("fileCsl").click();
     else if (act === "exportJournals") exportJournals();
     else if (act === "importJournals") $("fileJournals").click();
-    else if (act === "refreshAbbr") { setStatus("Looking up journal abbreviations\u2026"); fillAbbreviations(null, false).then(updateStatus).then(renderJournals).then(refocus); }
+    else if (act === "refreshAbbr") {
+      setStatus("Looking up journal abbreviations\u2026");
+      Object.keys(triedThisSession).forEach(function (k) { delete triedThisSession[k]; });
+      verifyJournals().then(function (found) {
+        return fillAbbreviations(null, true).then(function () {
+          if (found) toast(found + " journal abbreviation" + (found === 1 ? "" : "s") + " found in PubMed.");
+          else if (!Object.keys(S.lookupFailed).length) toast("No more abbreviations found. Type any that are missing in the list.");
+        });
+      }).then(updateStatus).then(renderJournals).then(refocus);
+    }
   }
 
   function resetConvertItem() {
