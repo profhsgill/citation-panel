@@ -1179,9 +1179,10 @@
   function wire() {
     // "From files" looks pressed while the file window is open; afterwards no focus ring is left on it.
     // "Library" and "Citation files" look pressed while their file window is open; afterwards no focus ring is left.
-    var importDone = function () { ["btnImport", "btnLib"].forEach(function (id) { var b = $(id); b.classList.remove("on"); b.blur(); }); };
-    $("btnImport").onclick = function () { this.classList.add("on"); $("fileRefs").click(); };
-    $("btnLib").onclick = function () { this.classList.add("on"); $("fileLib").click(); };
+    var importDone = function () { S.filePending = false; ["btnImport", "btnLib", "btnAdd"].forEach(function (id) { var b = $(id); b.classList.remove("on"); b.blur(); }); };
+    // While a file window is open, "+ Add citations" looks pressed.
+    $("btnImport").onclick = function () { S.filePending = true; closeAdd(); $("btnAdd").classList.add("on"); $("fileRefs").click(); };
+    $("btnLib").onclick = function () { S.filePending = true; closeAdd(); $("btnAdd").classList.add("on"); $("fileLib").click(); };
     $("fileRefs").onchange = function (e) { importDone(); importFiles(e.target.files); e.target.value = ""; };
     ["fileRefs", "fileLib"].forEach(function (id) { $(id).addEventListener("cancel", importDone); });
     // older engines have no "cancel" event: the panel gets focus back when the file window closes
@@ -1201,17 +1202,28 @@
       if (je && je.official) changeJournal(k, je.official);
     });
     $("fileJournals").onchange = function (e) { if (e.target.files[0]) importJournals(e.target.files[0]); e.target.value = ""; };
-    $("btnId").onclick = function () { var r = $("idRow"); r.hidden = !r.hidden; $("typeMenu").hidden = true; if (!r.hidden) $("idInput").focus(); };
-    $("btnNew").onclick = function () { var m = $("typeMenu"); m.hidden = !m.hidden; $("idRow").hidden = true; this.blur(); };
-    $("typeMenu").onclick = function (e) {
-      var t = e.target.getAttribute("data-new"); if (!t) return;
-      $("typeMenu").hidden = true; openNew(t);
+    // "+ Add citations" opens a short menu; choosing closes it.
+    var closeAdd = function () { $("addMenu").hidden = true; };
+    $("btnAdd").onclick = function (e) {
+      e.stopPropagation(); this.blur();
+      var open = !$("addMenu").hidden || !$("idRow").hidden || !$("typeMenu").hidden;
+      $("idRow").hidden = true; $("typeMenu").hidden = true;
+      $("addMenu").hidden = open;
     };
+    $("btnId").onclick = function () { closeAdd(); $("idRow").hidden = false; $("typeMenu").hidden = true; $("idInput").focus(); };
+    $("btnNew").onclick = function (e) { e.stopPropagation(); closeAdd(); $("typeMenu").hidden = false; $("idRow").hidden = true; this.blur(); };
+    $("typeMenu").onclick = function (e) {
+      var t = e.target.closest("[data-new]"); if (!t) return;
+      $("typeMenu").hidden = true; openNew(t.getAttribute("data-new"));
+    };
+    document.addEventListener("click", function (e) {
+      if (!e.target.closest("#addMenu, #btnAdd, #typeMenu, #btnNew")) { closeAdd(); $("typeMenu").hidden = true; }
+    });
     // Show "switched on" on buttons whose box or menu is open, however it was opened or closed.
-    [["btnId", "idRow"], ["btnNew", "typeMenu"]].forEach(function (pair) {
+    [["btnAdd", "addMenu"]].forEach(function (pair) {
       var b = $(pair[0]), box = $(pair[1]);
       if (!b || !box || !window.MutationObserver) return;
-      var sync = function () { b.classList.toggle("on", !box.hidden); };
+      var sync = function () { b.classList.toggle("on", !box.hidden || !!S.filePending); };
       new MutationObserver(sync).observe(box, { attributes: true, attributeFilter: ["hidden"] }); sync();
     });
     $("btnIdAdd").onclick = addByIds;

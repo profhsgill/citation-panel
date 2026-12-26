@@ -20,19 +20,22 @@
 <main id="scroll">
   <!-- LIBRARY -->
   <section id="tab-library" class="panel active">
-    <div class="card tools add">
-      <label>Add citations from</label>
-      <div class="src">
-        <button id="btnLib" title="A citation library, for example one collected with the RefSmith collector">Library<small>.json</small></button>
-        <button id="btnImport" title="Citation files from PubMed or publishers: .ris, .nbib, .bib, .enw, EndNote .xml">Citation files<small>.ris, .nbib, &hellip;</small></button>
-        <button id="btnId" title="Look a paper up on PubMed or Crossref by its PMID or DOI">PMID / DOI<small>online lookup</small></button>
-        <button id="btnNew" title="Type in a reference by hand">Type in<small>by hand &#9662;</small></button>
+    <div class="list-head">
+      <div class="lh-row">
+        <div class="lh-title"><b>This document&rsquo;s library</b><span id="libCount" class="sub"></span></div>
+        <button id="btnAdd" class="add-btn" title="Add references to this document's library">+ Add citations &#9662;</button>
+      </div>
+      <div id="addMenu" class="add-menu" hidden>
+        <button id="btnLib" title="A citation library, for example one collected with the RefSmith collector">From a library<small>.json</small></button>
+        <button id="btnImport" title="Citation files from PubMed or publishers: .ris, .nbib, .bib, .enw, EndNote .xml">From citation files<small>.ris, .nbib, &hellip;</small></button>
+        <button id="btnId" title="Look a paper up on PubMed or Crossref by its PMID or DOI">By PMID / DOI<small>online lookup</small></button>
+        <button id="btnNew" title="Type in a reference by hand">Type in by hand<small>journal, book, web&hellip;</small></button>
       </div>
       <div id="idRow" class="row" hidden>
         <input id="idInput" type="text" placeholder="e.g. 40696115  10.1038/s41551-025-01451-3">
         <button id="btnIdAdd">Add</button>
       </div>
-      <div id="typeMenu" class="typemenu" hidden>
+      <div id="typeMenu" class="add-menu" hidden>
         <button data-new="article-journal">Journal article</button>
         <button data-new="book">Book</button>
         <button data-new="chapter">Book chapter</button>
@@ -40,10 +43,6 @@
         <button data-new="report">Report or thesis</button>
         <button data-new="document">Other</button>
       </div>
-    </div>
-    <div class="list-head">
-      <b>This document&rsquo;s library</b>
-      <span id="libCount" class="sub"></span>
       <input id="search" type="search" placeholder="Search title, author, year, journal, DOI, PMID&hellip;">
     </div>
     <div id="drop" class="drop">Drop .ris .nbib .bib .enw or EndNote .xml files here</div>
