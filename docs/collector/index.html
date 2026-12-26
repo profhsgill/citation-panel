@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RefSmith Collector</title>
+<link rel="icon" href="../favicon.ico">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#122038">
+</head>
+<body>
+<div class="topbar">
+<header class="top">
+  <div class="brand">
+    <img class="logo" src="../assets/refsmith-cropped-512.png" alt="">
+    <div><h1>RefSmith</h1><small id="sub">Collector</small></div>
+  </div>
+  <button id="btnPause" class="primary sync" hidden>Pause</button>
+</header>
+<nav class="tabs" id="tabs">
+  <button class="active" data-tab="collect">Collect</button>
+  <button data-tab="library" id="tabLibrary">Library</button>
+  <button data-tab="activity" id="tabActivity">Activity</button>
+</nav>
+</div>
+
+<main>
+  <!-- COLLECT -->
+  <section id="tab-collect" class="panel active">
+
+    <div id="unsupported" class="card warn-card" hidden>
+      <strong>This browser can't watch folders</strong>
+      The collector needs <b>Google Chrome</b> or <b>Microsoft Edge</b> on a computer (Windows or Mac).
+      Please open this page in one of them.
+    </div>
+
+    <div id="incoming" class="card incoming" hidden>
+      <div class="inc-head"><strong>New citation file</strong><span id="incQueue" class="badge gold" hidden></span></div>
+      <div id="incFile" class="inc-file"></div>
+      <ul id="incRefs" class="inc-refs"></ul>
+      <label for="incLib">Add to library</label>
+      <select id="incLib"></select>
+      <div class="row">
+        <button id="incAdd" class="primary">Add</button>
+        <button id="incSkip">Don&rsquo;t add</button>
+      </div>
+    </div>
+
+    <div id="resume" class="card start-card" hidden>
+      <strong>Welcome back</strong>
+      <div class="muted">Click to carry on watching <b id="resumeFolder"></b>.</div>
+      <div class="row"><button id="btnResume" class="primary">Start watching</button></div>
+    </div>
+
+    <div id="setup" class="card start-card" hidden>
+      <strong>Set up (once)</strong>
+      <ol class="steps">
+        <li id="step1"><span>Choose the folder your browser saves downloads to (usually <b>Downloads</b>).</span>
+          <button id="btnPickFolder" class="primary">Choose folder&hellip;</button></li>
+        <li id="step2"><span>Choose a citation library, or make a new one for your project.</span>
+          <span class="row"><button id="btnOpenLib2">Open library&hellip;</button><button id="btnNewLib2">New library&hellip;</button></span></li>
+      </ol>
+      <div class="muted small">The browser will ask to let this page see and change files in the folder. Allow it:
+        that is how the collector notices new files and moves them out of Downloads after adding.</div>
+    </div>
+
+    <div id="main" hidden>
+      <div class="card">
+        <strong>Watching</strong>
+        <div class="row"><span id="folderName" class="grow name"></span><button id="btnChangeFolder">Change&hellip;</button></div>
+      </div>
+
+      <div class="card">
+        <strong>Library</strong>
+        <div class="row"><select id="libSelect" class="grow"></select></div>
+        <div id="libInfo" class="muted small"></div>
+        <div class="row"><button id="btnOpenLib">Open library&hellip;</button><button id="btnNewLib">New library&hellip;</button></div>
+      </div>
+
+      <div class="card">
+        <strong>When a citation file arrives</strong>
+        <label class="opt"><input type="radio" name="mode" value="ask" checked> Ask me which library</label>
+        <label class="opt"><input type="radio" name="mode" value="auto"> Add it to the library above straight away</label>
+        <label class="opt chk"><input type="checkbox" id="optNotify"> Show a notice when this window is in the background</label>
+      </div>
+
+      <div class="card tip" id="installTip">
+        <strong>Tip</strong>
+        Install the collector as an app: click the install icon at the right of the address bar
+        (or the browser menu &rarr; <i>Install RefSmith Collector</i>). It then opens in its own small window.
+      </div>
+    </div>
+  </section>
+
+  <!-- LIBRARY -->
+  <section id="tab-library" class="panel">
+    <div class="list-head">
+      <div class="lh-row">
+        <div class="lh-title"><b id="libTitle">Library</b><span id="libCount" class="sub"></span></div>
+      </div>
+      <input type="search" id="search" placeholder="Search title, author, journal, year&hellip;">
+    </div>
+    <div id="list"></div>
+  </section>
+
+  <!-- ACTIVITY -->
+  <section id="tab-activity" class="panel">
+    <div class="lh-row">
+      <div class="lh-title"><b>Activity</b><span class="sub">What the collector did, newest first</span></div>
+      <button id="btnCopyLog">Copy</button><button id="btnClearLog">Clear</button>
+    </div>
+    <div id="log" class="log"></div>
+  </section>
+</main>
+
+<div class="bottombar">
+  <footer>
+    <button id="btnAddFiles" title="Add citation files that were already on your computer">Add files&hellip;</button>
+    <button id="btnDelete" class="danger" hidden>Delete selected</button>
+  </footer>
+  <div id="statusBar" class="status-bar"><span id="status">Starting&hellip;</span></div>
+</div>
+<div id="toast"></div>
+
+<script>
+// Loads the current version of the styles and scripts, so updates arrive without clearing any cache.
+(function () {
+  function go(v) {
+    var q = "?v=" + encodeURIComponent(v);
+    ["../css/panel.css", "collector.css"].forEach(function (h) {
+      var l = document.createElement("link"); l.rel = "stylesheet"; l.href = h + q; document.head.appendChild(l);
+    });
+    var js = ["../js/parsers.js", "../js/refsmith-core.js", "collector.js"];
+    (function next(i) {
+      if (i >= js.length) return;
+      var s = document.createElement("script"); s.src = js[i] + q; s.onload = function () { next(i + 1); };
+      s.onerror = function () { document.getElementById("status").textContent = "Could not load " + js[i] + ". Check the internet connection."; };
+      document.body.appendChild(s);
+    })(0);
+    window.RS_VERSION = v;
+  }
+  fetch("../version.json", { cache: "no-store" }).then(function (r) { return r.json(); })
+    .then(function (j) { go(j.version); }, function () { go(String(Date.now())); });
+})();
+</script>
+</body>
+</html>
