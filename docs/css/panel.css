@@ -95,7 +95,7 @@ button.link { border: none; background: none; color: var(--refsmith-navy-2); pad
 button.link.danger { color: var(--refsmith-danger-text); background: none; }
 
 /* Add citations from */
-.card.add { border-left: 3px solid var(--refsmith-gold); padding: 7px 9px 8px; margin-bottom: 12px; }
+.card.add { border-left: 3px solid var(--refsmith-gold); padding: 7px 9px 9px; margin-bottom: 12px; }   /* equal visible space above the label letters and below the buttons */
 .card.add > label { margin-bottom: 4px; }
 .tools .src { display: flex; gap: 4px; }
 .tools .src + .row, .tools .src + .typemenu, .tools .row + .typemenu { margin-top: 6px; }
