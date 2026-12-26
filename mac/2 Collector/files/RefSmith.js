@@ -1,16 +1,16 @@
-// CiteSmith for Mac (collector)
+// RefSmith for Mac (collector)
 // While this app is open, it watches your Downloads folder. When a citation file arrives
 // (.nbib, .ris, .bib, .enw, EndNote .xml, PubMed .txt) it asks whether to add it to a citation
 // library, then moves the file into a "Citation records" folder next to that library.
 // Quit it from the Dock (right-click its icon > Quit) to stop. Nothing keeps running after that.
 //
-// Built into an app by "Set up CiteSmith.command" (macOS's own osacompile, as a stay-open
-// applet). Uses the Citation Panel's own reader (parsers.js) and citesmith-core.js, which that command
+// Built into an app by "Set up RefSmith.command" (macOS's own osacompile, as a stay-open
+// applet). Uses the Citation Panel's own reader (parsers.js) and refsmith-core.js, which that command
 // copies into the app, so files are read exactly as the panel in Word reads them.
 
 ObjC.import("Foundation");
 
-var APP_NAME = "CiteSmith";
+var APP_NAME = "RefSmith";
 var RECORDS_FOLDER = "Citation records";
 var EXTENSIONS = [".nbib", ".ris", ".bib", ".enw", ".xml", ".txt"];
 var CHOOSE_OTHER = "Choose another library\u2026";
@@ -21,7 +21,7 @@ app.includeStandardAdditions = true;
 var fm = $.NSFileManager.defaultManager;
 
 var home = $.NSHomeDirectory().js;
-var settingsDir = home + "/Library/Application Support/CiteSmith";
+var settingsDir = home + "/Library/Application Support/RefSmith";
 var settingsFile = settingsDir + "/settings.json";
 var settings = { recent: [], watch: "" };
 var watchFolder = home + "/Downloads";
@@ -83,9 +83,10 @@ function moveToRecords(file, libraryPath) {
 
 // ------------------------------------------------------------------ settings (recent libraries)
 function loadSettings() {
-  // keep the recent libraries from before the rename (earlier name: Citation Jedi)
-  var old = home + "/Library/Application Support/CitationJedi/settings.json";
-  if (!exists(settingsFile) && exists(old)) { makeDir(settingsDir); fm.copyItemAtPathToPathError(old, settingsFile, null); }
+  // keep the recent libraries from before the rename (earlier names: CiteSmith, Citation Jedi)
+  var old = ["CiteSmith", "CitationJedi"].map(function (n) { return home + "/Library/Application Support/" + n + "/settings.json"; })
+    .filter(exists)[0];
+  if (!exists(settingsFile) && old) { makeDir(settingsDir); fm.copyItemAtPathToPathError(old, settingsFile, null); }
   try {
     if (exists(settingsFile)) {
       var s = JSON.parse(readText(settingsFile));
@@ -107,9 +108,9 @@ function shortFolder(p) { var parts = dirName(p).split("/"); return (parts.lengt
 // ------------------------------------------------------------------ file reader (shared with the Word panel)
 function loadReader() {
   var res = $.NSBundle.mainBundle.resourcePath.js;
-  var code = readText(res + "/parsers.js") + "\n" + readText(res + "/citesmith-core.js");
+  var code = readText(res + "/parsers.js") + "\n" + readText(res + "/refsmith-core.js");
   (0, eval)(code);                       // global scope, so the reader's functions become global
-  return csSelfTest() === "ok";
+  return rsSelfTest() === "ok";
 }
 
 // ------------------------------------------------------------------ talking to the user
@@ -138,7 +139,7 @@ function askLibrary(fileName, labels, count) {
       var f;
       try { f = app.chooseFile({ withPrompt: "Choose a citation library (.json)", ofType: ["public.json"] }).toString(); }
       catch (e) { continue; }                                   // cancelled: back to the question
-      if (csCount(readText(f)) < 0) { say("That file is not a citation library. Choose a library file, or create a new library."); continue; }
+      if (rsCount(readText(f)) < 0) { say("That file is not a citation library. Choose a library file, or create a new library."); continue; }
       return f;
     }
     var n;
@@ -147,7 +148,7 @@ function askLibrary(fileName, labels, count) {
         defaultName: "My project - citation library.json", defaultLocation: Path(home + "/Documents") }).toString();
     } catch (e) { continue; }
     if (!/\.json$/i.test(n)) n += ".json";
-    writeText(n, csNewLibrary(libraryName(n)));
+    writeText(n, rsNewLibrary(libraryName(n)));
     note("Created library \u201C" + libraryName(n) + "\u201D");
     return n;
   }
@@ -156,15 +157,15 @@ function askLibrary(fileName, labels, count) {
 // ------------------------------------------------------------------ handling one file
 function handleFile(path, manual) {
   var name = baseName(path);
-  var p = JSON.parse(csParse(readText(path)));
+  var p = JSON.parse(rsParse(readText(path)));
   if (p.count < 1) {
     if (manual || /\.(nbib|ris|bib|enw)$/i.test(name)) note("Not a citation file I can read: " + name);
     return;
   }
   var lib = askLibrary(name, p.labels, p.count);
   if (!lib) return;
-  var r = JSON.parse(csAddParsed(readText(lib)));
-  writeText(lib, csLastLibrary());
+  var r = JSON.parse(rsAddParsed(readText(lib)));
+  writeText(lib, rsLastLibrary());
   rememberLibrary(lib);
   var msg = r.added ? "Added to \u201C" + libraryName(lib) + "\u201D: " + r.labelsAdded.join("; ") : "";
   if (r.already) msg += (msg ? "\n" : "") + "Already in \u201C" + libraryName(lib) + "\u201D (details merged): " + r.labelsAlready.join("; ");
@@ -187,14 +188,14 @@ function run() {
   loadSettings();
   try { ready = loadReader(); } catch (e) { ready = false; }
   if (!ready) {
-    say("The file reader inside CiteSmith did not start. Make the app again with \u201CSet up CiteSmith.command\u201D.");
+    say("The file reader inside RefSmith did not start. Make the app again with \u201CSet up RefSmith.command\u201D.");
     return;
   }
   markExistingAsSeen();
   var recent = recentLibraries();
-  var b = say("CiteSmith is watching for downloaded citation files in:\n" + watchFolder +
+  var b = say("RefSmith is watching for downloaded citation files in:\n" + watchFolder +
     "\n\nDownload citations from PubMed or a publisher as usual." +
-    "\nTo stop: right-click CiteSmith in the Dock and choose Quit." +
+    "\nTo stop: right-click RefSmith in the Dock and choose Quit." +
     (recent.length ? "\n\nLast library: \u201C" + libraryName(recent[0]) + "\u201D" : ""),
     ["Change folder\u2026", "Add files\u2026", "OK"]);
   if (b === "Add files\u2026") addFiles();

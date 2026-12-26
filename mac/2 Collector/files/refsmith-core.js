@@ -1,4 +1,4 @@
-/* CiteSmith - shared logic for Windows and Mac.
+/* RefSmith - shared logic for Windows and Mac.
  * Uses the Citation Panel's own reader (parsers.js, loaded before this file), so a downloaded
  * file is read exactly as the panel in Word would read it.
  * Plain older JavaScript (ES5) on purpose: Windows runs it in its built-in browser engine.
@@ -25,7 +25,7 @@
 
   // text of a downloaded file -> {format, count, labels[], items[]}
   var lastItems = [];
-  function csParse(text) {
+  function rsParse(text) {
     var r = { format: "", items: [] };
     try { r = P.parseAny(text); } catch (e) { r = { format: "", items: [] }; }
     lastItems = r.items;
@@ -45,16 +45,16 @@
   }
 
   // Number of references in a library file, or -1 if the text is not a library.
-  function csCount(text) {
+  function rsCount(text) {
     try { var j = readLibrary(text); return j ? Object.keys(j.items).length : -1; } catch (e) { return -1; }
   }
 
-  function csNewLibrary(name) { return JSON.stringify(newLibrary(name), null, 1); }
+  function rsNewLibrary(name) { return JSON.stringify(newLibrary(name), null, 1); }
 
-  // Adds items (JSON array from csParse) to a library (its text). Duplicates (same DOI, PMID,
+  // Adds items (JSON array from rsParse) to a library (its text). Duplicates (same DOI, PMID,
   // or same title and year) are merged: the existing record only gains fields it lacked.
   // -> {library: new text, added, already, labelsAdded[], labelsAlready[], total}
-  function csAdd(libText, itemsJson) {
+  function rsAdd(libText, itemsJson) {
     var lib = readLibrary(libText);
     if (!lib) throw new Error("not a library");
     var items = JSON.parse(itemsJson), idx = {}, out = { added: 0, already: 0, labelsAdded: [], labelsAlready: [] };
@@ -92,29 +92,29 @@
     return JSON.stringify(out);
   }
 
-  // Adds what csParse read last (saves passing the references back and forth).
-  // The new library text is kept apart (csLastLibrary), so the summary stays small.
+  // Adds what rsParse read last (saves passing the references back and forth).
+  // The new library text is kept apart (rsLastLibrary), so the summary stays small.
   var lastLibrary = "";
-  function csAddParsed(libText) {
-    var r = JSON.parse(csAdd(libText, JSON.stringify(lastItems)));
+  function rsAddParsed(libText) {
+    var r = JSON.parse(rsAdd(libText, JSON.stringify(lastItems)));
     lastLibrary = r.library; delete r.library;
     return JSON.stringify(r);
   }
-  function csLastLibrary() { return lastLibrary; }
+  function rsLastLibrary() { return lastLibrary; }
 
   // Quick self-check for the Windows script: "ok" when this engine can run the reader.
-  function csSelfTest() {
-    var r = JSON.parse(csParse("TY  - JOUR\nTI  - A test title for the self check\nPY  - 2020\nER  - \n"));
-    return r.count === 1 && csCount(csNewLibrary("t")) === 0 ? "ok" : "failed";
+  function rsSelfTest() {
+    var r = JSON.parse(rsParse("TY  - JOUR\nTI  - A test title for the self check\nPY  - 2020\nER  - \n"));
+    return r.count === 1 && rsCount(rsNewLibrary("t")) === 0 ? "ok" : "failed";
   }
 
-  root.csParse = csParse;
-  root.csAddParsed = csAddParsed;
-  root.csLastLibrary = csLastLibrary;
-  root.csSelfTest = csSelfTest;
-  root.csCount = csCount;
-  root.csNewLibrary = csNewLibrary;
-  root.csAdd = csAdd;
+  root.rsParse = rsParse;
+  root.rsAddParsed = rsAddParsed;
+  root.rsLastLibrary = rsLastLibrary;
+  root.rsSelfTest = rsSelfTest;
+  root.rsCount = rsCount;
+  root.rsNewLibrary = rsNewLibrary;
+  root.rsAdd = rsAdd;
   if (typeof module !== "undefined" && module.exports)
-    module.exports = { csParse: csParse, csAddParsed: csAddParsed, csLastLibrary: csLastLibrary, csSelfTest: csSelfTest, csCount: csCount, csNewLibrary: csNewLibrary, csAdd: csAdd };
+    module.exports = { rsParse: rsParse, rsAddParsed: rsAddParsed, rsLastLibrary: rsLastLibrary, rsSelfTest: rsSelfTest, rsCount: rsCount, rsNewLibrary: rsNewLibrary, rsAdd: rsAdd };
 })(typeof window !== "undefined" ? window : this);

@@ -1,4 +1,4 @@
-﻿# CiteSmith for Windows
+﻿# RefSmith for Windows
 # While this window is open, it watches your Downloads folder. When a citation file arrives
 # (.nbib, .ris, .bib, .enw, EndNote .xml, PubMed .txt) it asks whether to add it to a citation
 # library, then moves the file into a "Citation records" folder next to that library.
@@ -9,11 +9,11 @@
 # Sharp text on scaled screens (125%, 150%, 200%...): tell Windows this program draws at the
 # screen's scale, so Windows does not stretch (blur) its windows. Must come before any window.
 try {
-  Add-Type -Namespace CiteSmith -Name Dpi -MemberDefinition @'
+  Add-Type -Namespace RefSmith -Name Dpi -MemberDefinition @'
 [System.Runtime.InteropServices.DllImport("shcore.dll")] public static extern int SetProcessDpiAwareness(int value);
 [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
 '@
-  try { [void][CiteSmith.Dpi]::SetProcessDpiAwareness(1) } catch { [void][CiteSmith.Dpi]::SetProcessDPIAware() }
+  try { [void][RefSmith.Dpi]::SetProcessDpiAwareness(1) } catch { [void][RefSmith.Dpi]::SetProcessDPIAware() }
 } catch { }
 
 Add-Type -AssemblyName System.Windows.Forms
@@ -28,7 +28,7 @@ function Sz([int]$w, [int]$h) { New-Object System.Drawing.Size([int]($w * $Scale
 
 $ErrorActionPreference = 'Stop'
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
-$AppName = 'CiteSmith'
+$AppName = 'RefSmith'
 $RecordsFolderName = 'Citation records'
 $Extensions = @('.nbib', '.ris', '.bib', '.enw', '.xml', '.txt')
 
@@ -38,18 +38,19 @@ function Show-Error([string]$msg) {
 
 # ---------------------------------------------------------------- one copy only
 $createdNew = $false
-$Mutex = New-Object System.Threading.Mutex($true, 'Local\CiteSmithWindow', [ref]$createdNew)
+$Mutex = New-Object System.Threading.Mutex($true, 'Local\RefSmithWindow', [ref]$createdNew)
 if (-not $createdNew) {
   [void][System.Windows.Forms.MessageBox]::Show("$AppName is already open. Look for its window on the taskbar.", $AppName)
   return
 }
 
 # ---------------------------------------------------------------- settings (recent libraries)
-$SettingsDir = Join-Path $env:APPDATA 'CiteSmith'
+$SettingsDir = Join-Path $env:APPDATA 'RefSmith'
 $SettingsFile = Join-Path $SettingsDir 'settings.json'
-# keep the recent libraries from before the rename (earlier name: Citation Jedi)
-$OldSettings = Join-Path (Join-Path $env:APPDATA 'CitationJedi') 'settings.json'
-if (-not (Test-Path -LiteralPath $SettingsFile) -and (Test-Path -LiteralPath $OldSettings)) {
+# keep the recent libraries from before the rename (earlier names: CiteSmith, Citation Jedi)
+$OldSettings = @('CiteSmith', 'CitationJedi') | ForEach-Object { Join-Path (Join-Path $env:APPDATA $_) 'settings.json' } |
+  Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+if (-not (Test-Path -LiteralPath $SettingsFile) -and $OldSettings) {
   try { New-Item -ItemType Directory -Path $SettingsDir -Force | Out-Null; Copy-Item -LiteralPath $OldSettings -Destination $SettingsFile } catch { }
 }
 $Settings = [pscustomobject]@{ recent = @(); watch = '' }
@@ -107,9 +108,9 @@ $Reader.Location = New-Object System.Drawing.Point(-10, -10)
 $Reader.TabStop = $false
 $Reader.Add_DocumentCompleted({ $Script:ReaderReady = $true })
 try {
-  $js = [IO.File]::ReadAllText((Join-Path $Here 'parsers.js')) + "`n" + [IO.File]::ReadAllText((Join-Path $Here 'citesmith-core.js'))
+  $js = [IO.File]::ReadAllText((Join-Path $Here 'parsers.js')) + "`n" + [IO.File]::ReadAllText((Join-Path $Here 'refsmith-core.js'))
 } catch {
-  Show-Error "Some of CiteSmith's files are missing (parsers.js, citesmith-core.js). Unzip the whole folder again."
+  Show-Error "Some of RefSmith's files are missing (parsers.js, refsmith-core.js). Unzip the whole folder again."
   return
 }
 $ReaderPage = "<!DOCTYPE html><html><head><meta http-equiv=""X-UA-Compatible"" content=""IE=edge""><meta charset=""utf-8""><script>" + $js + "</script></head><body></body></html>"
@@ -164,7 +165,7 @@ $Form.Font = $Font
 $Form.Size = (Sz 520 360)
 $Form.MinimumSize = (Sz 420 280)
 $Form.StartPosition = 'CenterScreen'
-try { $Form.Icon = New-Object System.Drawing.Icon((Join-Path $Here 'citesmith.ico'), (Sz 32 32)) } catch { }
+try { $Form.Icon = New-Object System.Drawing.Icon((Join-Path $Here 'refsmith.ico'), (Sz 32 32)) } catch { }
 $Form.Controls.Add($Reader)
 
 $lblTop = New-Object System.Windows.Forms.Label
@@ -288,7 +289,7 @@ function Ask-Library($fileName, $labels, [int]$count) {
       $o.Title = 'Choose a citation library'; $o.Filter = 'Citation library (*.json)|*.json'
       if ($o.ShowDialog($d) -ne 'OK') { return }
       $txt = Read-TextFile $o.FileName
-      if ([int](Invoke-Reader 'csCount' @($txt)) -lt 0) {
+      if ([int](Invoke-Reader 'rsCount' @($txt)) -lt 0) {
         [void][System.Windows.Forms.MessageBox]::Show($d, 'That file is not a citation library. Choose a library file, or create a new library.', $AppName)
         return
       }
@@ -302,7 +303,7 @@ function Ask-Library($fileName, $labels, [int]$count) {
       $s.OverwritePrompt = $true
       if ($s.ShowDialog($d) -ne 'OK') { return }
       $name = Get-LibraryName $s.FileName
-      Write-Library $s.FileName (Invoke-Reader 'csNewLibrary' @($name))
+      Write-Library $s.FileName (Invoke-Reader 'rsNewLibrary' @($name))
       Add-Log ('Created library "' + $name + '" in ' + (Split-Path -Parent $s.FileName))
       $Script:Chosen = $s.FileName
     }
@@ -322,7 +323,7 @@ $Script:Busy = $false
 function Handle-File([string]$path, [bool]$manual) {
   $name = Split-Path -Leaf $path
   $text = Read-TextFile $path
-  $p = Invoke-Reader 'csParse' @($text) | ConvertFrom-Json
+  $p = Invoke-Reader 'rsParse' @($text) | ConvertFrom-Json
   if ($p.count -lt 1) {
     if ($manual -or $name -match '\.(nbib|ris|bib|enw)$') { Add-Log ("Not a citation file I can read: " + $name) }
     return
@@ -331,8 +332,8 @@ function Handle-File([string]$path, [bool]$manual) {
   if (-not $lib) { Add-Log ("Not added: " + $name); return }
 
   $libText = Read-TextFile $lib
-  $r = Invoke-Reader 'csAddParsed' @($libText) | ConvertFrom-Json
-  Write-Library $lib (Invoke-Reader 'csLastLibrary' @())
+  $r = Invoke-Reader 'rsAddParsed' @($libText) | ConvertFrom-Json
+  Write-Library $lib (Invoke-Reader 'rsLastLibrary' @())
   Set-RecentLibrary $lib
   $libName = Get-LibraryName $lib
   foreach ($x in @($r.labelsAdded)) { Add-Log ('Added to "' + $libName + '": ' + $x) }
@@ -368,13 +369,13 @@ $Script:WaitTicks = 0
 $Timer.Add_Tick({
   if (-not $Script:ReaderReady) {
     $Script:WaitTicks++
-    if ($Script:WaitTicks -eq 30) { Add-Log 'The file reader has not started yet. If this stays, close and start CiteSmith again.' }
+    if ($Script:WaitTicks -eq 30) { Add-Log 'The file reader has not started yet. If this stays, close and start RefSmith again.' }
     return
   }
   if (-not $Script:ReaderChecked) {
     $Script:ReaderChecked = $true
-    $ok = 'failed'; try { $ok = Invoke-Reader 'csSelfTest' @() } catch { }
-    if ($ok -ne 'ok') { Add-Log 'The file reader is not working on this computer. Please tell whoever gave you CiteSmith.'; $Timer.Stop(); return }
+    $ok = 'failed'; try { $ok = Invoke-Reader 'rsSelfTest' @() } catch { }
+    if ($ok -ne 'ok') { Add-Log 'The file reader is not working on this computer. Please tell whoever gave you RefSmith.'; $Timer.Stop(); return }
     Add-Log 'Ready.'
   }
   if ($Script:Busy) { return }
@@ -398,7 +399,7 @@ $btnAddFiles.Add_Click({
   $o.Filter = 'Citation files|*.nbib;*.ris;*.bib;*.enw;*.xml;*.txt|All files|*.*'
   $o.InitialDirectory = $WatchFolder
   if ($o.ShowDialog($Form) -ne 'OK') { return }
-  if (-not $Script:ReaderChecked) { [void][System.Windows.Forms.MessageBox]::Show($Form, 'CiteSmith is still starting. Try again in a moment.', $AppName); return }
+  if (-not $Script:ReaderChecked) { [void][System.Windows.Forms.MessageBox]::Show($Form, 'RefSmith is still starting. Try again in a moment.', $AppName); return }
   $Script:Busy = $true
   try { foreach ($p in $o.FileNames) { $Seen[$p] = $true; Safe-Handle $p $true } } finally { $Script:Busy = $false }
 })
@@ -424,4 +425,4 @@ $Form.Add_Shown({
 $Form.Add_FormClosed({ $Timer.Stop(); try { $Mutex.ReleaseMutex() } catch { } })
 
 try { [void]$Form.ShowDialog() }
-catch { Show-Error ("CiteSmith stopped because of a problem:`r`n" + $_.Exception.Message) }
+catch { Show-Error ("RefSmith stopped because of a problem:`r`n" + $_.Exception.Message) }
