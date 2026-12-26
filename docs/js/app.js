@@ -530,7 +530,7 @@
       if (info.warning) toast(info.warning, 8000);
       if (!quietly) toast("Updated " + info.citationCount + " citation" + (info.citationCount === 1 ? "" : "s") +
         (info.hasBibliography ? " and the bibliography." : ". (No bibliography yet: use Bibliography to add one.)"));
-    }).catch(function (e) { showError("Update failed", e); });
+    }).catch(function (e) { showError("Sync failed", e); });
   }
 
   function refreshIfCited(ids) {
@@ -555,6 +555,8 @@
     if (!S.inWord) { setStatus("Preview mode (not inside Word): nothing is saved. " + n + " references.", true); return; }
     setStatus(n + " reference" + (n === 1 ? "" : "s") + " in the library \u00B7 " +
       S.citationCount + " citation" + (S.citationCount === 1 ? "" : "s") + " in the text");
+    var cited = Object.keys(S.cited).length;
+    $("libCount").textContent = n + " reference" + (n === 1 ? "" : "s") + " saved here \u00B7 " + cited + " cited in the text";
     $("statusBar").title = "This document's library holds " + n + " reference" + (n === 1 ? "" : "s") + "; the text has " +
       S.citationCount + " citation" + (S.citationCount === 1 ? "" : "s") + ".";
   }
@@ -593,7 +595,7 @@
     if (!S.inWord) { toast("Preview mode: in Word this inserts the reference list at the cursor."); return; }
     queued(function () {
       return W.insertBibliography().then(function (made) {
-        if (!made) toast("This document already has a bibliography (now selected). Use Update to refresh it.");
+        if (!made) toast("This document already has a bibliography (now selected). Use Sync Doc to refresh it.");
         return refreshNow(true);
       });
     }).then(W.focusDocument).catch(function (e) { showError("Could not insert the bibliography", e); });
@@ -1080,7 +1082,8 @@
 
   // ---------------------------------------------------------------- tabs
   function switchTab(name) {
-    if (S.tab) S.scrollPos[S.tab] = $("scroll").scrollTop;
+    var se = document.scrollingElement || document.documentElement;
+    if (S.tab) S.scrollPos[S.tab] = se.scrollTop;
     S.tab = name;
     Array.prototype.forEach.call(document.querySelectorAll("#tabs button"), function (b) {
       b.classList.toggle("active", b.getAttribute("data-tab") === name);
@@ -1089,7 +1092,7 @@
     if (name === "style") { openFormat(); renderJournals(); }
     else if (name === "review") renderAudit();
     else if (name === "text") renderCiteList();
-    $("scroll").scrollTop = S.scrollPos[name] || 0;
+    se.scrollTop = S.scrollPos[name] || 0;
   }
 
   // All citations in the text, in document order.

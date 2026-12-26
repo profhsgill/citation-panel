@@ -25,13 +25,16 @@
   --refsmith-danger-border: #fecaca;
 }
 * { box-sizing: border-box; }
-html, body { height: 100%; }
-/* Header, tabs, action bar and status bar stay put; only the middle scrolls. */
+html { height: 100%; }
+/* The whole panel scrolls as one page (the pane's own scrollbar); the top bar (header + tabs)
+   and the bottom bar (actions + status) are pinned to the top and bottom of the page. */
 body { margin: 0; font-family: "Segoe UI", system-ui, sans-serif; font-size: 12.5px; color: var(--refsmith-text);
-  background: var(--refsmith-bg); display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+  background: var(--refsmith-bg); display: flex; flex-direction: column; min-height: 100vh; }
+.topbar { position: sticky; top: 0; z-index: 10; }
+.bottombar { position: sticky; bottom: 0; z-index: 10; }
 
 /* Top bar */
-header.top { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px;
+header.top { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px;
   background: linear-gradient(135deg, var(--refsmith-navy), var(--refsmith-navy-2)); color: var(--refsmith-card);
   border-bottom: 2px solid var(--refsmith-gold); }
 .brand { display: flex; align-items: center; gap: 9px; min-width: 0; }
@@ -41,16 +44,17 @@ header.top { flex: none; display: flex; align-items: center; justify-content: sp
 header.top button.primary { flex: none; }
 
 /* Tabs */
-.tabs { flex: none; display: grid; grid-template-columns: repeat(4, 1fr); background: var(--refsmith-tab-bar);
+.tabs { display: grid; grid-template-columns: repeat(4, 1fr); background: var(--refsmith-tab-bar);
   border-bottom: 1px solid var(--refsmith-border); }
 .tabs button { border: 0; border-radius: 0; background: transparent; padding: 8px 4px; font-size: 11.5px; font-weight: 600;
   color: var(--refsmith-muted); cursor: pointer; position: relative; }
+.tabs button:not(.active):hover { color: var(--refsmith-navy); box-shadow: inset 0 -2px 0 #f0d58f; }
 .tabs button.active { background: var(--refsmith-card); color: var(--refsmith-navy); box-shadow: inset 0 -2px 0 var(--refsmith-gold); }
 .tabs button.has::after { content: ""; position: absolute; top: 6px; right: 8px; width: 6px; height: 6px; border-radius: 50%;
   background: var(--refsmith-gold); }
 
 /* Layout and cards */
-main { flex: 1; overflow-y: auto; padding: 10px 12px; }
+main { flex: 1; padding: 10px 12px; }
 .panel { display: none; }
 .panel.active { display: block; }
 .card { background: var(--refsmith-card); border: 1px solid var(--refsmith-border); border-radius: 8px; padding: 10px; margin-bottom: 9px; }
@@ -67,12 +71,17 @@ textarea { min-height: 62px; resize: vertical; }
 .muted { color: var(--refsmith-muted); font-size: 11px; margin: 4px 0; }
 .empty { padding: 24px 16px; color: var(--refsmith-muted); text-align: center; line-height: 1.5; }
 
-/* Buttons: no hover change, only a press */
+/* Buttons: gold accent on hover, darker on press */
 button { padding: 6px 9px; border-radius: 6px; border: 1px solid var(--refsmith-border); background: var(--refsmith-card);
   color: var(--refsmith-text); font-size: 11.5px; font-weight: 600; font-family: inherit; cursor: pointer; }
+button { transition: border-color .12s, box-shadow .12s, background .12s, color .12s; }
+button:hover:not(:disabled) { border-color: var(--refsmith-gold); box-shadow: inset 0 -2px 0 var(--refsmith-gold); }
 button:active:not(:disabled) { background: var(--refsmith-tab-bar); }
 button.primary { background: var(--refsmith-navy); color: var(--refsmith-gold); border-color: var(--refsmith-navy); }
 button.primary:active:not(:disabled) { background: var(--refsmith-navy-2); }
+button.sync { border-color: var(--refsmith-gold); }
+button.sync:hover:not(:disabled) { background: var(--refsmith-gold); color: var(--refsmith-navy); box-shadow: none; }
+button.link:hover:not(:disabled), .ctx-row button.x:hover, .tabs button:hover { box-shadow: none; }
 button.warn { background: var(--refsmith-warn-bg); color: var(--refsmith-warn-text); border-color: var(--refsmith-warn-border); }
 button.danger { background: var(--refsmith-danger-bg); color: var(--refsmith-danger-text); border-color: var(--refsmith-danger-border); }
 button.danger.confirm { background: var(--refsmith-danger-text); color: #fff; border-color: var(--refsmith-danger-text); white-space: normal; text-align: left; }
@@ -84,16 +93,24 @@ button.link { border: none; background: none; color: var(--refsmith-navy-2); pad
 button.link.danger { color: var(--refsmith-danger-text); background: none; }
 
 /* Add citations from */
-.tools .src { display: flex; gap: 4px; margin-bottom: 6px; }
-.tools .src button { flex: 1 1 0; min-width: 0; padding: 4px 2px 3px; display: flex; flex-direction: column; align-items: center;
-  line-height: 1.25; white-space: nowrap; }
-.tools .src button small { font-size: 10px; font-style: italic; font-weight: 400; color: var(--refsmith-muted);
+.card.add { border-left: 3px solid var(--refsmith-gold); padding: 7px 9px 8px; margin-bottom: 12px; }
+.card.add > label { margin-bottom: 4px; }
+.tools .src { display: flex; gap: 4px; }
+.tools .src + .row, .tools .src + .typemenu, .tools .row + .typemenu { margin-top: 6px; }
+.tools .src button { flex: 1 1 0; min-width: 0; padding: 2px 2px 1px; display: flex; flex-direction: column; align-items: center;
+  line-height: 1.15; white-space: nowrap; }
+.tools .src button small { font-size: 9.5px; font-style: italic; font-weight: 400; color: var(--refsmith-muted);
   overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
-.typemenu { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
+.typemenu { display: flex; flex-wrap: wrap; gap: 4px; }
 .typemenu[hidden] { display: none; }
 .drop { display: none; margin: 0 0 9px; padding: 18px; border: 2px dashed var(--refsmith-navy-2); border-radius: 8px;
   text-align: center; color: var(--refsmith-navy-2); background: var(--refsmith-card); }
 body.dragging .drop { display: block; }
+
+/* Heading above the reference list */
+.list-head { margin: 0 0 7px; }
+.list-head b { font-size: 12px; color: var(--refsmith-navy); }
+.list-head .sub { display: block; font-size: 11px; color: var(--refsmith-muted); margin: 1px 0 5px; }
 
 /* Badges */
 .badge { display: inline-block; padding: 1px 6px; border-radius: 999px; font-size: 10px; font-weight: 700;
@@ -105,6 +122,8 @@ body.dragging .drop { display: block; }
 /* Reference rows */
 .ref-item { display: grid; grid-template-columns: 18px 1fr; gap: 7px; padding: 8px; border: 1px solid var(--refsmith-border);
   border-radius: 7px; background: var(--refsmith-card); margin-bottom: 7px; cursor: pointer; }
+.ref-item { transition: border-color .12s, box-shadow .12s; }
+.ref-item:hover { border-color: var(--refsmith-gold); box-shadow: inset 3px 0 0 var(--refsmith-gold); }
 .ref-item.selected { border-color: var(--refsmith-navy-2); box-shadow: inset 3px 0 0 var(--refsmith-gold); }
 .ref-item input[type="checkbox"] { margin: 2px 0 0; }
 .ref-title { font-weight: 600; line-height: 1.3; }
@@ -120,6 +139,7 @@ body.dragging .drop { display: block; }
 .check-row:last-child { border-bottom: 0; }
 .cite-row { display: flex; gap: 6px; padding: 5px 2px; border-bottom: 1px dashed var(--refsmith-divider); cursor: pointer; }
 .cite-row:last-child { border-bottom: 0; }
+.cite-row:hover { box-shadow: inset 3px 0 0 var(--refsmith-gold); background: var(--refsmith-card); }
 .cite-row .n { font-weight: 700; color: var(--refsmith-navy); min-width: 44px; }
 .cite-row .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--refsmith-muted); }
 
@@ -161,8 +181,8 @@ body.dragging .drop { display: block; }
 .jm-src.warn, .jm-off { color: var(--refsmith-warn-text); }
 
 /* Bottom action bar and status bar */
-footer { flex: none; display: flex; gap: 6px; padding: 7px 12px; background: var(--refsmith-card); border-top: 1px solid var(--refsmith-border); }
-.status-bar { flex: none; background: var(--refsmith-navy); color: var(--refsmith-status-text); padding: 7px 12px; font-size: 11px;
+footer { display: flex; gap: 6px; padding: 7px 12px; background: var(--refsmith-card); border-top: 1px solid var(--refsmith-border); }
+.status-bar { background: var(--refsmith-navy); color: var(--refsmith-status-text); padding: 7px 12px; font-size: 11px;
   display: flex; justify-content: space-between; gap: 8px; border-top: 1px solid var(--refsmith-gold); }
 .status-bar.warn { background: #7f1d1d; }
 .status-msg { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

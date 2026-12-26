@@ -1,11 +1,12 @@
 <!-- RefSmith panel layout. Loaded by js/app.js with the current version number,
      so layout changes reach Word without clearing any cache. Edit the layout HERE, not in index.html. -->
+<div class="topbar">
 <header class="top">
   <div class="brand">
     <img class="logo" src="assets/refsmith-64.png" alt="">
     <div><h1>RefSmith</h1><small id="sub">&nbsp;</small></div>
   </div>
-  <button id="btnUpdate" class="primary" title="Renumber all citations and rebuild the bibliography">Update</button>
+  <button id="btnUpdate" class="primary sync" title="Sync this document: renumber all citations and rebuild the bibliography">Sync Doc</button>
 </header>
 
 <nav class="tabs" id="tabs">
@@ -14,11 +15,12 @@
   <button data-tab="style">Style</button>
   <button data-tab="review">Review</button>
 </nav>
+</div>
 
 <main id="scroll">
   <!-- LIBRARY -->
   <section id="tab-library" class="panel active">
-    <div class="card tools">
+    <div class="card tools add">
       <label>Add citations from</label>
       <div class="src">
         <button id="btnLib" title="A citation library, for example one collected with the RefSmith collector">Library<small>.json</small></button>
@@ -38,7 +40,11 @@
         <button data-new="report">Report or thesis</button>
         <button data-new="document">Other</button>
       </div>
-      <div class="row"><input id="search" type="search" placeholder="Search title, author, year, journal, DOI, PMID&hellip;"></div>
+    </div>
+    <div class="list-head">
+      <b>This document&rsquo;s library</b>
+      <span id="libCount" class="sub"></span>
+      <input id="search" type="search" placeholder="Search title, author, year, journal, DOI, PMID&hellip;">
     </div>
     <div id="drop" class="drop">Drop .ris .nbib .bib .enw or EndNote .xml files here</div>
     <div id="list"></div>
@@ -76,7 +82,7 @@
       <div class="frow"><span>Colour</span><input type="color" id="fBibColor" value="#000000"><label class="chk"><input type="checkbox" id="fBibAuto"> automatic</label></div>
       <div class="frow"><span>Space after</span><select id="fBibAfter"><option value="">Same as text</option><option value="0">0 pt</option><option value="3">3 pt</option><option value="6">6 pt</option><option value="12">12 pt</option></select></div>
       <p class="muted">More options (line spacing, indent, underline&hellip;): in Word, open the Styles pane and modify
-        <i>Citation Panel Citation</i> or <i>Citation Panel Bibliography</i>. Update keeps your changes.</p>
+        <i>Citation Panel Citation</i> or <i>Citation Panel Bibliography</i>. Sync Doc keeps your changes.</p>
       <div class="row"><button id="fSave" class="primary">Apply</button><button id="fCancel">Undo changes</button></div>
     </div>
 
@@ -118,11 +124,13 @@
   </section>
 </main>
 
+<div class="bottombar">
 <footer>
   <button id="btnInsert" class="primary" disabled>Insert citation</button>
   <button id="btnBib" title="Insert the reference list at the cursor">Bibliography</button>
 </footer>
 <div class="status-bar" id="statusBar"><span id="status" class="status-msg">Loading&hellip;</span><span id="countMeta"></span></div>
+</div>
 
 <div id="ov" class="overlay" hidden><div id="sheet" class="sheet"></div></div>
 <div id="toast"></div>
