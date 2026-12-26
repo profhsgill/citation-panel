@@ -48,7 +48,7 @@ header.top button.primary { flex: none; }
   border-bottom: 1px solid var(--refsmith-border); }
 .tabs button { border: 0; border-radius: 0; background: transparent; padding: 8px 4px; font-size: 11.5px; font-weight: 600;
   color: var(--refsmith-muted); cursor: pointer; position: relative; }
-.tabs button:not(.active):hover { color: var(--refsmith-navy); box-shadow: inset 0 -2px 0 #f0d58f; }
+.tabs button:not(.active):hover { background-image: linear-gradient(rgba(0, 0, 0, .05), rgba(0, 0, 0, .05)); color: var(--refsmith-navy); box-shadow: inset 0 -2px 0 #f0d58f; }
 .tabs button.active { background: var(--refsmith-card); color: var(--refsmith-navy); box-shadow: inset 0 -2px 0 var(--refsmith-gold); }
 .tabs button.has::after { content: ""; position: absolute; top: 6px; right: 8px; width: 6px; height: 6px; border-radius: 50%;
   background: var(--refsmith-gold); }
@@ -71,17 +71,17 @@ textarea { min-height: 62px; resize: vertical; }
 .muted { color: var(--refsmith-muted); font-size: 11px; margin: 4px 0; }
 .empty { padding: 24px 16px; color: var(--refsmith-muted); text-align: center; line-height: 1.5; }
 
-/* Buttons: gold accent on hover, darker on press */
+/* Buttons: on hover a light grey shade (5% black) and a gold underline, as in the mock; darker on press */
 button { padding: 6px 9px; border-radius: 6px; border: 1px solid var(--refsmith-border); background: var(--refsmith-card);
   color: var(--refsmith-text); font-size: 11.5px; font-weight: 600; font-family: inherit; cursor: pointer; }
 button { transition: border-color .12s, box-shadow .12s, background .12s, color .12s; }
-button:hover:not(:disabled) { border-color: var(--refsmith-gold); box-shadow: inset 0 -2px 0 var(--refsmith-gold); }
+button:hover:not(:disabled) { background-image: linear-gradient(rgba(0, 0, 0, .05), rgba(0, 0, 0, .05)); box-shadow: inset 0 -2px 0 var(--refsmith-gold); }
 button:active:not(:disabled) { background: var(--refsmith-tab-bar); }
 button.primary { background: var(--refsmith-navy); color: var(--refsmith-gold); border-color: var(--refsmith-navy); }
 button.primary:active:not(:disabled) { background: var(--refsmith-navy-2); }
+button.primary:hover:not(:disabled) { background-image: none; background-color: var(--refsmith-navy-2); box-shadow: none; }
 button.sync { border-color: var(--refsmith-gold); }
-button.sync:hover:not(:disabled) { background: var(--refsmith-gold); color: var(--refsmith-navy); box-shadow: none; }
-button.link:hover:not(:disabled), .ctx-row button.x:hover, .tabs button:hover { box-shadow: none; }
+button.link:hover:not(:disabled), .ctx-row button.x:hover { box-shadow: none; background-image: none; }
 button.warn { background: var(--refsmith-warn-bg); color: var(--refsmith-warn-text); border-color: var(--refsmith-warn-border); }
 button.danger { background: var(--refsmith-danger-bg); color: var(--refsmith-danger-text); border-color: var(--refsmith-danger-border); }
 button.danger.confirm { background: var(--refsmith-danger-text); color: #fff; border-color: var(--refsmith-danger-text); white-space: normal; text-align: left; }
@@ -97,9 +97,9 @@ button.link.danger { color: var(--refsmith-danger-text); background: none; }
 .card.add > label { margin-bottom: 4px; }
 .tools .src { display: flex; gap: 4px; }
 .tools .src + .row, .tools .src + .typemenu, .tools .row + .typemenu { margin-top: 6px; }
-.tools .src button { flex: 1 1 0; min-width: 0; padding: 2px 2px 1px; display: flex; flex-direction: column; align-items: center;
-  line-height: 1.15; white-space: nowrap; }
-.tools .src button small { font-size: 9.5px; font-style: italic; font-weight: 400; color: var(--refsmith-muted);
+.tools .src button { flex: 1 1 0; min-width: 0; padding: 4px 2px 3px; display: flex; flex-direction: column; align-items: center;
+  line-height: 1.25; white-space: nowrap; }
+.tools .src button small { font-size: 10px; font-style: italic; font-weight: 400; color: var(--refsmith-muted);
   overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .typemenu { display: flex; flex-wrap: wrap; gap: 4px; }
 .typemenu[hidden] { display: none; }
