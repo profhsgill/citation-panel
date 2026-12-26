@@ -25,13 +25,7 @@
   --refsmith-danger-border: #fecaca;
 }
 * { box-sizing: border-box; }
-html { height: 100%; scrollbar-gutter: stable; }
-/* A wider, always-visible scrollbar that is easier to grab */
-::-webkit-scrollbar { width: 14px; height: 14px; }
-::-webkit-scrollbar-track { background: var(--refsmith-tab-bar); }
-::-webkit-scrollbar-thumb { background: #9aa6bb; border-radius: 7px; border: 3px solid var(--refsmith-tab-bar); min-height: 40px; }
-::-webkit-scrollbar-thumb:hover { background: var(--refsmith-muted); }
-::-webkit-scrollbar-thumb:active { background: var(--refsmith-navy-2); }   /* space for the scrollbar is always kept, so tabs don't change width */
+html { height: 100%; scrollbar-gutter: stable; }   /* space for the scrollbar is always kept, so tabs don't change width */
 /* The whole panel scrolls as one page (the pane's own scrollbar); the top bar (header + tabs)
    and the bottom bar (actions + status) are pinned to the top and bottom of the page. */
 body { margin: 0; font-family: "Segoe UI", system-ui, sans-serif; font-size: 12.5px; color: var(--refsmith-text);

@@ -556,7 +556,7 @@
     setStatus(n + " reference" + (n === 1 ? "" : "s") + " in the library \u00B7 " +
       S.citationCount + " citation" + (S.citationCount === 1 ? "" : "s") + " in the text");
     var cited = Object.keys(S.cited).length;
-    $("libCount").textContent = n + " reference" + (n === 1 ? "" : "s") + " saved here \u00B7 " + cited + " cited in the text";
+    $("libCount").textContent = n + " saved \u00B7 " + cited + " cited";
     $("statusBar").title = "This document's library holds " + n + " reference" + (n === 1 ? "" : "s") + "; the text has " +
       S.citationCount + " citation" + (S.citationCount === 1 ? "" : "s") + ".";
   }
