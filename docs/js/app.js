@@ -6,7 +6,12 @@
 
   var BUILTIN_STYLES = [
     { id: "american-chemical-society", name: "ACS", file: "csl/american-chemical-society.csl" },
-    { id: "royal-society-of-chemistry", name: "RSC", file: "csl/royal-society-of-chemistry.csl" }
+    { id: "royal-society-of-chemistry", name: "RSC", file: "csl/royal-society-of-chemistry.csl" },
+    { id: "apa", name: "APA (7th)", file: "csl/apa.csl" },
+    { id: "chicago-author-date", name: "Chicago (author-date)", file: "csl/chicago-author-date.csl" },
+    { id: "ieee", name: "IEEE", file: "csl/ieee.csl" },
+    { id: "modern-language-association", name: "MLA (9th)", file: "csl/modern-language-association.csl" },
+    { id: "vancouver", name: "Vancouver (NLM)", file: "csl/vancouver.csl" }
   ];
   var TYPES = [["article-journal", "Journal article"], ["book", "Book"], ["chapter", "Book chapter"],
     ["paper-conference", "Conference paper"], ["report", "Report"], ["thesis", "Thesis"],
@@ -15,7 +20,7 @@
   var S = {
     lib: emptyLibrary(), locale: null, styleCache: {}, selected: {}, open: {}, editing: null,
     cited: {}, citationCount: 0, hasBib: false, query: "", inWord: false, confirmDelete: null,
-    tags: [], order: [], ctx: { kind: "none" }, whereIdx: {}, confirmConvert: false
+    tags: [], order: [], ctx: { kind: "none" }, whereIdx: {}, confirmConvert: false, numeric: true, tab: "library", scrollPos: {}, newRef: null
   };
 
   function emptyLibrary() {
@@ -31,7 +36,11 @@
     var t = $("toast"); t.textContent = msg; t.className = "show";
     clearTimeout(t._h); t._h = setTimeout(function () { t.className = ""; }, ms || 3500);
   }
-  function setStatus(msg, warn) { var s = $("status"); s.textContent = msg; s.className = "status" + (warn ? " warn" : ""); }
+  function setStatus(msg, warn) { $("status").textContent = msg; $("statusBar").className = "status-bar" + (warn ? " warn" : ""); }
+  function updateSub() {
+    var sel = $("style"), o = sel && sel.options[sel.selectedIndex];
+    $("sub").textContent = "Style: " + (o ? o.text : "") + " \u00B7 v" + VERSION;
+  }
 
   // ------------------------------------------------------------- styles
   function styleXml(id) {
@@ -53,6 +62,14 @@
     sel.innerHTML = html;
     sel.value = S.lib.style;
     if (!sel.value) { sel.value = BUILTIN_STYLES[0].id; S.lib.style = sel.value; }
+    updateSub(); checkNumeric();
+  }
+  // Numbered styles (ACS, IEEE...) show numbers in the panel; author-year styles (APA...) do not.
+  function checkNumeric() {
+    styleXml(S.lib.style).then(function (x) {
+      var n = /citation-format="numeric"/.test(x);
+      if (n !== S.numeric) { S.numeric = n; render(); renderCtx(); renderCiteList(); }
+    }, function () {});
   }
 
   // ------------------------------------------------------------ library
@@ -340,7 +357,7 @@
   }
   function renderJournals() {
     var box = $("jmList");
-    if (!box || $("jm").hidden) return;
+    if (!box) return;
     var m = mem(), n = refsPerJournal(), q = jkey($("jmSearch").value);
     var keys = Object.keys(m).filter(function (k) { return !q || k.indexOf(q) >= 0 || jkey(m[k].short).indexOf(q) >= 0; })
       .sort(function (a, b) { return (n[b] ? 1 : 0) - (n[a] ? 1 : 0) || m[a].full.localeCompare(m[b].full); });
@@ -357,7 +374,7 @@
           '<button class="link" data-jm="reset">Use PubMed\u2019s</button></div>' : "") + "</div>";
     }).join("");
   }
-  function openJournals() { $("jm").hidden = false; $("jmSearch").value = ""; renderJournals(); $("jm").scrollIntoView({ block: "nearest" }); }
+  function openJournals() { switchTab("style"); $("jmSearch").value = ""; renderJournals(); $("jm").scrollIntoView({ block: "nearest" }); }
   function changeJournal(k, value) {
     var e = mem()[k];
     if (!e || !value || value === e.short) { renderJournals(); return; }
@@ -529,13 +546,17 @@
     S.order = info.order || [];
     updateStatus();
     renderCtx();
+    renderCiteList();
+    if (S.tab === "review") renderAudit();
   }
 
   function updateStatus() {
     var n = Object.keys(S.lib.items).length;
     if (!S.inWord) { setStatus("Preview mode (not inside Word): nothing is saved. " + n + " references.", true); return; }
-    setStatus(n + " reference" + (n === 1 ? "" : "s") + " in this document's library \u00B7 " +
+    setStatus(n + " reference" + (n === 1 ? "" : "s") + " in the library \u00B7 " +
       S.citationCount + " citation" + (S.citationCount === 1 ? "" : "s") + " in the text");
+    $("statusBar").title = "This document's library holds " + n + " reference" + (n === 1 ? "" : "s") + "; the text has " +
+      S.citationCount + " citation" + (S.citationCount === 1 ? "" : "s") + ".";
   }
 
   // After an action finishes, give the keyboard back to the document (no effect outside Word).
@@ -550,14 +571,14 @@
     toast(msg, 10000);
   }
 
-  function insertCitation() {
-    var ids = selectedIds();
+  function insertCitation(only) {
+    var ids = only || selectedIds();
     if (!ids.length) { toast("Tick one or more references first."); return; }
     if (!S.inWord) { toast("Preview mode: in Word this inserts a citation at the cursor."); return; }
     setStatus("Inserting citation\u2026");
     queued(function () {
       return W.insertCitation(S.lib, ids).then(function (res) {
-        S.selected = {};
+        if (!only) S.selected = {};
         return refreshNow(true).then(function () { return res; });
       });
     }).then(function (res) {
@@ -615,16 +636,17 @@
       html = '<div class="ctx-head"><b>Citation at cursor</b><span class="sp"></span>' +
         '<button class="link danger" data-ctx="delcite">Remove whole citation</button></div>';
       ids.forEach(function (id) {
-        html += '<div class="ctx-row"><span class="n">[' + (S.cited[id] || "?") + "]</span>" + refCell(id) + whereButton(id) +
+        html += '<div class="ctx-row">' + (S.numeric ? '<span class="n">[' + (S.cited[id] || "?") + "]</span>" : "") + refCell(id) + whereButton(id) +
           '<button class="x" data-ctx="remove" data-id="' + id + '" title="Remove this reference from this citation only">\u2715</button></div>';
       });
     } else if (c.kind === "bib" && c.index >= 0 && S.order[c.index]) {
       var id = S.order[c.index];
       html = '<div class="ctx-head"><b>Bibliography entry at cursor</b></div>' +
-        '<div class="ctx-row"><span class="n">[' + (c.index + 1) + "]</span>" + refCell(id) + whereButton(id) + "</div>";
+        '<div class="ctx-row">' + (S.numeric ? '<span class="n">[' + (c.index + 1) + "]</span>" : "") + refCell(id) + whereButton(id) + "</div>";
     }
-    box.innerHTML = html;
-    box.hidden = !html;
+    box.innerHTML = html || '<strong>Citation at the cursor</strong><p class="muted">Click inside a citation (or a bibliography entry) in your document to see it here: remove a reference from it, or find where else a reference is cited.</p>';
+    $("tabText").classList.toggle("has", !!html);
+    $("tabText").title = html ? "The cursor is in a citation" : "";
     updateButtons();
   }
 
@@ -683,7 +705,7 @@
   function render() {
     var list = $("list"), ids = Object.keys(S.lib.items);
     if (!ids.length) {
-      list.innerHTML = '<div class="empty">No references yet.<br>Add citations from a <b>Library</b>, from <b>Citation files</b> (or drag files here: .ris, .nbib, .bib, .enw, EndNote .xml), or by <b>PMID / DOI</b>.</div>';
+      list.innerHTML = '<div class="empty">No references yet.<br>Add citations from a <b>Library</b>, from <b>Citation files</b> (or drag files here: .ris, .nbib, .bib, .enw, EndNote .xml), by <b>PMID / DOI</b>, or <b>Type in</b> one by hand.</div>';
       updateButtons(); return;
     }
     ids.sort(function (a, b) {
@@ -694,24 +716,22 @@
     var html = "", shown = 0;
     ids.forEach(function (id) {
       var it = S.lib.items[id];
-      if (!matches(it, S.query)) return;
+      if (id === S.newRef || !matches(it, S.query)) return;
       shown++;
       var p = F.preview(it), sel = !!S.selected[id];
-      html += '<div class="ref' + (sel ? " selected" : "") + '" data-id="' + id + '">' +
-        '<div class="ref-head" data-act="toggle">' +
+      html += '<div class="ref-item' + (sel ? " selected" : "") + '" data-id="' + id + '">' +
         '<input type="checkbox"' + (sel ? " checked" : "") + ' tabindex="-1">' +
-        '<div class="ref-body"><div class="ref-title">' + esc(p.title) + "</div>" +
-        '<div class="ref-meta">' + esc(p.meta) + "</div></div>" +
-        (S.cited[id] ? '<span class="badge" title="Cited in this document">[' + S.cited[id] + "]</span>" : "") +
-        (it.type === "article-journal" && !it["container-title-short"] ? '<span class="badge warn" title="No journal abbreviation">abbr?</span>' : "") +
-        '<button class="expand' + (S.editing === id ? " on" : "") + '" data-act="editNow" title="Edit">\u270E</button>' +
-        '<button class="expand' + (S.open[id] && S.editing !== id ? " on" : "") + '" data-act="open" title="Details">' + (S.open[id] ? "\u25B2" : "\u25BC") + "</button>" +
-        "</div>" + (S.open[id] ? (S.editing === id ? editHtml(it) : detailsHtml(it)) : "") + "</div>";
+        '<div><div class="ref-title">' + esc(p.title) + "</div>" +
+        '<div class="ref-meta">' + esc(p.meta) + "</div>" +
+        '<div class="badges">' + (S.cited[id] ? '<span class="badge" title="Cited in this document">cited' + (S.numeric ? " [" + S.cited[id] + "]" : "") + "</span>" : "") +
+        (JOURNAL_TYPES.test(it.type) && !it["container-title-short"] ? '<span class="badge gold" title="No journal abbreviation yet">no abbreviation</span>' : "") + "</div>" +
+        '<div class="row"><button data-act="cite" title="Insert this reference at the cursor">Cite</button>' +
+        '<button data-act="edit">Edit</button></div></div></div>';
     });
     if (!shown) html = '<div class="empty">No references match \u201C' + esc(S.query) + "\u201D.</div>";
     list.innerHTML = html;
     updateButtons();
-    if ($("status").className.indexOf("warn") < 0) updateStatus();   // keep the count current; leave error messages visible
+    if ($("statusBar").className.indexOf("warn") < 0) updateStatus();   // keep the count current; leave error messages visible
   }
 
   function names(arr) {
@@ -809,16 +829,17 @@
     var typeSel = '<div><label>Type</label><select data-f="type">' + TYPES.map(function (t) {
       return '<option value="' + t[0] + '"' + (t[0] === type ? " selected" : "") + ">" + t[1] + "</option>";
     }).join("") + "</select></div>";
-    var buttons = '<button class="primary small" data-act="saveEdit" title="Ctrl+Enter">Save</button>' +
-      '<button class="small" data-act="cancelEdit" title="Esc">Cancel</button>';
+    var isNew = S.newRef === it.id;
+    var buttons = '<button data-act="cancelEdit" title="Esc">Cancel</button>' +
+      '<button class="primary" data-act="saveEdit" title="Ctrl+Enter">Save</button>';
     var authorLabel = /^(webpage|post|post-weblog|report)$/.test(type)
       ? "Authors (one per line: Family, Given \u2014 or an organisation, e.g. World Health Organization)"
       : "Authors (one per line: Family, Given)";
-    return '<div class="details edit">' +
-      '<div class="edit-bar"><b>Edit reference</b><span class="sp"></span>' + buttons + "</div>" +
-      typeSel + field("Title", "title", 2) + field(authorLabel, "author", 3) +
+    return '<div class="edit-bar"><b>' + (isNew ? "New reference" : "Edit reference") + "</b>" + buttons + "</div>" +
+      '<div class="edit">' + typeSel + field("Title", "title", 2) + field(authorLabel, "author", 3) +
       list(spec.main) +
-      (spec.more.length ? '<details class="more"><summary>More fields</summary>' + list(spec.more) + "</details>" : "") + "</div>";
+      (spec.more.length ? '<details class="more"><summary>More fields</summary>' + list(spec.more) + "</details>" : "") +
+      (isNew ? "" : '<div class="danger-zone"><button class="danger" data-act="delete">Delete reference</button></div>') + "</div>";
   }
 
   // Live check of the abbreviation while you type: compare with PubMed's, ask where it applies.
@@ -853,21 +874,39 @@
     hint.hidden = false;
   }
 
+  // The edit form opens in a window over the panel; the list underneath keeps its place.
   function openEditor(id) {
-    S.open[id] = true; S.editing = id; S.confirmDelete = null;
-    render();
-    var box = document.querySelector('.ref[data-id="' + id + '"] .edit');
-    if (box) {
-      box.parentNode.scrollIntoView({ block: "start" });
-      updateAbbrHint(box, id);
-      var t = box.querySelector('[data-f="title"]');
-      if (t) t.focus();
-    }
+    S.editing = id; S.confirmDelete = null;
+    showSheet(id, true);
+  }
+  function showSheet(id, focusTitle) {
+    var it = S.lib.items[id]; if (!it) return;
+    var sh = $("sheet");
+    sh.setAttribute("data-id", id);
+    sh.innerHTML = editHtml(it);
+    $("ov").hidden = false;
+    updateAbbrHint(sh, id);
+    if (focusTitle) { var t = sh.querySelector('[data-f="title"]'); if (t) t.focus(); }
+  }
+  function closeEditor() {
+    var id = S.editing;
+    S.editing = null; S.confirmDelete = null;
+    if (S.editDraft && id) delete S.editDraft[id];
+    if (id && S.newRef === id) { delete S.lib.items[id]; S.newRef = null; }   // a new reference that was not saved
+    $("ov").hidden = true; $("sheet").innerHTML = "";
+  }
+  function openNew(type) {
+    var id = "r" + (S.lib.nextId++);
+    S.lib.items[id] = { id: id, type: type, _added: Date.now() };
+    S.newRef = id;
+    openEditor(id);
   }
 
   function saveEdit(id, box) {
     var it = S.lib.items[id], v = {}, oldShort = it["container-title-short"] || "";
     box.querySelectorAll("[data-f]").forEach(function (el) { v[el.getAttribute("data-f")] = el.value.trim(); });
+    var isNew = S.newRef === id;
+    if (isNew && !v.title) { toast("Type a title first."); var tt = box.querySelector('[data-f="title"]'); if (tt) tt.focus(); return; }
     if (S.editDraft) delete S.editDraft[id];
     it.type = v.type;
     // only fields that are in the form are changed; fields hidden for this type keep their values
@@ -919,15 +958,20 @@
       }
     }
     also = also.concat(learnAll());
-    S.editing = null;
-    S.open[id] = false;                  // saving closes the reference
+    if (isNew) { S.newRef = null; it._added = Date.now(); toast("Reference added to this document's library."); }
+    closeEditor();                       // saving closes the window
     render(); save(); refreshIfCited([id].concat(also));
     refocus();
   }
 
   function deleteRef(id) {
-    if (S.confirmDelete !== id) { S.confirmDelete = id; render(); return; }
-    S.confirmDelete = null;
+    if (S.confirmDelete !== id) {
+      S.confirmDelete = id;
+      var b = $("sheet").querySelector('[data-act="delete"]');
+      if (b) { b.textContent = S.cited[id] ? "Click again to delete (it is cited: those citations will be updated)" : "Click again to delete this reference"; b.className = "danger confirm"; }
+      return;
+    }
+    closeEditor();
     refocus();
     var wasCited = !!S.cited[id];
     delete S.lib.items[id]; delete S.selected[id]; delete S.open[id];
@@ -987,8 +1031,6 @@
     $("fBibSize").value = f.bibSize || "";
     $("fBibAuto").checked = !f.bibColor; $("fBibColor").value = f.bibColor || "#000000";
     $("fBibAfter").value = f.bibSpaceAfter == null ? "" : String(f.bibSpaceAfter);
-    $("fmt").hidden = false;
-    $("fmt").scrollIntoView({ block: "nearest" });
   }
 
   function applyFormat() {
@@ -999,52 +1041,114 @@
       bibFont: $("fBibFont").value, bibSize: $("fBibSize").value,
       bibColor: $("fBibAuto").checked ? "" : $("fBibColor").value, bibSpaceAfter: $("fBibAfter").value
     };
-    $("fmt").hidden = true;
     save();
     if (!S.inWord) { toast("Preview mode: format settings are applied inside Word."); return; }
     updateDocument(true).then(function () { toast("Format applied."); return refocus(); });
   }
 
+  // Buttons in the Style and Review tabs (data-cmd).
   function menuAction(act) {
-    if (act === "format") { $("menu").hidden = true; resetConvertItem(); openFormat(); return; }
     if (act === "convertPlain") {
       if (!S.confirmConvert) {
         S.confirmConvert = true;
-        $("mConvert").textContent = "Click again: citations become ordinary text and can no longer be updated (save a copy first)";
+        $("mConvert").textContent = "Click again to convert: citations can no longer be updated";
         $("mConvert").className = "danger confirm";
         return;
       }
-      resetConvertItem(); $("menu").hidden = true; convertPlain(); return;
+      resetConvertItem(); convertPlain(); return;
     }
     resetConvertItem();
-    $("menu").hidden = true;
     if (act === "exportLib") {
-      var out = { app: "citation-panel", version: 1, exported: new Date().toISOString(), items: S.lib.items };
+      var out = { app: "citation-panel", kind: "library", version: 1, exported: new Date().toISOString(), items: S.lib.items };
       download("citation-library.json", JSON.stringify(out, null, 1), "application/json");
       refocus();
-    } else if (act === "importLib") $("fileLib").click();
-    else if (act === "exportRis") {
+    } else if (act === "exportRis") {
       download("citation-library.ris", Object.keys(S.lib.items).map(function (id) { return toRIS(S.lib.items[id]); }).join("\r\n\r\n") + "\r\n", "application/x-research-info-systems");
       refocus();
     } else if (act === "addStyle") $("fileCsl").click();
-    else if (act === "journals") openJournals();
     else if (act === "exportJournals") exportJournals();
     else if (act === "importJournals") $("fileJournals").click();
-    else if (act === "refreshAbbr") { setStatus("Looking up journal abbreviations\u2026"); fillAbbreviations(null, false).then(updateStatus).then(refocus); }
-    else if (act === "about") toast("RefSmith " + VERSION + "\nCitation formatting: citeproc-js with CSL styles (citationstyles.org).\nThe library is stored inside this Word document.\nJournal abbreviations remembered: " + journalCount() + " journals (shared by all documents).", 7000);
+    else if (act === "refreshAbbr") { setStatus("Looking up journal abbreviations\u2026"); fillAbbreviations(null, false).then(updateStatus).then(renderJournals).then(refocus); }
   }
 
   function resetConvertItem() {
     S.confirmConvert = false;
-    $("mConvert").textContent = "Convert citations to plain text\u2026";
-    $("mConvert").className = "danger";
+    var b = $("mConvert"); if (!b) return;
+    b.textContent = "Convert to plain text\u2026";
+    b.className = "danger";
+  }
+
+  // ---------------------------------------------------------------- tabs
+  function switchTab(name) {
+    if (S.tab) S.scrollPos[S.tab] = $("scroll").scrollTop;
+    S.tab = name;
+    Array.prototype.forEach.call(document.querySelectorAll("#tabs button"), function (b) {
+      b.classList.toggle("active", b.getAttribute("data-tab") === name);
+    });
+    Array.prototype.forEach.call(document.querySelectorAll(".panel"), function (p) { p.classList.toggle("active", p.id === "tab-" + name); });
+    if (name === "style") { openFormat(); renderJournals(); }
+    else if (name === "review") renderAudit();
+    else if (name === "text") renderCiteList();
+    $("scroll").scrollTop = S.scrollPos[name] || 0;
+  }
+
+  // All citations in the text, in document order.
+  function renderCiteList() {
+    var box = $("citeList"); if (!box) return;
+    if (!S.tags.length) { box.innerHTML = '<div class="muted">No citations in the text yet.</div>'; return; }
+    box.innerHTML = S.tags.map(function (t) {
+      var ids = (S.lib.citations[t] || []).slice().sort(function (a, b) { return (S.cited[a] || 1e9) - (S.cited[b] || 1e9); });
+      var nums = ids.map(function (id) { return S.cited[id] || "?"; }).join(", ");
+      var first = ids[0] && S.lib.items[ids[0]] ? F.preview(S.lib.items[ids[0]]).meta : "";
+      var label = S.numeric ? "[" + nums + "]" : ids.length + (ids.length > 1 ? " refs" : " ref");
+      return '<div class="cite-row" data-sel="' + esc(t) + '" title="Go to this citation"><span class="n">' + esc(label) + "</span>" +
+        '<span class="t">' + esc(first) + (ids.length > 1 ? " + " + (ids.length - 1) + " more" : "") + "</span></div>";
+    }).join("");
+  }
+
+  // Review: what to fix before submitting.
+  function missingOf(it) {
+    var m = [];
+    if (!it.title) m.push("title");
+    if (!(it.author || []).length && !(it.editor || []).length) m.push("authors");
+    if (!((it.issued || {})["date-parts"] || [[]])[0][0]) m.push("year");
+    if (JOURNAL_TYPES.test(it.type) && !it["container-title"]) m.push("journal");
+    return m;
+  }
+  function renderAudit() {
+    var box = $("audit"); if (!box) return;
+    var ids = Object.keys(S.lib.items).filter(function (id) { return id !== S.newRef; });
+    var uncited = ids.filter(function (id) { return !S.cited[id]; });
+    var incomplete = ids.filter(function (id) { return missingOf(S.lib.items[id]).length; });
+    var noAbbr = ids.filter(function (id) { var it = S.lib.items[id]; return JOURNAL_TYPES.test(it.type) && !it["container-title-short"]; });
+    var lost = 0;
+    Object.keys(S.lib.citations).forEach(function (t) { (S.lib.citations[t] || []).forEach(function (id) { if (!S.lib.items[id]) lost++; }); });
+    function line(label, n, badge) {
+      return '<div class="audit-line"><span>' + label + "</span>" + (badge || '<span class="badge' + (n ? "" : " ok") + '">' + n + "</span>") + "</div>";
+    }
+    function list(arr, why) {
+      return arr.length ? '<div class="list-box audit-list">' + arr.map(function (id) {
+        return '<div class="cite-row" data-edit="' + id + '" title="Edit"><span class="t">' + esc(shortRef(id)) +
+          (why ? ' <span class="badge gold">' + esc(why(id)) + "</span>" : "") + "</span></div>";
+      }).join("") + "</div>" : "";
+    }
+    box.innerHTML =
+      line("References cited in the text", S.order.length, '<span class="badge">' + S.order.length + "</span>") +
+      line("Bibliography", 0, S.hasBib ? '<span class="badge ok">in the document</span>' :
+        (S.order.length ? '<span class="badge err">not inserted yet</span>' : '<span class="badge">none</span>')) +
+      (lost ? line("Cited but deleted from the library", lost, '<span class="badge err">' + lost + "</span>") : "") +
+      line("Missing details", incomplete.length) +
+      list(incomplete, function (id) { return "no " + missingOf(S.lib.items[id]).join(", "); }) +
+      line("Journal articles without an abbreviation", noAbbr.length) + list(noAbbr) +
+      line("In the library but not cited", uncited.length, '<span class="badge">' + uncited.length + "</span>") + list(uncited) +
+      '<p class="muted">Click a reference to edit it.</p>';
   }
 
   function importLibrary(file) {
     readFile(file).then(function (t) {
       try {
         var j = JSON.parse(t), items = j.items || {};
-        if (j.kind === "journal-list") { toast("This is a journal abbreviations file: use \u22EF \u2192 Import journal abbreviations.", 5000); return; }
+        if (j.kind === "journal-list") { toast("This is a journal abbreviations file: use Style \u2192 Journal abbreviations \u2192 Import.", 5000); return; }
         var arr = Object.keys(items).map(function (k) { var c = JSON.parse(JSON.stringify(items[k])); delete c.id; return c; });
         var res = addItems(arr);
         reportImport(res, "Library");
@@ -1082,7 +1186,6 @@
     $("btnId").addEventListener("click", function () { this.blur(); });
     $("fileLib").onchange = function (e) { importDone(); if (e.target.files[0]) importLibrary(e.target.files[0]); e.target.value = ""; };
     $("fileCsl").onchange = function (e) { if (e.target.files[0]) addStyle(e.target.files[0]); e.target.value = ""; };
-    $("jmClose").onclick = function () { $("jm").hidden = true; refocus(); };
     $("jmSearch").oninput = renderJournals;
     $("jmList").addEventListener("change", function (e) {
       if (e.target.getAttribute("data-jm") !== "abbr") return;
@@ -1095,9 +1198,14 @@
       if (je && je.official) changeJournal(k, je.official);
     });
     $("fileJournals").onchange = function (e) { if (e.target.files[0]) importJournals(e.target.files[0]); e.target.value = ""; };
-    $("btnId").onclick = function () { var r = $("idRow"); r.hidden = !r.hidden; if (!r.hidden) $("idInput").focus(); };
+    $("btnId").onclick = function () { var r = $("idRow"); r.hidden = !r.hidden; $("typeMenu").hidden = true; if (!r.hidden) $("idInput").focus(); };
+    $("btnNew").onclick = function () { var m = $("typeMenu"); m.hidden = !m.hidden; $("idRow").hidden = true; this.blur(); };
+    $("typeMenu").onclick = function (e) {
+      var t = e.target.getAttribute("data-new"); if (!t) return;
+      $("typeMenu").hidden = true; openNew(t);
+    };
     // Show "switched on" on buttons whose box or menu is open, however it was opened or closed.
-    [["btnId", "idRow"], ["btnMenu", "menu"]].forEach(function (pair) {
+    [["btnId", "idRow"], ["btnNew", "typeMenu"]].forEach(function (pair) {
       var b = $(pair[0]), box = $(pair[1]);
       if (!b || !box || !window.MutationObserver) return;
       var sync = function () { b.classList.toggle("on", !box.hidden); };
@@ -1106,17 +1214,22 @@
     $("btnIdAdd").onclick = addByIds;
     $("idInput").onkeydown = function (e) { if (e.key === "Enter") addByIds(); };
     $("search").oninput = function (e) { S.query = e.target.value.trim(); render(); };
-    $("style").onchange = function (e) { S.lib.style = e.target.value; save(); updateDocument(true).then(refocus); };
-    $("btnInsert").onclick = insertCitation;
+    $("style").onchange = function (e) { S.lib.style = e.target.value; updateSub(); checkNumeric(); save(); updateDocument(true).then(refocus); };
+    $("btnInsert").onclick = function () { insertCitation(); };
     $("btnBib").onclick = insertBibliography;
     $("btnUpdate").onclick = function () { updateDocument(false).then(W.focusDocument); };
-    $("btnMenu").onclick = function (e) { e.stopPropagation(); $("menu").hidden = !$("menu").hidden; };
-    $("menu").onclick = function (e) { var a = e.target.getAttribute("data-act"); if (a) menuAction(a); };
-    document.addEventListener("click", function (e) {
-      if (!$("menu").contains(e.target) && e.target !== $("btnMenu")) { $("menu").hidden = true; resetConvertItem(); }
+    $("tabs").onclick = function (e) { var t = e.target.closest("[data-tab]"); if (t) { switchTab(t.getAttribute("data-tab")); t.blur(); } };
+    $("scroll").addEventListener("click", function (e) {
+      var c = e.target.closest("[data-cmd]");
+      if (c) { menuAction(c.getAttribute("data-cmd")); return; }
+      var sel = e.target.closest("[data-sel]");
+      if (sel) { W.selectCitation(sel.getAttribute("data-sel")).then(W.focusDocument); return; }
+      var ed = e.target.closest("[data-edit]");
+      if (ed) openEditor(ed.getAttribute("data-edit"));
     });
+    document.addEventListener("click", function (e) { if (e.target !== $("mConvert")) resetConvertItem(); });
     $("fSave").onclick = applyFormat;
-    $("fCancel").onclick = function () { $("fmt").hidden = true; refocus(); };
+    $("fCancel").onclick = function () { openFormat(); };
     $("fCiteColor").oninput = function () { $("fCiteAuto").checked = false; };
     $("fBibColor").oninput = function () { $("fBibAuto").checked = false; };
     $("ctx").onclick = function (e) {
@@ -1124,54 +1237,53 @@
       ctxAction(b.getAttribute("data-ctx"), b.getAttribute("data-id"));
     };
 
+    // Reference cards: Cite, Edit, or click anywhere else to tick it.
     $("list").onclick = function (e) {
-      var refEl = e.target.closest(".ref"); if (!refEl) return;
-      var id = refEl.getAttribute("data-id"), actEl = e.target.closest("[data-act]");
-      var act = actEl && actEl.getAttribute("data-act");
-      if (act === "open") { S.open[id] = !S.open[id]; if (!S.open[id] && S.editing === id) { S.editing = null; if (S.editDraft) delete S.editDraft[id]; } render(); }
-      else if (act === "edit") openEditor(id);
-      else if (act === "cancelEdit") { S.editing = null; S.open[id] = false; if (S.editDraft) delete S.editDraft[id]; render(); refocus(); }
+      var refEl = e.target.closest(".ref-item"); if (!refEl) return;
+      var id = refEl.getAttribute("data-id"), act = e.target.getAttribute("data-act");
+      if (act === "cite") { e.target.blur(); insertCitation([id]); return; }
+      if (act === "edit") { e.target.blur(); openEditor(id); return; }
+      S.selected[id] = !S.selected[id]; render();
+    };
+    $("list").ondblclick = function (e) {
+      var r = e.target.closest(".ref-item"); if (!r || e.target.closest("button")) return;
+      insertCitation([r.getAttribute("data-id")]);
+    };
+
+    // The edit window
+    var ov = $("ov"), sheetId = function () { return $("sheet").getAttribute("data-id"); };
+    ov.onclick = function (e) {
+      var act = e.target.getAttribute && e.target.getAttribute("data-act"), sh = $("sheet"), id = sheetId();
+      if (act === "cancelEdit") { closeEditor(); refocus(); }
+      else if (act === "saveEdit") saveEdit(id, sh);
+      else if (act === "delete") deleteRef(id);
       else if (act === "accessedToday") {
-        var dd = new Date(), inp = refEl.querySelector('[data-f="accessed"]');
+        var dd = new Date(), inp = sh.querySelector('[data-f="accessed"]');
         if (inp) inp.value = dd.getFullYear() + "-" + ("0" + (dd.getMonth() + 1)).slice(-2) + "-" + ("0" + dd.getDate()).slice(-2);
       }
-      else if (act === "saveEdit") saveEdit(id, refEl.querySelector(".edit"));
-      else if (act === "delete") deleteRef(id);
-      else if (act === "editNow") openEditor(id);
       else if (act === "useOfficial") {
-        var bx = refEl.querySelector(".edit"), je = mem()[jkey(bx.querySelector('[data-f="container-title"]').value.trim())];
-        if (je && je.official) { bx.querySelector('[data-f="container-title-short"]').value = je.official; updateAbbrHint(bx, id); }
+        var je = mem()[jkey(sh.querySelector('[data-f="container-title"]').value.trim())];
+        if (je && je.official) { sh.querySelector('[data-f="container-title-short"]').value = je.official; updateAbbrHint(sh, id); }
       }
-      else if (act === "toggle") { S.selected[id] = !S.selected[id]; S.confirmDelete = null; render(); }
     };
-    $("list").addEventListener("input", function (e) {
+    ov.addEventListener("input", function (e) {
       var f = e.target.getAttribute && e.target.getAttribute("data-f");
-      if (f !== "container-title-short" && f !== "container-title") return;
-      var refEl = e.target.closest(".ref");
-      updateAbbrHint(refEl.querySelector(".edit"), refEl.getAttribute("data-id"));
+      if (f === "container-title-short" || f === "container-title") updateAbbrHint($("sheet"), sheetId());
     });
-    $("list").addEventListener("change", function (e) {
+    ov.addEventListener("change", function (e) {
       if (e.target.name === "abbrScope") e.target.closest(".abbr-hint").setAttribute("data-touched", "1");
-      if (e.target.getAttribute("data-f") === "type") {
-        var refEl = e.target.closest(".ref"), rid = refEl.getAttribute("data-id"), d = {};
-        refEl.querySelectorAll(".edit [data-f]").forEach(function (el) { d[el.getAttribute("data-f")] = el.value; });
-        S.editDraft = S.editDraft || {}; S.editDraft[rid] = d;
-        render();
-        var nb = document.querySelector('.ref[data-id="' + rid + '"] .edit');
-        if (nb) { updateAbbrHint(nb, rid); nb.querySelector('[data-f="type"]').focus(); }
+      if (e.target.getAttribute("data-f") === "type") {     // other fields for this type; keep what was typed
+        var id = sheetId(), d = {};
+        Array.prototype.forEach.call($("sheet").querySelectorAll("[data-f]"), function (el) { d[el.getAttribute("data-f")] = el.value; });
+        S.editDraft = S.editDraft || {}; S.editDraft[id] = d;
+        showSheet(id, false);
+        $("sheet").querySelector('[data-f="type"]').focus();
       }
     });
-    $("list").addEventListener("keydown", function (e) {
-      var box = e.target.closest && e.target.closest(".edit"); if (!box) return;
-      var id = box.closest(".ref").getAttribute("data-id");
-      if (e.key === "Escape") { e.preventDefault(); S.editing = null; S.open[id] = false; if (S.editDraft) delete S.editDraft[id]; render(); refocus(); }
-      else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); saveEdit(id, box); }
+    ov.addEventListener("keydown", function (e) {
+      if (e.key === "Escape") { e.preventDefault(); closeEditor(); refocus(); }
+      else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); saveEdit(sheetId(), $("sheet")); }
     });
-    $("list").ondblclick = function (e) {
-      var head = e.target.closest(".ref-head"); if (!head) return;
-      var id = head.parentNode.getAttribute("data-id");
-      S.selected = {}; S.selected[id] = true; insertCitation();
-    };
 
     var depth = 0;
     document.addEventListener("dragenter", function (e) { e.preventDefault(); depth++; document.body.classList.add("dragging"); });
@@ -1185,7 +1297,8 @@
 
   function start(inWordHost) {
     S.inWord = inWordHost;
-    document.querySelector("h1").innerHTML = 'RefSmith <span class="ver">v' + VERSION + "</span>";
+    $("about").innerHTML = "<b>RefSmith " + esc(VERSION) + "</b><br>Citation formatting: citeproc-js with CSL styles (citationstyles.org). " +
+      "The library is stored inside this Word document.";
     wire();
     var load = S.inWord ? W.loadLibrary() : Promise.resolve(null);
     load.then(function (lib) {

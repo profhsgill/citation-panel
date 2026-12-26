@@ -1,81 +1,130 @@
-<!-- Citation Panel layout. Loaded by js/app.js with the current version number,
+<!-- RefSmith panel layout. Loaded by js/app.js with the current version number,
      so layout changes reach Word without clearing any cache. Edit the layout HERE, not in index.html. -->
-<header>
-  <div class="title-row">
-    <img class="logo" src="assets/refsmith-32.png" alt=""><h1>RefSmith</h1>
-    <button id="btnMenu" class="icon" title="More options">&#8943;</button>
+<header class="top">
+  <div class="brand">
+    <img class="logo" src="assets/refsmith-64.png" alt="">
+    <div><h1>RefSmith</h1><small id="sub">&nbsp;</small></div>
   </div>
-  <div id="status" class="status">Loading&hellip;</div>
-  <div id="menu" class="menu" hidden>
-    <div class="mhd">Library</div>
-    <button data-act="exportLib">Export library (.json)</button>
-    <button data-act="exportRis">Export library as RIS</button>
-    <div class="msep"></div>
-    <div class="mhd">Journal abbreviations</div>
-    <button data-act="journals">Edit journal abbreviations&hellip;</button>
-    <button data-act="exportJournals">Export journal abbreviations&hellip;</button>
-    <button data-act="importJournals">Import journal abbreviations&hellip;</button>
-    <button data-act="refreshAbbr">Fill missing abbreviations</button>
-    <div class="msep"></div>
-    <div class="mhd">Style</div>
-    <button data-act="format">Format citations and bibliography&hellip;</button>
-    <button data-act="addStyle">Add citation style (.csl)&hellip;</button>
-    <div class="msep"></div>
-    <button data-act="convertPlain" id="mConvert" class="danger">Convert citations to plain text&hellip;</button>
-    <div class="msep"></div>
-    <button data-act="about">About</button>
-  </div>
+  <button id="btnUpdate" class="primary" title="Renumber all citations and rebuild the bibliography">Update</button>
 </header>
 
-<section class="tools">
-  <div class="cap">Add citations from</div>
-  <div class="row src">
-    <button id="btnLib" title="A citation library, for example one collected with RefSmith">Library<small>.json</small></button>
-    <button id="btnImport" title="Citation files from PubMed or publishers: .ris, .nbib, .bib, .enw, EndNote .xml">Citation files<small>.ris, .nbib, &hellip;</small></button>
-    <button id="btnId" title="Look a paper up on PubMed or Crossref by its PMID or DOI">PMID / DOI<small>online lookup</small></button>
-  </div>
-  <div id="idRow" class="row" hidden>
-    <input id="idInput" type="text" placeholder="e.g. 40696115  10.1038/s41551-025-01451-3">
-    <button id="btnIdAdd">Add</button>
-  </div>
-  <div class="row bottom">
-    <input id="search" type="search" placeholder="Search author, title, journal, year&hellip;">
-    <label class="stylebox"><span class="cap">Style</span><select id="style" title="Citation style"></select></label>
-  </div>
-</section>
+<nav class="tabs" id="tabs">
+  <button class="active" data-tab="library">Library</button>
+  <button data-tab="text" id="tabText">In text</button>
+  <button data-tab="style">Style</button>
+  <button data-tab="review">Review</button>
+</nav>
 
-<section id="ctx" class="ctx" hidden></section>
-<section id="jm" class="ctx jm" hidden>
-  <div class="ctx-head"><b>Journal abbreviations</b><span class="sp"></span><button class="link" id="jmClose">Close</button></div>
-  <div class="fnote">Shared by all your documents. PubMed&rsquo;s official abbreviation is looked up online once per journal.
-    Change an abbreviation here to use it for every reference from that journal.</div>
-  <input id="jmSearch" type="search" placeholder="Find a journal&hellip;">
-  <div id="jmList"></div>
-</section>
-<section id="fmt" class="ctx fmt" hidden>
-  <div class="ctx-head"><b>Citation &amp; bibliography format</b></div>
-  <label class="chk"><input type="checkbox" id="fLink"> Link citation numbers to the bibliography (Ctrl+Click to jump)</label>
-  <div class="fgrp">Citations in the text</div>
-  <div class="frow"><span>Font</span><select id="fCiteFont"><option value="">Same as text</option><option>Arial</option><option>Aptos</option><option>Calibri</option><option>Cambria</option><option>Georgia</option><option>Helvetica</option><option>Times New Roman</option><option>Verdana</option></select></div>
-  <div class="frow"><span>Colour</span><input type="color" id="fCiteColor" value="#000000"><label class="chk"><input type="checkbox" id="fCiteAuto"> automatic</label></div>
-  <div class="frow"><span></span><label class="chk"><input type="checkbox" id="fCiteBold"> Bold</label><label class="chk"><input type="checkbox" id="fCiteItalic"> Italic</label></div>
-  <div class="fgrp">Bibliography</div>
-  <div class="frow"><span>Font</span><select id="fBibFont"><option value="">Same as text</option><option>Arial</option><option>Aptos</option><option>Calibri</option><option>Cambria</option><option>Georgia</option><option>Helvetica</option><option>Times New Roman</option><option>Verdana</option></select></div>
-  <div class="frow"><span>Size</span><select id="fBibSize"><option value="">Same as text</option><option>8</option><option>9</option><option>10</option><option>10.5</option><option>11</option><option>12</option></select></div>
-  <div class="frow"><span>Colour</span><input type="color" id="fBibColor" value="#000000"><label class="chk"><input type="checkbox" id="fBibAuto"> automatic</label></div>
-  <div class="frow"><span>Space after</span><select id="fBibAfter"><option value="">Same as text</option><option value="0">0 pt</option><option value="3">3 pt</option><option value="6">6 pt</option><option value="12">12 pt</option></select></div>
-  <div class="fnote">More options (line spacing, indent, underline&hellip;): in Word, open the Styles pane and modify
-    <i>Citation Panel Citation</i> or <i>Citation Panel Bibliography</i>. Update keeps your changes.</div>
-  <div class="frow"><span></span><button id="fSave" class="primary">Apply</button><button id="fCancel">Cancel</button></div>
-</section>
-<div id="drop" class="drop">Drop .ris .nbib .bib .enw or EndNote .xml files here</div>
-<main id="list"></main>
+<main id="scroll">
+  <!-- LIBRARY -->
+  <section id="tab-library" class="panel active">
+    <div class="card tools">
+      <label>Add citations from</label>
+      <div class="src">
+        <button id="btnLib" title="A citation library, for example one collected with the RefSmith collector">Library<small>.json</small></button>
+        <button id="btnImport" title="Citation files from PubMed or publishers: .ris, .nbib, .bib, .enw, EndNote .xml">Citation files<small>.ris, .nbib, &hellip;</small></button>
+        <button id="btnId" title="Look a paper up on PubMed or Crossref by its PMID or DOI">PMID / DOI<small>online lookup</small></button>
+        <button id="btnNew" title="Type in a reference by hand">Type in<small>by hand &#9662;</small></button>
+      </div>
+      <div id="idRow" class="row" hidden>
+        <input id="idInput" type="text" placeholder="e.g. 40696115  10.1038/s41551-025-01451-3">
+        <button id="btnIdAdd">Add</button>
+      </div>
+      <div id="typeMenu" class="typemenu" hidden>
+        <button data-new="article-journal">Journal article</button>
+        <button data-new="book">Book</button>
+        <button data-new="chapter">Book chapter</button>
+        <button data-new="webpage">Web page</button>
+        <button data-new="report">Report or thesis</button>
+        <button data-new="document">Other</button>
+      </div>
+      <div class="row"><input id="search" type="search" placeholder="Search title, author, year, journal, DOI, PMID&hellip;"></div>
+    </div>
+    <div id="drop" class="drop">Drop .ris .nbib .bib .enw or EndNote .xml files here</div>
+    <div id="list"></div>
+  </section>
+
+  <!-- IN TEXT -->
+  <section id="tab-text" class="panel">
+    <div id="ctx" class="card"></div>
+    <div class="card">
+      <strong>All citations in the text</strong>
+      <p class="muted">In document order. Click one to go to it.</p>
+      <div id="citeList" class="list-box"></div>
+    </div>
+  </section>
+
+  <!-- STYLE -->
+  <section id="tab-style" class="panel">
+    <div class="card">
+      <label for="style">Citation style (saved in this document)</label>
+      <select id="style"></select>
+      <div class="row"><button data-cmd="addStyle">Add a style file (.csl)&hellip;</button></div>
+      <p class="muted">Thousands of journal styles: zotero.org/styles (download the .csl file, then add it here).</p>
+    </div>
+
+    <div id="fmt" class="card fmt">
+      <strong>Format</strong>
+      <label class="chk"><input type="checkbox" id="fLink"> Link citation numbers to the bibliography (Ctrl+Click to jump)</label>
+      <div class="fgrp">Citations in the text</div>
+      <div class="frow"><span>Font</span><select id="fCiteFont"><option value="">Same as text</option><option>Arial</option><option>Aptos</option><option>Calibri</option><option>Cambria</option><option>Georgia</option><option>Helvetica</option><option>Times New Roman</option><option>Verdana</option></select></div>
+      <div class="frow"><span>Colour</span><input type="color" id="fCiteColor" value="#000000"><label class="chk"><input type="checkbox" id="fCiteAuto"> automatic</label></div>
+      <div class="frow"><span></span><label class="chk"><input type="checkbox" id="fCiteBold"> Bold</label><label class="chk"><input type="checkbox" id="fCiteItalic"> Italic</label></div>
+      <div class="fgrp">Bibliography</div>
+      <div class="frow"><span>Font</span><select id="fBibFont"><option value="">Same as text</option><option>Arial</option><option>Aptos</option><option>Calibri</option><option>Cambria</option><option>Georgia</option><option>Helvetica</option><option>Times New Roman</option><option>Verdana</option></select></div>
+      <div class="frow"><span>Size</span><select id="fBibSize"><option value="">Same as text</option><option>8</option><option>9</option><option>10</option><option>10.5</option><option>11</option><option>12</option></select></div>
+      <div class="frow"><span>Colour</span><input type="color" id="fBibColor" value="#000000"><label class="chk"><input type="checkbox" id="fBibAuto"> automatic</label></div>
+      <div class="frow"><span>Space after</span><select id="fBibAfter"><option value="">Same as text</option><option value="0">0 pt</option><option value="3">3 pt</option><option value="6">6 pt</option><option value="12">12 pt</option></select></div>
+      <p class="muted">More options (line spacing, indent, underline&hellip;): in Word, open the Styles pane and modify
+        <i>Citation Panel Citation</i> or <i>Citation Panel Bibliography</i>. Update keeps your changes.</p>
+      <div class="row"><button id="fSave" class="primary">Apply</button><button id="fCancel">Undo changes</button></div>
+    </div>
+
+    <div id="jm" class="card jm">
+      <strong>Journal abbreviations</strong>
+      <p class="muted">Shared by all your documents. PubMed&rsquo;s official abbreviation is looked up online once per journal.
+        Change one here to use it for every reference from that journal.</p>
+      <input id="jmSearch" type="search" placeholder="Find a journal&hellip;">
+      <div id="jmList" class="list-box"></div>
+      <div class="row">
+        <button data-cmd="refreshAbbr">Fill missing</button>
+        <button data-cmd="exportJournals">Export&hellip;</button>
+        <button data-cmd="importJournals">Import&hellip;</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- REVIEW -->
+  <section id="tab-review" class="panel">
+    <div class="card">
+      <strong>Check before submitting</strong>
+      <div id="audit"></div>
+    </div>
+    <div class="card">
+      <strong>Convert citations to plain text</strong>
+      <p class="muted">For the version you send to a journal. Citations and the bibliography become ordinary text and
+        can no longer be updated. Save a copy of your document first (File &gt; Save a Copy).</p>
+      <div class="row"><button id="mConvert" class="danger" data-cmd="convertPlain">Convert to plain text&hellip;</button></div>
+    </div>
+    <div class="card">
+      <strong>Library</strong>
+      <p class="muted">This document&rsquo;s references, to use in another document or program.</p>
+      <div class="row">
+        <button data-cmd="exportLib">Export library (.json)</button>
+        <button data-cmd="exportRis">Export as RIS</button>
+      </div>
+    </div>
+    <div class="card muted" id="about"></div>
+  </section>
+</main>
 
 <footer>
   <button id="btnInsert" class="primary" disabled>Insert citation</button>
   <button id="btnBib" title="Insert the reference list at the cursor">Bibliography</button>
-  <button id="btnUpdate" title="Renumber all citations and rebuild the reference list">Update</button>
 </footer>
+<div class="status-bar" id="statusBar"><span id="status" class="status-msg">Loading&hellip;</span><span id="countMeta"></span></div>
+
+<div id="ov" class="overlay" hidden><div id="sheet" class="sheet"></div></div>
 <div id="toast"></div>
 
 <input id="fileRefs" type="file" multiple accept=".ris,.nbib,.medline,.txt,.bib,.bibtex,.enw,.xml" hidden>
