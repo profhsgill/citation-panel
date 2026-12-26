@@ -524,11 +524,18 @@
   function refreshNow(quietly) {
     if (!S.inWord) { if (!quietly) toast("Preview mode: open the panel inside Word to update citations."); return Promise.resolve(); }
     setStatus("Updating citations\u2026");
-    return withStyle(function (sx, lx) { return W.refreshDocument(S.lib, sx, lx); }).then(function (info) {
+    var merged = 0;
+    // Sync Doc (not the quiet updates) also joins citations that touch, e.g. "1" + "1" with the space deleted.
+    var first = quietly ? Promise.resolve(0) : W.mergeTouching(S.lib);
+    return first.then(function (n) {
+      merged = n || 0;
+      return withStyle(function (sx, lx) { return W.refreshDocument(S.lib, sx, lx); });
+    }).then(function (info) {
       applyScan(info);
       render(); save();
       if (info.warning) toast(info.warning, 8000);
-      if (!quietly) toast("Updated " + info.citationCount + " citation" + (info.citationCount === 1 ? "" : "s") +
+      if (!quietly) toast((merged ? "Joined " + merged + " pair" + (merged === 1 ? "" : "s") + " of touching citations.\n" : "") +
+        "Updated " + info.citationCount + " citation" + (info.citationCount === 1 ? "" : "s") +
         (info.hasBibliography ? " and the bibliography." : ". (No bibliography yet: use Bibliography to add one.)"));
     }).catch(function (e) { showError("Sync failed", e); });
   }
@@ -556,7 +563,7 @@
     setStatus(n + " reference" + (n === 1 ? "" : "s") + " in the library \u00B7 " +
       S.citationCount + " citation" + (S.citationCount === 1 ? "" : "s") + " in the text");
     var cited = Object.keys(S.cited).length;
-    $("libCount").textContent = n + " saved \u00B7 " + cited + " cited";
+    $("libCount").textContent = n + " in library \u00B7 " + cited + " cited";
     $("statusBar").title = "This document's library holds " + n + " reference" + (n === 1 ? "" : "s") + "; the text has " +
       S.citationCount + " citation" + (S.citationCount === 1 ? "" : "s") + ".";
   }
@@ -580,7 +587,7 @@
     setStatus("Inserting citation\u2026");
     queued(function () {
       return W.insertCitation(S.lib, ids).then(function (res) {
-        if (!only) S.selected = {};
+        S.selected = {};                 // any insert clears the ticks, so they never carry over
         return refreshNow(true).then(function () { return res; });
       });
     }).then(function (res) {

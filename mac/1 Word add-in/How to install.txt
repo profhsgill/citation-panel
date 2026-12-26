@@ -10,8 +10,8 @@ REFSMITH FOR WORD - INSTALLATION (Mac, Microsoft 365 Word)
 3. Quit Word completely (Word > Quit Word), then open Word again.
 4. In Word: Home > Add-ins (or Insert > Add-ins > My Add-ins) > RefSmith.
    (Only needed once.)
-5. Done. Open the panel any time with References > Citations.
-   If the Citations button ever disappears, use Home > Add-ins > RefSmith.
+5. Done. Open the panel any time with References > RefSmith (in the Citations group).
+   If the RefSmith button ever disappears, use Home > Add-ins > RefSmith.
 
 TO REMOVE: double-click "Remove RefSmith from Word.command", then restart Word.
 

@@ -15,5 +15,5 @@ echo "RefSmith is added to Word."
 echo
 echo "Next: quit Word completely (Word > Quit Word) and open it again."
 echo "Then: Home > Add-ins (or Insert > Add-ins > My Add-ins) > RefSmith."
-echo "After that, the Citations button is on the References tab."
+echo "After that, the RefSmith button is on the References tab."
 read -n 1 -s -r -p "Press any key to close this window."

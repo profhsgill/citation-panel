@@ -10,9 +10,9 @@ Website (the Word panel): https://profhsgill.github.io/citation-panel/
 | Folder | What it is |
 |---|---|
 | `docs/` | The Word panel. GitHub Pages serves it from here. |
-| `windows/1 Word add-in/` | Adds the Citations button to Word on Windows. |
+| `windows/1 Word add-in/` | Adds the RefSmith button (References tab) to Word on Windows. |
 | `windows/2 Collector/` | RefSmith collector for Windows. |
-| `mac/1 Word add-in/` | Adds the Citations button to Word on Mac. |
+| `mac/1 Word add-in/` | Adds the RefSmith button (References tab) to Word on Mac. |
 | `mac/2 Collector/` | RefSmith collector for Mac. |
 
 `windows/` and `mac/` are ready to hand out as they are; each has its own instructions (.txt).

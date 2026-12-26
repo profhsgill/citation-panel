@@ -95,7 +95,9 @@ button.link { border: none; background: none; color: var(--refsmith-navy-2); pad
 button.link.danger { color: var(--refsmith-danger-text); background: none; }
 
 /* Add citations: one button with a menu */
-.add-btn { border-color: var(--refsmith-gold); white-space: nowrap; flex: none; }
+.add-btn { background: var(--refsmith-gold); border-color: var(--refsmith-gold); color: var(--refsmith-navy); white-space: nowrap; flex: none; }
+.add-btn:hover:not(:disabled) { background-image: none; background-color: #ecc96f; box-shadow: none; }
+.add-btn:active:not(:disabled), .add-btn.on { background-color: #d9ad45; box-shadow: none; }
 .add-menu { display: flex; flex-direction: column; gap: 2px; background: var(--refsmith-card); border: 1px solid var(--refsmith-border);
   border-left: 3px solid var(--refsmith-gold); border-radius: 8px; padding: 4px; margin: 0 0 7px; }
 .add-menu[hidden] { display: none; }
@@ -116,7 +118,7 @@ body.dragging .drop { display: block; }
 .lh-title .sub { display: block; font-size: 11px; color: var(--refsmith-muted); margin-top: 1px; }
 
 /* Badges */
-.badge { display: inline-block; padding: 1px 6px; border-radius: 999px; font-size: 10px; font-weight: 700;
+.badge { display: inline-block; padding: 0 6px 2px;   /* Segoe UI has more room above its letters than below */ border-radius: 999px; font-size: 10px; font-weight: 700;
   background: var(--refsmith-divider); color: var(--refsmith-navy); white-space: nowrap; }
 .badge.gold { background: var(--refsmith-gold-badge-bg); color: var(--refsmith-gold-badge-text); }
 .badge.ok { background: var(--refsmith-ok-bg); color: var(--refsmith-ok-text); }

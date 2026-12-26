@@ -49,7 +49,7 @@ folder name.
 
 IN WORD
 -------
-In Word, in the RefSmith panel: under "Add citations from", click Library
+In Word, in the RefSmith panel: click "+ Add to library", then "From a library"
 and choose the library (.json).
 You can import the same library again later: only the new papers are added.
 

@@ -8,7 +8,7 @@ REFSMITH FOR WORD - INSTALLATION (Windows, Microsoft 365 Word)
 4. In Word: Home > Add-ins > Advanced...
    Click the SHARED FOLDER tab at the top, choose RefSmith, click Add.
    (Only needed once.)
-5. Done. Open the panel any time with References > Citations.
+5. Done. Open the panel any time with References > RefSmith (in the Citations group).
 
 What the installer sets up: a folder C:\RefSmith holding the add-in's description
 (manifest-github.xml), shared on this PC as \\YOUR-PC\RefSmith. Word calls such a

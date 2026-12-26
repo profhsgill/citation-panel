@@ -6,7 +6,7 @@
            xmlns:ov="http://schemas.microsoft.com/office/taskpaneappversionoverrides"
            xsi:type="TaskPaneApp">
   <Id>7879c512-c04c-42d1-930d-3eda0af71b73</Id>
-  <Version>0.8.0.0</Version>
+  <Version>0.9.8.0</Version>
   <ProviderName>Lab citation tools</ProviderName>
   <DefaultLocale>en-US</DefaultLocale>
   <DisplayName DefaultValue="RefSmith"/>
@@ -77,11 +77,11 @@
       </bt:Urls>
       <bt:ShortStrings>
         <bt:String id="GetStarted.Title" DefaultValue="RefSmith is ready"/>
-        <bt:String id="CP.GroupLabel" DefaultValue="RefSmith"/>
-        <bt:String id="CP.ButtonLabel" DefaultValue="Citations"/>
+        <bt:String id="CP.GroupLabel" DefaultValue="Citations"/>
+        <bt:String id="CP.ButtonLabel" DefaultValue="RefSmith"/>
       </bt:ShortStrings>
       <bt:LongStrings>
-        <bt:String id="GetStarted.Description" DefaultValue="Open it from References &gt; Citations."/>
+        <bt:String id="GetStarted.Description" DefaultValue="Open it from References &gt; RefSmith."/>
         <bt:String id="CP.ButtonTip" DefaultValue="Open the citation panel: import references, insert citations and build the bibliography."/>
       </bt:LongStrings>
     </Resources>

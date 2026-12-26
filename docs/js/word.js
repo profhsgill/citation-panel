@@ -207,6 +207,42 @@
     });
   }
 
+  // Sync Doc: citations that touch (nothing at all between them, e.g. "1" and "1" after a space was deleted)
+  // become one citation. Checked by reading the text between the end of one citation and the start of the next:
+  // empty means they touch. Never blocks Sync Doc: any problem simply merges nothing.
+  function mergeTouching(lib) {
+    return Word.run(function (ctx) {
+      var all = ctx.document.body.contentControls;
+      all.load("items/tag");
+      return ctx.sync().then(function () {
+        var cites = all.items.filter(function (c) { return c.tag && c.tag.indexOf(CITE_PREFIX) === 0; });
+        if (cites.length < 2) return 0;
+        var gaps = [];
+        for (var i = 0; i < cites.length - 1; i++) {
+          var g = cites[i].getRange("After").expandTo(cites[i + 1].getRange("Before"));
+          g.load("text"); gaps.push(g);
+        }
+        return ctx.sync().then(function () {
+          var merged = 0, head = 0;
+          for (var i = 0; i < gaps.length; i++) {
+            var between = (gaps[i].text || "").replace(/[\u200B\uFEFF]/g, "");
+            if (between === "") {
+              var keep = cites[head].tag, gone = cites[i + 1].tag;
+              var ids = lib.citations[keep] || [];
+              (lib.citations[gone] || []).forEach(function (id) { if (ids.indexOf(id) < 0) ids.push(id); });
+              lib.citations[keep] = ids;
+              delete lib.citations[gone];
+              cites[i + 1].cannotDelete = false; cites[i + 1].cannotEdit = false;
+              cites[i + 1].delete(false);
+              merged++;
+            } else head = i + 1;
+          }
+          return ctx.sync().then(function () { return merged; });
+        });
+      });
+    }).catch(function () { return 0; });
+  }
+
   // Inserts the bibliography placeholder after the paragraph holding the cursor.
   function insertBibliography() {
     return Word.run(function (ctx) {
@@ -452,5 +488,5 @@
 
   root.CPWord = { cursorContext: cursorContext, selectCitation: selectCitation, deleteCitation: deleteCitation,
     convertToPlainText: convertToPlainText, inWord: inWord, loadLibrary: loadLibrary, saveLibrary: saveLibrary, scanCitations: scanCitations, resetCursorFormat: resetCursorFormat, focusDocument: focusDocument, _bibliographyOoxml: bibliographyOoxml, CITE_STYLE: CITE_STYLE, BIB_STYLE: BIB_STYLE,
-    insertCitation: insertCitation, insertBibliography: insertBibliography, refreshDocument: refreshDocument };
+    insertCitation: insertCitation, mergeTouching: mergeTouching, insertBibliography: insertBibliography, refreshDocument: refreshDocument };
 })(typeof window !== "undefined" ? window : globalThis);
