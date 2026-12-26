@@ -17,6 +17,13 @@ Website (the Word panel): https://profhsgill.github.io/citation-panel/
 
 `windows/` and `mac/` are ready to hand out as they are; each has its own instructions (.txt).
 
+## The panel (v0.9)
+
+Tabs: **Library** (add citations from a library, citation files, PMID/DOI or typed in; Cite and Edit on each
+reference), **In text** (the citation at the cursor, all citations in the document), **Style** (citation style,
+format, journal abbreviations) and **Review** (checks before submitting, convert to plain text, export).
+Styles included: ACS, RSC, APA 7th, Chicago author-date, IEEE, MLA 9th, Vancouver (NLM); any other .csl can be added.
+
 ## Notes
 
 - Publishing a new panel version: change the number in `docs/version.json`. Never change
