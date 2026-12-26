@@ -25,7 +25,7 @@
   --refsmith-danger-border: #fecaca;
 }
 * { box-sizing: border-box; }
-html { height: 100%; }
+html { height: 100%; scrollbar-gutter: stable; }   /* space for the scrollbar is always kept, so tabs don't change width */
 /* The whole panel scrolls as one page (the pane's own scrollbar); the top bar (header + tabs)
    and the bottom bar (actions + status) are pinned to the top and bottom of the page. */
 body { margin: 0; font-family: "Segoe UI", system-ui, sans-serif; font-size: 12.5px; color: var(--refsmith-text);
@@ -86,6 +86,8 @@ button.warn { background: var(--refsmith-warn-bg); color: var(--refsmith-warn-te
 button.danger { background: var(--refsmith-danger-bg); color: var(--refsmith-danger-text); border-color: var(--refsmith-danger-border); }
 button.danger.confirm { background: var(--refsmith-danger-text); color: #fff; border-color: var(--refsmith-danger-text); white-space: normal; text-align: left; }
 button:disabled { opacity: .45; cursor: default; }
+/* The main button before anything is ticked: soft blue, still readable */
+button.primary:disabled { opacity: 1; background: var(--refsmith-tab-bar); color: var(--refsmith-muted); border-color: var(--refsmith-tab-bar); }
 button:focus { outline: none; }
 button:focus-visible { outline: 2px solid var(--refsmith-gold); outline-offset: 1px; }
 button.on { background: var(--refsmith-tab-bar); box-shadow: inset 0 -2px 0 var(--refsmith-gold); }
