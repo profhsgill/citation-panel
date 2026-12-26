@@ -253,14 +253,30 @@
 
   // ---------------------------------------- online lookup in PubMed's journal catalog
   var EUTILS = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/";
+  // PubMed allows 3 requests a second per internet address (shared by everyone on a campus network).
+  // A refused request arrives without CORS headers, so the browser only says "Failed to fetch".
+  // So: start PubMed requests at least 0.5 s apart, and retry a failed one after a pause.
+  var pubmedNext = 0;
+  function pubmedFetch(url, attempt) {
+    attempt = attempt || 0;
+    var now = Date.now(), wait = Math.max(0, pubmedNext - now);
+    pubmedNext = now + wait + 500;
+    return sleep(wait).then(function () { return fetch(url); }).then(function (r) {
+      if (r.status === 429 || r.status >= 500) throw new Error("PubMed " + r.status);
+      return r;
+    }).catch(function (err) {
+      if (attempt >= 3) throw err;
+      return sleep(1500 * (attempt + 1)).then(function () { return pubmedFetch(url, attempt + 1); });
+    });
+  }
   function nlmSearch(term) {
-    return fetch(EUTILS + "esearch.fcgi?db=nlmcatalog&retmode=json&retmax=10&tool=citation-panel&term=" + encodeURIComponent(term))
+    return pubmedFetch(EUTILS + "esearch.fcgi?db=nlmcatalog&retmode=json&retmax=10&tool=citation-panel&term=" + encodeURIComponent(term))
       .then(function (r) { if (!r.ok) throw new Error("PubMed " + r.status); return r.json(); })
       .then(function (j) { return (j.esearchresult && j.esearchresult.idlist) || []; });
   }
   function nlmSummaries(ids) {
     if (!ids.length) return Promise.resolve([]);
-    return fetch(EUTILS + "esummary.fcgi?db=nlmcatalog&retmode=json&tool=citation-panel&id=" + ids.join(","))
+    return pubmedFetch(EUTILS + "esummary.fcgi?db=nlmcatalog&retmode=json&tool=citation-panel&id=" + ids.join(","))
       .then(function (r) { if (!r.ok) throw new Error("PubMed " + r.status); return r.json(); })
       .then(function (j) {
         var res = j.result || {};
@@ -313,7 +329,11 @@
             S.notInPubMed[k] = true;
             if (mem()[k]) { mem()[k].noPubMed = Date.now(); S.memDirty = true; }   // remembered: not asked again
           }
-        }, function () { delete triedThisSession[k]; S.lookupFailed[k] = true; failed++; }).then(function () { return sleep(350); });
+        }, function (err) {
+          delete triedThisSession[k]; failed++;
+          // keep the browser's own reason, so a blocked connection can be told from PubMed refusing
+          S.lookupFailed[k] = (err && err.message) ? String(err.message) : String(err || "unknown error");
+        }).then(function () { return sleep(350); });
       });
     });
     verifying = chain.then(function () {
@@ -322,8 +342,11 @@
       var changed = applyJournalMemory();
       if (S.memDirty || changed.length) { render(); save(); refreshIfCited(changed); }
       renderJournals();
-      if (failed) toast("PubMed could not be reached to look up " + failed + " journal abbreviation" + (failed > 1 ? "s" : "") +
-        ". Check the internet connection, then use Style \u2192 Journal abbreviations \u2192 Fill missing.", 7000);
+      if (failed) {
+        var why = S.lookupFailed[Object.keys(S.lookupFailed)[0]];
+        toast("PubMed could not be reached to look up " + failed + " journal abbreviation" + (failed > 1 ? "s" : "") +
+          " (" + why + "). Check the internet connection, then use Style \u2192 Journal abbreviations \u2192 Fill missing.", 9000);
+      }
       return found;
     });
     return verifying;
@@ -379,7 +402,7 @@
     if (!keys.length) { box.innerHTML = '<div class="muted">' + (q ? "No journal matches." : "No journals yet.") + "</div>"; return; }
     box.innerHTML = keys.map(function (k) {
       var e = all[k], differs = e.official && e.short !== e.official;
-      var src = e.missing ? (S.lookupFailed[k] ? "PubMed could not be reached" : S.notInPubMed[k] ? "no abbreviation \u00B7 not found in PubMed" : "no abbreviation yet") :
+      var src = e.missing ? (S.lookupFailed[k] ? "PubMed could not be reached (" + S.lookupFailed[k] + ")" : S.notInPubMed[k] ? "no abbreviation \u00B7 not found in PubMed" : "no abbreviation yet") :
         e.official ? (differs ? "yours (PubMed differs)" : "PubMed") : (SOURCE_LABEL[e.source] || "from file") +
         (e.noPubMed ? " \u00B7 not in PubMed" : "");
       return '<div class="jm-row" data-k="' + esc(k) + '"><div class="jm-full">' + esc(e.full) +
@@ -450,7 +473,7 @@
 
   function fetchPubMed(pmids) {
     var url = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pubmed&rettype=medline&retmode=text&tool=citation-panel&id=" + pmids.join(",");
-    return fetch(url).then(function (r) { if (!r.ok) throw new Error("PubMed " + r.status); return r.text(); })
+    return pubmedFetch(url).then(function (r) { if (!r.ok) throw new Error("PubMed " + r.status); return r.text(); })
       .then(function (t) { return P.parseAny(t).items; });
   }
   function fetchCrossref(doi) {
