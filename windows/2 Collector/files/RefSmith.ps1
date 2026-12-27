@@ -312,7 +312,8 @@ function Expand-PdfStreams([byte[]]$bytes, [string]$all) {
 function Get-PdfPageText([string]$content) {
   # the readable strings of a page's drawing commands. Spaces and line breaks come from where each piece
   # is placed: a move along the same line is a space, a move to another line is a line break.
-  if ($content.IndexOf('BT') -lt 0 -or $content -notmatch 'T[Jj]') { return '' }
+  # (a page's text can run on into the next piece of its content, without a new BT: those pieces count too)
+  if ($content -notmatch '[)\]>]\s*T[Jj]\b') { return '' }
   $sb = New-Object System.Text.StringBuilder
   $lastY = $null
   $pattern = '\(((?:\\.|[^\\)])*)\)|<([0-9A-Fa-f\s]+)>|(-?\d*\.?\d+)\s+(-?\d*\.?\d+)\s+(Td|TD)\b|(-?\d*\.?\d+)\s+(-?\d*\.?\d+)\s+Tm\b|(T\*|'')|(-?\d{3,}(?:\.\d+)?)\s'
@@ -374,7 +375,7 @@ function Read-PdfInside([string]$path) {
     # no DOI in the details: the page text has the title, and often the DOI. The first page is usually stored
     # at the start or at the end of the file, so the text is read from both ends inwards.
     $parts = New-Object System.Collections.Generic.List[string]
-    foreach ($part in $inflated) { if ($part.IndexOf('BT') -ge 0) { $parts.Add($part) } }
+    foreach ($part in $inflated) { if ($part.IndexOf('BT') -ge 0 -or $part -match '[)\]>]\s*T[Jj]\b') { $parts.Add($part) } }
     $lo = 0; $hi = $parts.Count - 1; $fromStart = $true
     while ($lo -le $hi -and $text.Length -lt 60000) {
       if ($fromStart) { $part = $parts[$lo]; $lo++ } else { $part = $parts[$hi]; $hi-- }
