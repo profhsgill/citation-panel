@@ -828,9 +828,10 @@ function Show-LibraryList {
   $lv.Location = (Pt 12 44); $lv.Size = (Sz 736 386); $lv.Anchor = 'Top, Bottom, Left, Right'
   [void]$lv.Columns.Add('Year', [int](52 * $Scale))
   [void]$lv.Columns.Add('First author', [int](130 * $Scale))
-  [void]$lv.Columns.Add('Title', [int](380 * $Scale))
-  [void]$lv.Columns.Add('Journal', [int](150 * $Scale))
+  [void]$lv.Columns.Add('Title', [int](290 * $Scale))
+  [void]$lv.Columns.Add('Journal', [int](130 * $Scale))
   [void]$lv.Columns.Add('PDF', [int](44 * $Scale))
+  [void]$lv.Columns.Add('Folder', [int](110 * $Scale))
   $d.Controls.Add($lv)
 
   $del = New-Btn 'Delete selected' (Pt 12 440) 130 'danger'
@@ -845,7 +846,7 @@ function Show-LibraryList {
   $close.Anchor = 'Bottom, Right'; $close.DialogResult = 'Cancel'
   $d.Controls.Add($close); $d.CancelButton = $close
 
-  $Script:ListRows = @()
+  $Script:ListRows = @(); $Script:ListSortBy = -1
   $load = {
     $Script:ListRows = @()
     try { $rows = ConvertFrom-Json (Invoke-Reader 'rsList' @((Read-TextFile $path))); if ($rows) { $Script:ListRows = @($rows) } } catch { }   # not piped: piping keeps the whole list as one item
@@ -854,11 +855,17 @@ function Show-LibraryList {
     $needle = $q.Text.Trim().ToLower()
     $lv.BeginUpdate(); $lv.Items.Clear()
     $shown = 0
-    foreach ($r in $Script:ListRows) {
-      if ($needle -and -not (($r.title + ' ' + $r.author + ' ' + $r.journal + ' ' + $r.year).ToLower().Contains($needle))) { continue }
+    $rows = $Script:ListRows
+    if ($Script:ListSortBy -ge 0) {
+      $key = @('year', 'author', 'title', 'journal', 'pdf', 'folders')[$Script:ListSortBy]
+      $rows = @($rows | Sort-Object -Property @{ Expression = { $v = [string]$_.$key; if ($v) { 0 } else { 1 } } }, @{ Expression = { [string]$_.$key } })   # empty ones last
+    }
+    foreach ($r in $rows) {
+      if ($needle -and -not (($r.title + ' ' + $r.author + ' ' + $r.journal + ' ' + $r.year + ' ' + $r.folders).ToLower().Contains($needle))) { continue }
       $it = New-Object System.Windows.Forms.ListViewItem([string]$r.year)
       [void]$it.SubItems.Add([string]$r.author); [void]$it.SubItems.Add([string]$r.title); [void]$it.SubItems.Add([string]$r.journal)
       [void]$it.SubItems.Add($(if ($r.pdf) { 'PDF' } else { '' }))
+      [void]$it.SubItems.Add([string]$r.folders)
       $it.Tag = [string]$r.id; $it.ToolTipText = [string]$r.pdf
       [void]$lv.Items.Add($it); $shown++
     }
@@ -869,6 +876,7 @@ function Show-LibraryList {
   }
   & $load; & $show
   $q.Add_TextChanged({ & $show })
+  $lv.Add_ColumnClick({ param($sender, $e) $Script:ListSortBy = $(if ($Script:ListSortBy -eq $e.Column) { -1 } else { $e.Column }); & $show })
   $lv.Add_SelectedIndexChanged({
     $n = $lv.SelectedItems.Count
     $del.Enabled = $n -gt 0
@@ -1070,22 +1078,31 @@ function Get-SafeFileName([string]$s) {
   if (-not $t) { $t = 'Paper' }
   return $t
 }
+# The folders a PDF sat in, below the folder that was chosen or dropped (Asthma\Mouse models -> Asthma, Mouse models).
+# Its copy goes into the same folders inside Papers, and the folder names are kept on its reference.
+$Script:PdfSubfolders = @{}
 function Get-PdfPaths($items) {
   $out = New-Object System.Collections.Generic.List[string]
   foreach ($p in @($items)) {
     if (-not $p) { continue }
     if (Test-Path -LiteralPath $p -PathType Container) {
-      foreach ($f in Get-ChildItem -LiteralPath $p -Recurse -File -Filter '*.pdf' -ErrorAction SilentlyContinue) { $out.Add($f.FullName) }
+      $root = (Get-Item -LiteralPath $p).FullName.TrimEnd('\', '/')
+      foreach ($f in Get-ChildItem -LiteralPath $p -Recurse -File -Filter '*.pdf' -ErrorAction SilentlyContinue) {
+        $out.Add($f.FullName)
+        $sub = $f.DirectoryName.Substring([Math]::Min($root.Length, $f.DirectoryName.Length)).Trim('\', '/')
+        $Script:PdfSubfolders[$f.FullName] = @($sub -split '[\\/]' | Where-Object { $_ })
+      }
     } elseif ($p -match '\.pdf$') { $out.Add([string]$p) }
   }
   return ,$out.ToArray()
 }
+function Get-PdfFolders([string]$path) { if ($Script:PdfSubfolders.ContainsKey($path)) { return @($Script:PdfSubfolders[$path]) } else { return @() } }
 
 # What one PDF is: action = attach (to a reference already in the library), add (a new reference),
 # haspdf (its reference already has a PDF), dupe (the same file is already kept), choose (not sure), none.
 function Get-PdfFinding([string]$path, [string]$libText, $hashesSeen) {
   $f = [pscustomobject]@{ path = $path; name = (Split-Path -Leaf $path); hash = ''; action = 'none'; id = ''; itemJson = ''; label = ''
-    candidates = @(); clues = $null; cluesJson = '{}'; note = '' }
+    candidates = @(); clues = $null; cluesJson = '{}'; note = ''; folders = @(Get-PdfFolders $path) }
   try { $f.hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLower() } catch { $f.note = 'it could not be read'; return $f }
   if ($hashesSeen.ContainsKey($f.hash)) { $f.action = 'dupe'; $f.note = 'same file as ' + $hashesSeen[$f.hash]; return $f }
   $hashesSeen[$f.hash] = $f.name
@@ -1137,19 +1154,28 @@ function Get-PdfFinding([string]$path, [string]$libText, $hashesSeen) {
 }
 
 # Carries out one finding: adds the reference if new, keeps the PDF in Papers (if chosen) and links it.
-function Complete-PdfFinding($f, [string]$lib, [bool]$keep) {
+function Complete-PdfFinding($f, [string]$lib, [bool]$keep, $folders) {
   $id = $f.id
   if ($f.action -eq 'add') { $r = Add-ToLibrary $lib ('[' + $f.itemJson + ']'); $id = [string]@($r.ids)[0] }
   if (-not $id) { return }
+  Add-FoldersToReference $lib $id $folders
   if (-not $keep) { if ($f.action -ne 'add') { Add-Log ('PDF is of a paper already in the library: ' + $f.label + ' (PDF not kept)') }; return }
   $info = ConvertFrom-Json (Invoke-Reader 'rsItemInfo' @((Read-TextFile $lib), [string]$id))
   $who = (@($info.author, $info.year) | Where-Object { $_ }) -join ' '
   $short = ([string]$info.title -split '[:.?]')[0]
   $fileName = (Get-SafeFileName ($(if ($who) { $who + ' - ' } else { '' }) + $short)) + '.pdf'
-  $target = Copy-NextToLibrary $f.path $lib $PapersFolderName $fileName
-  $rel = $PapersFolderName + '/' + (Split-Path -Leaf $target)
+  $sub = @($f.folders | ForEach-Object { Get-SafeFileName ([string]$_) })
+  $target = Copy-NextToLibrary $f.path $lib ((@($PapersFolderName) + $sub) -join [IO.Path]::DirectorySeparatorChar) $fileName
+  $rel = ((@($PapersFolderName) + $sub) -join '/') + '/' + (Split-Path -Leaf $target)
   Write-Library $lib (Invoke-Reader 'rsSetPdf' @((Read-TextFile $lib), [string]$id, $rel, [string]$f.hash))
   Add-Log ('PDF kept: ' + $rel + '  (' + $info.label + ')')
+}
+
+function Add-FoldersToReference([string]$lib, [string]$id, $folders) {
+  $folders = @($folders | Where-Object { $_ })
+  if (-not $id -or -not $folders.Count) { return }
+  $json = ConvertTo-Json -InputObject @($folders | ForEach-Object { [string]$_ }) -Compress
+  Write-Library $lib (Invoke-Reader 'rsAddFolders' @((Read-TextFile $lib), $id, $json))
 }
 
 function Get-FindingText($f) {
@@ -1290,9 +1316,16 @@ function Process-Pdfs($paths, [string]$mode) {
     if ($found.Count -eq 1 -and @('attach', 'add') -contains $found[0].action) { $todo = $found }
     else { $todo = Show-PdfReview $found ('Found in ' + (Get-Plural $found.Count 'PDF') + ' - tick what to add to "' + (Get-LibraryName $lib) + '":') }
   }
+  # the same PDF in two folders: its reference gets both folder names
+  $foldersOf = @{}
+  foreach ($f in $found) { if ($f.hash) { if (-not $foldersOf.ContainsKey($f.hash)) { $foldersOf[$f.hash] = @() }; $foldersOf[$f.hash] = @($foldersOf[$f.hash] + $f.folders | Select-Object -Unique) } }
   $done = 0
   foreach ($f in @($todo)) {
-    try { Complete-PdfFinding $f $lib $keep; $done++ } catch { Add-Log ('Problem with ' + $f.name + ': ' + $_.Exception.Message) }
+    try { Complete-PdfFinding $f $lib $keep $(if ($f.hash) { $foldersOf[$f.hash] } else { $f.folders }); $done++ } catch { Add-Log ('Problem with ' + $f.name + ': ' + $_.Exception.Message) }
+  }
+  # a PDF already kept, found again in a folder: its reference gets that folder's name
+  foreach ($f in @($found | Where-Object { $_.action -eq 'dupe' -and $_.id -and $_.folders.Count })) {
+    try { Add-FoldersToReference $lib $f.id $f.folders } catch { }
   }
   Fill-LibraryBox
   if ($done) { Show-Notice 'RefSmith' ((Get-Plural $done 'PDF') + ' added to "' + (Get-LibraryName $lib) + '"' + $(if ($keep) { ', kept in ' + $PapersFolderName } else { '' })) }

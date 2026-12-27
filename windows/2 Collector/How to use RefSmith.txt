@@ -67,6 +67,10 @@ THE WINDOW, STEP BY STEP
    in. The same PDF is never kept twice.
    "Keep PDF in library" (ticked): a copy of each PDF goes into a folder named
    Papers next to the library, named like "Kong 2026 - Microneedle.pdf".
+   Folders inside the folder you chose are kept: a PDF from "Asthma\Mouse
+   models" goes into Papers\Asthma\Mouse models, and its reference is
+   labelled with both folder names. In Word, the labels show on the card;
+   click one to list the papers from that folder, click it again to show all.
 
 
 WHERE THINGS GO

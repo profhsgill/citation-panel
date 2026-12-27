@@ -117,7 +117,8 @@
       var who = a.family || a.literal || "";
       if (who && (it.author || []).length > 1) who += " et al.";
       return { id: id, year: str((((it.issued || {})["date-parts"] || [[""]])[0] || [""])[0]), author: who,
-        title: str(it.title), journal: str(it["container-title-short"] || it["container-title"] || it.publisher), pdf: str(it.cpPdf) };
+        title: str(it.title), journal: str(it["container-title-short"] || it["container-title"] || it.publisher), pdf: str(it.cpPdf),
+        folders: (it.cpFolders || []).join(", ") };
     }));
   }
 
@@ -353,6 +354,17 @@
     lib.exported = new Date().toISOString();
     return JSON.stringify(lib, null, 1);
   }
+  // ---- the folders a reference's PDF came from (added to any it has; the same name is not added twice)
+  function rsAddFolders(libText, id, foldersJson) {
+    var lib = readLibrary(libText);
+    if (!lib || !lib.items[id]) throw new Error("reference not found");
+    var it = lib.items[id], have = it.cpFolders || [], low = have.map(function (x) { return str(x).toLowerCase(); });
+    (JSON.parse(foldersJson) || []).forEach(function (f) {
+      f = trim(str(f)); if (f && low.indexOf(f.toLowerCase()) < 0) { have.push(f); low.push(f.toLowerCase()); }
+    });
+    if (have.length) it.cpFolders = have;
+    return JSON.stringify(lib, null, 1);
+  }
   function rsFindPdf(libText, hash) {
     var lib = readLibrary(libText), h = str(hash).toLowerCase(), found = "";
     if (lib && h) Object.keys(lib.items).forEach(function (id) { if (str(lib.items[id].cpPdfHash) === h) found = id; });
@@ -381,9 +393,9 @@
   root.rsMakeItem = rsMakeItem; root.rsFromCrossref = rsFromCrossref; root.rsPdfClues = rsPdfClues;
   root.rsFindMatch = rsFindMatch; root.rsCrossrefCandidates = rsCrossrefCandidates; root.rsSetPdf = rsSetPdf;
   root.rsDoiVariants = rsDoiVariants; root.rsFindPdf = rsFindPdf; root.rsItemInfo = rsItemInfo; root.rsLabel = rsLabel; root.rsFromCrossrefChecked = rsFromCrossrefChecked;
-  root.rsDelete = rsDelete;
+  root.rsDelete = rsDelete; root.rsAddFolders = rsAddFolders;
   if (typeof module !== "undefined" && module.exports)
     module.exports = { rsParse: rsParse, rsAddParsed: rsAddParsed, rsLastLibrary: rsLastLibrary, rsSelfTest: rsSelfTest, rsCount: rsCount, rsNewLibrary: rsNewLibrary, rsAdd: rsAdd, rsList: rsList, rsDelete: rsDelete,
       rsMakeItem: rsMakeItem, rsFromCrossref: rsFromCrossref, rsPdfClues: rsPdfClues, rsFindMatch: rsFindMatch,
-      rsCrossrefCandidates: rsCrossrefCandidates, rsSetPdf: rsSetPdf, rsDoiVariants: rsDoiVariants, rsFindPdf: rsFindPdf, rsItemInfo: rsItemInfo, rsLabel: rsLabel, rsFromCrossrefChecked: rsFromCrossrefChecked };
+      rsCrossrefCandidates: rsCrossrefCandidates, rsSetPdf: rsSetPdf, rsDoiVariants: rsDoiVariants, rsFindPdf: rsFindPdf, rsItemInfo: rsItemInfo, rsLabel: rsLabel, rsFromCrossrefChecked: rsFromCrossrefChecked, rsAddFolders: rsAddFolders };
 })(typeof window !== "undefined" ? window : this);

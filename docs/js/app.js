@@ -794,6 +794,15 @@
     if (!it.PMID && !it.DOI) out += extLink("Scholar", scholarUrl(it), "Search Google Scholar for this reference") + extLink("Google", googleUrl(it), "Search Google for this reference");
     return out;
   }
+  // the folders its PDF came from (set by the collector): click one to list that folder's papers, again to show all
+  var FOLDER_ICON = '<svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true"><path d="M1.5 4.5v8h13v-6.5h-6.5l-1.5-1.5z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>';
+  function folderBadges(it) {
+    return (it.cpFolders || []).map(function (f) {
+      var on = S.query.toLowerCase() === String(f).toLowerCase();
+      return '<span class="badge folder' + (on ? " on" : "") + '" data-act="folder" data-folder="' + esc(f) + '" title="' +
+        (on ? "Show all references" : "Show the papers from this folder") + '">' + FOLDER_ICON + esc(f) + "</span>";
+    }).join("");
+  }
   function moreMenu(it) {
     var src = it.PMID ? "from PubMed" : it.DOI ? "from Crossref" : "";
     return '<div class="add-menu card-menu">' +
@@ -925,7 +934,7 @@
   // ---------------------------------------------------------------- list
   function matches(it, q) {
     if (!q) return true;
-    var hay = [it.title, it["container-title"], it["container-title-short"], it.DOI, it.PMID, it.cpNote,
+    var hay = [it.title, it["container-title"], it["container-title-short"], it.DOI, it.PMID, it.cpNote, (it.cpFolders || []).join(" "),
       ((it.issued || {})["date-parts"] || [[""]])[0][0]].concat((it.author || []).map(function (a) {
         return (a.family || "") + " " + (a.given || "") + " " + (a.literal || "");
       })).join(" ").toLowerCase();
@@ -950,7 +959,8 @@
         '<div><div class="ref-title">' + esc(p.title) + "</div>" +
         '<div class="ref-meta">' + esc(p.meta) + "</div>" +
         '<div class="badges">' + (S.cited[id] ? '<span class="badge cite-go" data-act="goto" title="Go to where it is cited in the document">cited' + (S.numeric ? " [" + S.cited[id] + "]" : "") + " \u2193</span>" : "") +
-        (JOURNAL_TYPES.test(it.type) && !it["container-title-short"] ? '<span class="badge gold" title="No journal abbreviation yet">no abbreviation</span>' : "") + "</div>" +
+        (JOURNAL_TYPES.test(it.type) && !it["container-title-short"] ? '<span class="badge gold" title="No journal abbreviation yet">no abbreviation</span>' : "") +
+        folderBadges(it) + "</div>" +
         (it.cpNote && S.noteEdit !== id ? '<div class="ref-note" title="Your note">' + esc(it.cpNote) + "</div>" : "") +
         (S.noteEdit === id ? noteBox(it) : "") +
         '<div class="row"><button data-act="cite" title="Insert this reference at the cursor">Cite</button>' +
@@ -1518,6 +1528,11 @@
       if (act === "cite") { e.target.blur(); insertCitation([id]); return; }
       if (act === "edit") { e.target.blur(); S.more = null; openEditor(id); return; }
       if (act === "goto") { goToCited(id); return; }
+      if (act === "folder") {
+        var f = actEl.getAttribute("data-folder");
+        S.query = S.query.toLowerCase() === f.toLowerCase() ? "" : f;
+        $("search").value = S.query; render(); return;
+      }
       if (act === "more") { S.more = S.more === id ? null : id; render(); return; }
       if (act === "copy") { S.more = null; render(); copyReference(id); return; }
       if (act === "note") { S.more = null; S.noteEdit = id; render(); var ta = $("list").querySelector("textarea[data-note]"); if (ta) { ta.focus(); ta.selectionStart = ta.value.length; } return; }
