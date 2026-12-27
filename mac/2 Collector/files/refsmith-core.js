@@ -228,7 +228,8 @@
     t = trim(t).replace(/\s+/g, " ");
     if (t.length < 12 || t.length > 300) return "";
     if (/^(microsoft word|untitled|document|title|pdf|slide|powerpoint)\b/i.test(t)) return "";
-    if (/\.(docx?|pdf|tex|indd|qxd|dvi)$/i.test(t) || /^[\w\-]+$/.test(t) || /^[\w\-. ]+_[\w\-. ]+$/.test(t)) return "";
+    if (/\[converted\]|\blogo\b|_logo/i.test(t)) return "";                     // a picture's name, e.g. "NBT_logo_small [Converted].eps"
+    if (/\.(docx?|pdf|tex|indd|qxd|dvi|eps|ai|jpe?g|png|tiff?|gif|bmp|psd|svg|wmf|emf|cdr)$/i.test(t) || /^[\w\-]+$/.test(t) || /^[\w\-. ]+_[\w\-. ]+$/.test(t)) return "";
     if (/\.\.|^[a-z]{1,5}\d{4,}|^(main[_ ]text|root|layer \d+|untitled|es-\w+)$/i.test(t)) return "";   // typesetting codes
     if ((t.match(/\d/g) || []).length > t.length * 0.3) return "";
     if (/\S{32,}/.test(t)) return "";                              // words run together: unreadable
@@ -241,7 +242,8 @@
     text = str(text);
     var out = { doi: "", title: "", year: "", author: "" };
     // the text, letters and digits only: to confirm that a title Crossref gives is printed as this paper's own
-    out.head = squash(text.slice(0, 60000));
+    // (e-mail addresses left out: the author's address often sits just before the title)
+    out.head = squash(text.slice(0, 60000).replace(/[^\s@()<>]+@[^\s@()<>]+/g, " "));
     // DOI: the PDF's own details first, then the text (the paper's own DOI comes before those in its references)
     function firstDoi(x) {
       var m = DOI_RE.exec(str(x).replace(/https?:\/\/(dx\.)?doi\.org\//gi, " ").replace(/doi:\s*/gi, " ").replace(/%2F/gi, "/"));

@@ -6,7 +6,7 @@
            xmlns:ov="http://schemas.microsoft.com/office/taskpaneappversionoverrides"
            xsi:type="TaskPaneApp">
   <Id>7879c512-c04c-42d1-930d-3eda0af71b73</Id>
-  <Version>0.9.29.0</Version>
+  <Version>0.9.32.0</Version>
   <ProviderName>Lab citation tools</ProviderName>
   <DefaultLocale>en-US</DefaultLocale>
   <DisplayName DefaultValue="RefSmith"/>

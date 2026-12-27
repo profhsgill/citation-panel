@@ -1242,8 +1242,10 @@ function ConvertFrom-ToCheckEntry($e, [string]$lib) {
 # Puts findings on the list (copying their PDF into Papers\To check), and takes finished ones off.
 function Update-ToCheck([string]$lib, $later, $finished) {
   $later = @($later | Where-Object { $_ }); $finished = @($finished | Where-Object { $_ })
-  $off = @{}; foreach ($f in $finished + $later) { if ($f.hash) { $off[$f.hash] = $true } }
-  $entries = @(Get-ToCheck $lib | Where-Object { -not $off.ContainsKey([string]$_.hash) })
+  # an entry is replaced when the same PDF (by its fingerprint, or by its copy in To check) comes back
+  $off = @{}; $offFile = @{}
+  foreach ($f in $finished + $later) { if ($f.hash) { $off[$f.hash] = $true }; if ($f.waiting) { $offFile[[string]$f.waiting] = $true } }
+  $entries = @(Get-ToCheck $lib | Where-Object { -not $off.ContainsKey([string]$_.hash) -and -not $offFile.ContainsKey([string]$_.file) })
   foreach ($f in $later) {
     $file = [string]$f.waiting
     if (-not $file) {
@@ -1258,7 +1260,12 @@ function Update-ToCheck([string]$lib, $later, $finished) {
   }
   Save-ToCheckList $lib $entries
   # the copies of finished ones are no longer needed (a kept PDF was copied into Papers)
-  foreach ($f in $finished) { if ($f.waiting -and (Test-Path -LiteralPath $f.path)) { try { Remove-Item -LiteralPath $f.path -Force } catch { } } }
+  # (the copy is found from its place in the list, never from the PDF that was added: that is the person's own file)
+  foreach ($f in $finished) {
+    if (-not $f.waiting) { continue }
+    $copy = Join-Path (Split-Path -Parent $lib) (([string]$f.waiting) -replace '/', [IO.Path]::DirectorySeparatorChar)
+    if (Test-Path -LiteralPath $copy) { try { Remove-Item -LiteralPath $copy -Force } catch { } }
+  }
 }
 
 # ---- the review window
@@ -1318,51 +1325,16 @@ function Show-PdfReview($findings, [string]$heading, [string]$subheading) {
   $R.width = { [int]($Script:Review.flow.ClientSize.Width - $Script:Review.flow.Padding.Horizontal - [System.Windows.Forms.SystemInformation]::VerticalScrollBarWidth) }
 
   # one group: a tinted heading with an "All" box, then its rows
-  $groupDefs = @(
+  $R.groupDefs = @(
     @{ key = 'ready'; title = 'Ready'; text = 'Found with confidence'; bg = $OkBg; fg = $OkText; tint = (Rgb 248 250 252); all = $true }
     @{ key = 'need'; title = 'Needs you'; text = 'Not sure which paper: click a row to fix it'; bg = (Rgb 254 243 199); fg = $WarnDark; tint = $WarnBg; all = $true }
     @{ key = 'skip'; title = 'Skipped'; text = 'Nothing to do'; bg = $Slate; fg = $Navy; tint = (Rgb 248 250 252); all = $false }
   )
-  foreach ($gd in $groupDefs) {
+  foreach ($gd in $R.groupDefs) {
     $mine = @($findings | Where-Object { (Get-ReviewGroup $_) -eq $gd.key })
     if (-not $mine.Count) { continue }
-    $g = @{ key = $gd.key; rows = @() }
-    $gh = New-Object System.Windows.Forms.Panel
-    $gh.Height = [int](30 * $Scale); $gh.Width = (& $R.width); $gh.BackColor = $gd.tint
-    $gh.Margin = New-Object System.Windows.Forms.Padding(0, [int](10 * $Scale), 0, 0)
-    $gh.Add_Paint({ param($s, $e) $pen = New-Object System.Drawing.Pen($Line, [single]$Px)
-      $e.Graphics.DrawRectangle($pen, 0, 0, $s.Width - $Px, $s.Height - $Px); $pen.Dispose() })
-    $x = 10
-    if ($gd.all) {
-      $ca = New-Object System.Windows.Forms.CheckBox
-      $ca.Text = 'All'; $ca.AutoSize = $true; $ca.Location = (Pt 10 6); $ca.Font = $Small; $ca.ForeColor = $Muted; $ca.BackColor = $gd.tint
-      $ca.Tag = $g; $g.all = $ca
-      $ca.Add_Click({ $g = $this.Tag; $off = @($g.rows | Where-Object { $_.chk -and $_.chk.Enabled -and $_.f.action -ne 'remove' -and -not $_.chk.Checked }).Count; Set-GroupTicks $g ($off -gt 0) })
-      $gh.Controls.Add($ca); $x = 56
-    }
-    $pill = New-Label ($gd.title + '  ' + $mine.Count) (Pt $x 6) $null
-    $pill.AutoSize = $true; $pill.Font = New-Object System.Drawing.Font('Segoe UI', 8, [System.Drawing.FontStyle]::Bold)
-    $pill.BackColor = $gd.bg; $pill.ForeColor = $gd.fg; $pill.Padding = New-Object System.Windows.Forms.Padding([int](6 * $Scale), [int](1 * $Scale), [int](6 * $Scale), [int](2 * $Scale))
-    $gh.Controls.Add($pill)
-    $gt = New-Label $gd.text (Pt 0 8) $null; $gt.AutoSize = $true; $gt.Font = $Small; $gt.ForeColor = $Muted; $gt.BackColor = $gd.tint
-    $gh.Controls.Add($gt); $gt.Left = $pill.Left + $pill.PreferredWidth + [int](8 * $Scale)
-    $fold = New-Link 'Collapse'; $fold.BackColor = $gd.tint; $fold.Anchor = 'Top, Right'; $fold.Tag = $g
-    $gh.Controls.Add($fold); $fold.Location = New-Object System.Drawing.Point(($gh.Width - $fold.PreferredWidth - [int](12 * $Scale)), [int](8 * $Scale))
-    $fold.Add_Click({ $this.Tag.collapsed = -not $this.Tag.collapsed; Set-GroupView $this.Tag })
-    $g.fold = $fold; $g.collapsed = $false; $g.showAll = $false
-    $flow.Controls.Add($gh)
-    $R.groups[$gd.key] = $g
+    $g = New-GroupHeader $gd -1
     foreach ($f in $mine) { [void](New-ReviewRow $f $gd.key $g) }
-    # long groups show their first 6 rows, with "show all" / "show fewer"
-    if ($mine.Count -gt 6) {
-      $more = New-Object System.Windows.Forms.Panel
-      $more.Height = [int](26 * $Scale); $more.Width = (& $R.width); $more.BackColor = [System.Drawing.Color]::White; $more.Margin = New-Object System.Windows.Forms.Padding(0)
-      $more.Add_Paint($Script:PaintRowEdge)
-      $ml = New-Link ''; $ml.Location = (Pt 32 5); $ml.Tag = $g
-      $ml.Add_Click({ $this.Tag.showAll = -not $this.Tag.showAll; Set-GroupView $this.Tag })
-      $more.Controls.Add($ml); $flow.Controls.Add($more)
-      $g.more = $more; $g.moreLink = $ml
-    }
     Set-GroupView $g
   }
   $flow.Add_Resize({ $w = & $Script:Review.width; foreach ($c in $this.Controls) { $c.Width = $w } })
@@ -1370,6 +1342,7 @@ function Show-PdfReview($findings, [string]$heading, [string]$subheading) {
   # buttons, and closing with the window's X (same as Save all for later)
   $btnAdd.Add_Click({
     $R = $Script:Review
+    if ($R.checking) { $R.stopCheck = $true; return }   # finish checking again first
     $add = @(); $later = @(); $done = @()
     foreach ($rs in $R.rows) {
       $f = $rs.f
@@ -1382,7 +1355,10 @@ function Show-PdfReview($findings, [string]$heading, [string]$subheading) {
   $btnLater.Add_Click({ $Script:Review.dialog.Close() })
   $d.Add_Activated({ try { [void](Use-DownloadForRow) } catch { } })
   $d.Add_FormClosing({
-    $R = $Script:Review; $Script:FixTarget = $null
+    param($s, $e)
+    $R = $Script:Review
+    if ($R.checking) { $R.stopCheck = $true; $e.Cancel = $true; return }   # stop checking again first, then close
+    $Script:FixTarget = $null
     if ($R.result) { return }
     $later = @(); $done = @()
     foreach ($rs in $R.rows) {
@@ -1397,12 +1373,141 @@ function Show-PdfReview($findings, [string]$heading, [string]$subheading) {
   return $res
 }
 
+# A group's heading: All, its name and count, what it is, (Needs you: Check again), Collapse.
+# $at: where in the list (-1 = at the end).
+function New-GroupHeader($gd, [int]$at) {
+  $R = $Script:Review; $flow = $R.flow
+  $g = @{ key = $gd.key; rows = @(); gd = $gd; collapsed = $false; showAll = $false }
+  $gh = New-Object System.Windows.Forms.Panel
+  $gh.Height = [int](30 * $Scale); $gh.Width = (& $R.width); $gh.BackColor = $gd.tint
+  $gh.Margin = New-Object System.Windows.Forms.Padding(0, [int](10 * $Scale), 0, 0)
+  $gh.Add_Paint({ param($s, $e) $pen = New-Object System.Drawing.Pen($Line, [single]$Px)
+    $e.Graphics.DrawRectangle($pen, 0, 0, $s.Width - $Px, $s.Height - $Px); $pen.Dispose() })
+  $x = 10
+  if ($gd.all) {
+    $ca = New-Object System.Windows.Forms.CheckBox
+    $ca.Text = 'All'; $ca.AutoSize = $true; $ca.Location = (Pt 10 6); $ca.Font = $Small; $ca.ForeColor = $Muted; $ca.BackColor = $gd.tint
+    $ca.Tag = $g; $g.all = $ca
+    $ca.Add_Click({ $g = $this.Tag; $off = @($g.rows | Where-Object { $_.chk -and $_.chk.Enabled -and $_.f.action -ne 'remove' -and -not $_.chk.Checked }).Count; Set-GroupTicks $g ($off -gt 0) })
+    $gh.Controls.Add($ca); $x = 56
+  }
+  $pill = New-Label ($gd.title) (Pt $x 6) $null
+  $pill.AutoSize = $true; $pill.Font = New-Object System.Drawing.Font('Segoe UI', 8, [System.Drawing.FontStyle]::Bold)
+  $pill.BackColor = $gd.bg; $pill.ForeColor = $gd.fg; $pill.Padding = New-Object System.Windows.Forms.Padding([int](6 * $Scale), [int](1 * $Scale), [int](6 * $Scale), [int](2 * $Scale))
+  $gh.Controls.Add($pill); $g.pill = $pill
+  $gt = New-Label $gd.text (Pt 0 8) $null; $gt.AutoSize = $true; $gt.Font = $Small; $gt.ForeColor = $Muted; $gt.BackColor = $gd.tint
+  $gh.Controls.Add($gt); $g.text = $gt
+  $fold = New-Link 'Collapse'; $fold.BackColor = $gd.tint; $fold.Anchor = 'Top, Right'; $fold.Tag = $g
+  $gh.Controls.Add($fold); $fold.Location = New-Object System.Drawing.Point(($gh.Width - $fold.PreferredWidth - [int](12 * $Scale)), [int](8 * $Scale))
+  $fold.Add_Click({ $this.Tag.collapsed = -not $this.Tag.collapsed; Set-GroupView $this.Tag })
+  $g.fold = $fold
+  if ($gd.key -eq 'need') {
+    $ag = New-Btn 'Check again' (Pt 0 3) 96 'normal'; $ag.Height = [int](24 * $Scale); $ag.Anchor = 'Top, Right'; $ag.Tag.g = $g
+    $ag.Left = $fold.Left - [int](106 * $Scale)
+    $ag.Add_Click({ if ($Script:Review.checking) { $Script:Review.stopCheck = $true } else { Invoke-CheckAgain $this.Tag.g } })
+    $gh.Controls.Add($ag); $g.again = $ag
+  }
+  $flow.Controls.Add($gh); if ($at -ge 0) { $flow.Controls.SetChildIndex($gh, $at) }
+  $g.header = $gh
+  $R.groups[$gd.key] = $g
+  return $g
+}
+
+# "and N more: show all" under a long group (made when the group first grows past 6 rows).
+function New-MorePanel($g) {
+  $R = $Script:Review
+  $more = New-Object System.Windows.Forms.Panel
+  $more.Height = [int](26 * $Scale); $more.Width = (& $R.width); $more.BackColor = [System.Drawing.Color]::White; $more.Margin = New-Object System.Windows.Forms.Padding(0)
+  $more.Add_Paint($Script:PaintRowEdge)
+  $ml = New-Link ''; $ml.Location = (Pt 32 5); $ml.Tag = $g
+  $ml.Add_Click({ $this.Tag.showAll = -not $this.Tag.showAll; Set-GroupView $this.Tag })
+  $more.Controls.Add($ml); $R.flow.Controls.Add($more)
+  $last = 0; foreach ($rs in $g.rows) { $last = [Math]::Max($last, $R.flow.Controls.GetChildIndex($rs.row)) }
+  $R.flow.Controls.SetChildIndex($more, $last + 1)
+  $g.more = $more; $g.moreLink = $ml
+}
+
+# The heading's count and words, and whether Check again still has anything to do.
+function Set-GroupHeading($g, [string]$text) {
+  $n = @($g.rows | Where-Object { $_.f.action -ne 'remove' }).Count
+  $g.pill.Text = $g.gd.title + '  ' + $n
+  if ($text) { $g.text.Text = $text }
+  $g.text.Left = $g.pill.Left + $g.pill.PreferredWidth + [int](8 * $Scale)
+  if ($g.again) { $g.again.Visible = @($g.rows | Where-Object { @('add', 'attach', 'remove') -notcontains $_.f.action }).Count -gt 0 }
+}
+
+# Check again (Needs you): reads those PDFs again; ones now found move to Ready, ticked, marked "found now".
+function Invoke-CheckAgain($g) {
+  $R = $Script:Review
+  $todo = @($g.rows | Where-Object { @('add', 'attach', 'remove') -notcontains $_.f.action })
+  if (-not $todo.Count) { return }
+  if ($Script:FixTarget) { Close-Fix $Script:FixTarget }
+  $R.checking = $true; $R.stopCheck = $false; $g.again.Text = 'Stop'
+  $old = $R.dialog.Cursor; $R.dialog.Cursor = 'AppStarting'
+  $found = 0; $done = 0
+  try {
+    $lib = Get-CurrentLibrary; $libText = Read-TextFile $lib; $hashes = @{}
+    foreach ($rs in $todo) {
+      if ($R.stopCheck) { break }
+      $done++
+      $g.text.Text = 'Checking again ' + $done + ' of ' + $todo.Count + ' ...  ' + $found + ' found so far'
+      [System.Windows.Forms.Application]::DoEvents()
+      try {
+        $nf = Get-PdfFinding $rs.f.path $libText $hashes
+        if (@('add', 'attach') -notcontains $nf.action) { continue }
+        $nf.name = $rs.f.name; $nf.folders = @($rs.f.folders)
+        if ($rs.f.waiting) { $nf | Add-Member -NotePropertyName waiting -NotePropertyValue $rs.f.waiting -Force }
+        $rs.f = $nf
+        Move-RowToReady $rs
+        $found++
+      } catch { Add-Log ('Could not check ' + $rs.f.name + ' again: ' + $_.Exception.Message) }
+    }
+  } finally {
+    $R.checking = $false; $R.dialog.Cursor = $old; $g.again.Text = 'Check again'
+  }
+  $left = @($g.rows | Where-Object { @('add', 'attach', 'remove') -notcontains $_.f.action }).Count
+  $msg = $(if ($R.stopCheck) { 'Stopped after ' + $done + ' of ' + $todo.Count + ': ' + $found + ' found.' } else { 'Checked again: ' + $found + ' of ' + $todo.Count + ' found.' }) +
+    $(if ($left) { ' The rest still need you.' } else { '' })
+  Set-GroupHeading $g $msg
+  Set-GroupView $g
+  if ($R.groups['ready']) { Set-GroupHeading $R.groups['ready'] ''; Set-GroupView $R.groups['ready'] }
+  Update-ReviewCounts
+  Add-Log ('Checked again: ' + $found + ' of ' + $todo.Count + ' PDFs that needed you are now found')
+}
+
+# Moves a row (now found) from Needs you to the top of Ready, ticked and marked "found now".
+function Move-RowToReady($rs) {
+  $R = $Script:Review; $flow = $R.flow
+  $ready = $R.groups['ready']
+  if (-not $ready) {
+    $gd = @($R.groupDefs | Where-Object { $_.key -eq 'ready' })[0]
+    $ready = New-GroupHeader $gd 0
+  }
+  $flow.SuspendLayout()
+  try {
+    $rs.g.rows = @($rs.g.rows | Where-Object { $_ -ne $rs })
+    $ready.rows = @($rs) + @($ready.rows)
+    $rs.g = $ready; $rs.group = 'ready'
+    $flow.Controls.SetChildIndex($rs.row, $flow.Controls.GetChildIndex($ready.header) + 1)
+    if ($rs.scholar) { $rs.scholar.Visible = $false }
+    $rs.row.Visible = $true
+    Set-RowText $rs
+    Set-Chip $rs.chip 'found now' $OkBg $OkText
+    $rs.chip.Left = $rs.row.Width - $rs.chip.PreferredWidth - [int](12 * $Scale)
+    if ($rs.toggle) { $rs.toggle.Text = 'Change' }
+    if ($rs.chk) { $rs.chk.Enabled = $true; $R.syncing = $true; $rs.chk.Checked = $true; $R.syncing = $false }
+    if (@($ready.rows).Count -gt 6 -and -not $ready.more) { New-MorePanel $ready }
+  } finally { $flow.ResumeLayout($true) }
+}
+
 # Which rows of a group show: none when collapsed; else the first 6 unless "show all".
 function Set-GroupView($g) {
   $fl = $null; if ($Script:Review) { $fl = $Script:Review.flow; $fl.SuspendLayout() }   # one re-arrangement, not one per row
   try { Set-GroupRows $g } finally { if ($fl) { $fl.ResumeLayout($true) } }
 }
 function Set-GroupRows($g) {
+  if (@($g.rows).Count -gt 6 -and -not $g.more) { New-MorePanel $g }
+  if ($g.pill -and -not $Script:Review.checking) { Set-GroupHeading $g '' }
   $i = 0; $left = 0
   foreach ($rs in $g.rows) {
     if ($rs.f.action -eq 'remove') { $rs.row.Visible = $false; continue }
@@ -1462,7 +1567,7 @@ function New-ReviewRow($f, [string]$group, $g) {
   $open.Add_Click({ $p = $this.Tag.f.path; if (Test-Path -LiteralPath $p) { try { Start-Process -FilePath $p } catch { [void][System.Windows.Forms.MessageBox]::Show($Script:Review.dialog, 'Could not open it: ' + $_.Exception.Message, $AppName) } } })
   $sub.Controls.Add($open)
   if ($group -eq 'need') {
-    $sch = New-Link 'Search Google Scholar'; $sch.Tag = $rs
+    $sch = New-Link 'Search Google Scholar'; $sch.Tag = $rs; $rs.scholar = $sch
     $sch.Add_Click({ Start-Process ('https://scholar.google.com/scholar?q=' + [Uri]::EscapeDataString((Get-ScholarQuery $this.Tag.f))) })
     $sub.Controls.Add($sch)
   }
@@ -1849,7 +1954,7 @@ function Process-Pdfs($paths, [string]$mode) {
   $Script:Reading = $true; $Script:StopReading = $false
   try {
     $libText = Read-TextFile $lib; $hashes = @{}
-    $waiting = @{}; foreach ($e in (Get-ToCheck $lib)) { $waiting[[string]$e.hash] = $true }
+    $waiting = @{}; foreach ($e in (Get-ToCheck $lib)) { $waiting[[string]$e.hash] = [string]$e.file }
     for ($i = 0; $i -lt $paths.Count; $i++) {
       if ($Script:StopReading) { Add-Log ('Stopped after ' + (Get-Plural $i 'PDF') + ' of ' + $paths.Count); break }
       $Status.Text = 'Reading PDF ' + ($i + 1) + ' of ' + $paths.Count + ': ' + (Split-Path -Leaf $paths[$i])
@@ -1857,7 +1962,8 @@ function Process-Pdfs($paths, [string]$mode) {
       [System.Windows.Forms.Application]::DoEvents()
       try {
         $f = Get-PdfFinding $paths[$i] $libText $hashes
-        if ($f.hash -and $waiting.ContainsKey($f.hash) -and $f.action -ne 'dupe') { $f.action = 'dupe'; $f.note = 'already waiting in To check' }
+        # already waiting in To check: read again (RefSmith may do better now), and its waiting entry is replaced
+        if ($f.hash -and $waiting.ContainsKey($f.hash)) { $f | Add-Member -NotePropertyName waiting -NotePropertyValue $waiting[$f.hash] -Force }
         $found += $f
       } catch { Add-Log ('Problem reading ' + (Split-Path -Leaf $paths[$i]) + ': ' + $_.Exception.Message) }
     }
@@ -1867,6 +1973,7 @@ function Process-Pdfs($paths, [string]$mode) {
 }
 
 # The waiting PDFs ("Check now..."): the same review, with nothing read again.
+# (In the review, "Check again" on Needs you reads those PDFs again.)
 function Show-Waiting {
   $lib = Get-CurrentLibrary; if (-not $lib) { return }
   if ($Script:Review) { $Script:Review.dialog.Activate(); return }
@@ -1876,8 +1983,12 @@ function Show-Waiting {
   if ($gone.Count) { Update-ToCheck $lib @() $gone; foreach ($f in $gone) { Add-Log ('Taken off the list to check (' + $f.note + '): ' + $f.name) }; $found = @($found | Where-Object { $_.action -ne 'gone' }) }
   if (-not $found.Count) { Update-Waiting; return }
   $wasBusy = $Script:Busy; $Script:Busy = $true
-  try { Finish-Pdfs $found 'waiting' $lib } finally { $Script:Busy = $wasBusy }
+  try {
+    Set-BatchDuplicates $found
+    Finish-Pdfs $found 'waiting' $lib
+  } finally { $Script:Busy = $wasBusy }
 }
+
 
 function Finish-Pdfs($found, [string]$mode, [string]$lib) {
   $found = @($found | Where-Object { $_ })
