@@ -350,7 +350,7 @@ function Read-PdfInside([string]$path) {
   $meta = [ordered]@{
     title = Get-PdfInfoValue $everything 'Title'; author = Get-PdfInfoValue $everything 'Author'
     subject = Get-PdfInfoValue $everything 'Subject'; keywords = Get-PdfInfoValue $everything 'Keywords'
-    doi = ''; markDoi = ''; dois = @()
+    doi = ''; markDoi = ''; dois = @(); file = (Split-Path -Leaf $path)
   }
   $d = Get-PdfInfoValue $everything 'doi'; if (-not $d) { $d = Get-PdfInfoValue $everything 'DOI' }
   # XMP: prism:doi, pdfx:doi, dc:identifier, dc:title
@@ -365,16 +365,21 @@ function Read-PdfInside([string]$path) {
   }
   $m = [regex]::Match($everything, 'crossmark[^\s)>"]*?doi=(10\.[^&\s)>"]+)', 'IgnoreCase')
   if ($m.Success) { $meta.markDoi = [Uri]::UnescapeDataString($m.Groups[1].Value) }
-  $meta.dois = @([regex]::Matches(($everything -replace '%2F', '/'), '\b10\.\d{4,9}/[^\s"<>\[\]{}()\\]+') | Select-Object -First 300 | ForEach-Object { $_.Value })
+  # (brackets inside a DOI are kept: in the PDF's inside they are written \( \) )
+  $meta.dois = @([regex]::Matches(($everything -replace '%2F', '/'), '\b10\.\d{4,9}/(?:[^\s"<>\[\]{}()\\]|\\[()])+') | Select-Object -First 300 | ForEach-Object { $_.Value })
 
   $text = ''
   $reliable = ($meta.doi -match '10\.\d{4,9}/\S{4,}') -or ($meta.markDoi -match '10\.\d{4,9}/\S{4,}') -or (([string]$meta.subject + ' ' + [string]$meta.keywords) -match '10\.\d{4,9}/\S{4,}')
   if (-not $reliable) {
-    # no DOI in the details: the page text has the title, and often the DOI
-    foreach ($part in $inflated) {
-      if ($part.IndexOf('BT') -lt 0) { continue }
+    # no DOI in the details: the page text has the title, and often the DOI. The first page is usually stored
+    # at the start or at the end of the file, so the text is read from both ends inwards.
+    $parts = New-Object System.Collections.Generic.List[string]
+    foreach ($part in $inflated) { if ($part.IndexOf('BT') -ge 0) { $parts.Add($part) } }
+    $lo = 0; $hi = $parts.Count - 1; $fromStart = $true
+    while ($lo -le $hi -and $text.Length -lt 60000) {
+      if ($fromStart) { $part = $parts[$lo]; $lo++ } else { $part = $parts[$hi]; $hi-- }
+      $fromStart = -not $fromStart
       $t = Get-PdfPageText $part; if ($t) { $text += $t + "`n" }
-      if ($text.Length -gt 40000) { break }
       if ($Script:PumpUi) { & $Script:PumpUi }
     }
   }
@@ -389,20 +394,28 @@ function Wait-Briefly([int]$ms) {
   $until = (Get-Date).AddMilliseconds($ms)
   while ((Get-Date) -lt $until) { Start-Sleep -Milliseconds 50; if ($Script:PumpUi) { & $Script:PumpUi } }
 }
+$Script:WebCache = @{}; $Script:WebGap = 350
 function Get-WebText([string]$url) {
   try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
+  # the same address asked again (the same DOI in two PDFs): the answer is remembered, a "not found" too
+  if ($Script:WebCache.ContainsKey($url)) { $hit = $Script:WebCache[$url]; if ($null -eq $hit) { throw "not found: $url" }; return $hit }
+  if ($Script:WebCache.Count -gt 500) { $Script:WebCache.Clear() }
   for ($try = 0; ; $try++) {
     $gap = ($Script:NextWebAt - (Get-Date)).TotalMilliseconds
     if ($gap -gt 0) { Wait-Briefly ([int]$gap) }
     try {
       $r = Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 25 -UserAgent 'RefSmith citation collector'
-      $Script:NextWebAt = (Get-Date).AddMilliseconds(350)
-      return [Text.Encoding]::UTF8.GetString($r.RawContentStream.ToArray())    # as UTF-8, whatever the server says
+      $Script:NextWebAt = (Get-Date).AddMilliseconds($Script:WebGap)
+      $body = [Text.Encoding]::UTF8.GetString($r.RawContentStream.ToArray())    # as UTF-8, whatever the server says
+      $Script:WebCache[$url] = $body
+      return $body
     } catch {
       $code = 0; try { $code = [int]$_.Exception.Response.StatusCode } catch { }
-      $Script:NextWebAt = (Get-Date).AddMilliseconds(350)
-      if ($code -eq 404 -or $code -eq 400 -or $try -ge 3) { throw }        # not there: no point asking again
-      Wait-Briefly (2000 * ($try + 1))                                         # too many requests, or no answer: wait, then again
+      if ($code -eq 429) { $Script:WebGap = [Math]::Min(1200, $Script:WebGap + 250) }   # asked too fast: slower from now on
+      $Script:NextWebAt = (Get-Date).AddMilliseconds($Script:WebGap)
+      if ($code -eq 404 -or $code -eq 400) { $Script:WebCache[$url] = $null; throw }   # not there: no point asking again
+      if ($try -ge 3) { throw }
+      Wait-Briefly $(if ($code -eq 429) { 1100 * ($try + 1) } else { 2000 * ($try + 1) })   # wait, then again
     }
   }
 }
@@ -1141,6 +1154,15 @@ function Get-PdfFinding([string]$path, [string]$libText, $hashesSeen) {
   try { $inside = Read-PdfInside $path } catch { $f.note = 'it could not be read as a PDF'; return $f }
   $f.cluesJson = Invoke-Reader 'rsPdfClues' @([string]$inside.text, [string]$inside.meta)
   $f.clues = ConvertFrom-Json $f.cluesJson
+  # A supplement to a paper: not the paper itself (its paper is named, if a DOI says which)
+  if ($f.clues.supplement) {
+    $of = ''
+    foreach ($cd in @($f.clues.doiCandidates | Select-Object -First 2)) {
+      try { $j = Get-WebText ('https://api.crossref.org/works/' + (ConvertTo-UrlDoi ([string]$cd.doi))); $of = [string](ConvertFrom-Json (Invoke-Reader 'rsFromCrossrefChecked' @($j, '{}'))).label; break } catch { }
+    }
+    $f.note = 'supplementary file' + $(if ($of) { ' of ' + $of } else { '' }) + ' - not the paper itself'
+    return $f
+  }
   $m = ConvertFrom-Json (Invoke-Reader 'rsFindMatch' @($libText, $f.cluesJson))
   if ($m.id) {
     $info = ConvertFrom-Json (Invoke-Reader 'rsItemInfo' @($libText, [string]$m.id))
@@ -1148,37 +1170,58 @@ function Get-PdfFinding([string]$path, [string]$libText, $hashesSeen) {
     if ($info.pdf) { $f.action = 'haspdf'; $f.note = 'its reference already has a PDF' } else { $f.action = 'attach' }
     return $f
   }
-  $fromDoi = $null
-  if ($f.clues.doi) {
-    # a DOI read from page text can run into the next words: shorter versions are tried too
-    $reliable = @('details', 'crossmark') -contains [string]$f.clues.doiSource
-    $variants = @([string]$f.clues.doi)
-    if (-not $reliable) { $variants = @((ConvertFrom-Json (Invoke-Reader 'rsDoiVariants' @([string]$f.clues.doi))) | ForEach-Object { [string]$_ } | Where-Object { $_ }) }
-    $reached = $false
-    foreach ($v in $variants) {
-      try { $j = Get-WebText ('https://api.crossref.org/works/' + (ConvertTo-UrlDoi ([string]$v))) } catch { continue }
-      $reached = $true
-      $c = ConvertFrom-Json (Invoke-Reader 'rsFromCrossrefChecked' @($j, $f.cluesJson))
-      # a DOI from the PDF's own details or Crossmark link is used as it is (the page's title can be unreadable)
-      if ($reliable -or -not $f.clues.title -or [double]$c.score -ge 0.5) { $f.action = 'add'; $f.itemJson = [string]$c.itemJson; $f.label = [string]$c.label; return $f }
-      $fromDoi = $c; break
+  # DOIs: the likely ones are looked up in turn; the first whose title is printed in the PDF with its author
+  # after it is taken. A DOI from the PDF's own details or Crossmark link is taken as it is.
+  $reliable = @('details', 'crossmark') -contains [string]$f.clues.doiSource
+  $tries = @()
+  if ($reliable) { $tries = @([string]$f.clues.doi) }
+  else {
+    foreach ($cd in @($f.clues.doiCandidates)) {
+      $d = [string]$cd.doi
+      if ([string]$cd.from -eq 'text') { $tries += @((ConvertFrom-Json (Invoke-Reader 'rsDoiVariants' @($d))) | ForEach-Object { [string]$_ } | Select-Object -First 2) } else { $tries += $d }
     }
-    if (-not $reached) { $f.note = 'Crossref does not know DOI ' + $f.clues.doi + ' (or could not be reached)' }
   }
-  if ($f.clues.title) {
+  $fetched = @(); $looked = 0; $seenDoi = @{}
+  $fromName = @{}; foreach ($cd in @($f.clues.doiCandidates)) { if ([string]$cd.from -eq 'name') { $fromName[([string]$cd.doi).ToLower()] = $true } }
+  foreach ($v in $tries) {
+    if (-not $v -or $seenDoi.ContainsKey($v.ToLower())) { continue }
+    $seenDoi[$v.ToLower()] = $true
+    if ($looked -ge 6) { break }
+    $looked++
+    try { $j = Get-WebText ('https://api.crossref.org/works/' + (ConvertTo-UrlDoi $v)) } catch { continue }
+    $c = ConvertFrom-Json (Invoke-Reader 'rsFromCrossrefChecked' @($j, $f.cluesJson))
+    if ($reliable -or $c.verified) { $f.action = 'add'; $f.itemJson = [string]$c.itemJson; $f.label = [string]$c.label; return $f }
+    # a DOI made from a journal's code in the file name, whose author is printed in the PDF
+    # (or one whose first author and year are both in the file name)
+    if (($fromName.ContainsKey($v.ToLower()) -and $c.authorSeen) -or $c.nameMatch) { $f.action = 'add'; $f.itemJson = [string]$c.itemJson; $f.label = [string]$c.label; return $f }
+    $fetched += $c
+  }
+  # none confirmed: the first one found is taken if it is printed as the paper's own DOI on several pages
+  # (labelled, as journals do in running heads), or if neither the PDF's title nor its file name disagrees with it
+  $strong = @($f.clues.doiCandidates).Count -and [int]@($f.clues.doiCandidates)[0].labelled -ge 3
+  if ($fetched.Count -and ($strong -or [double]$fetched[0].score -ge 0.5)) {
+    $top = $fetched[0]; $f.action = 'add'; $f.itemJson = [string]$top.itemJson; $f.label = [string]$top.label; return $f
+  }
+  if ($f.clues.doi -and -not $fetched.Count) { $f.note = 'Crossref does not know DOI ' + $f.clues.doi + ' (or could not be reached)' }
+  # titles: the PDF's own, then one made from the file name; a match confirmed in the PDF is taken
+  $queries = @(@([string]$f.clues.title, [string]$f.clues.nameTitle) | Where-Object { $_ } | Select-Object -Unique)
+  $cands = @(); $firstSure = $null
+  foreach ($q in $queries) {
     try {
-      $q = (@($f.clues.title, $f.clues.year, $f.clues.author) | Where-Object { $_ }) -join ' '
-      $j = Get-WebText ('https://api.crossref.org/works?rows=5&query.bibliographic=' + [Uri]::EscapeDataString($q))
+      $qq = (@($q, $(if ($q -eq [string]$f.clues.title) { $f.clues.year } else { '' })) | Where-Object { $_ }) -join ' '
+      $j = Get-WebText ('https://api.crossref.org/works?rows=5&query.bibliographic=' + [Uri]::EscapeDataString($qq))
       $c = ConvertFrom-Json (Invoke-Reader 'rsCrossrefCandidates' @($j, $f.cluesJson))
-      $f.candidates = @($c.candidates | Where-Object { $_ })
-      if ($c.sure) { $top = $f.candidates[0]; $f.action = 'add'; $f.itemJson = [string]$top.itemJson; $f.label = [string]$top.label; return $f }
-      if ($fromDoi) { $f.candidates = @($fromDoi) + $f.candidates }
-      if ($f.candidates.Count -and [double]$f.candidates[0].score -ge 0.6) { $f.action = 'choose'; $f.note = 'not sure which paper this is'; return $f }
-      if ($f.candidates.Count) { $f.note = 'no confident match' }
+      $list = @($c.candidates | Where-Object { $_ })
+      if ($list.Count -and $list[0].verified) { $top = $list[0]; $f.action = 'add'; $f.itemJson = [string]$top.itemJson; $f.label = [string]$top.label; return $f }
+      if ($c.sure -and -not $firstSure -and $q -eq [string]$f.clues.title) { $firstSure = $list[0] }
+      $cands += $list
     } catch { if (-not $f.note) { $f.note = 'Crossref could not be reached' } }
-  } elseif ($fromDoi) {
-    $f.candidates = @($fromDoi); $f.action = 'choose'; $f.note = 'the DOI inside points to a paper with another title'; return $f
   }
+  if ($firstSure) { $f.action = 'add'; $f.itemJson = [string]$firstSure.itemJson; $f.label = [string]$firstSure.label; return $f }
+  # not sure: what was found is offered as possible papers, best first
+  $f.candidates = @(@($fetched) + @($cands | Sort-Object -Property @{ Expression = { [double]$_.score }; Descending = $true }) | Where-Object { $_ } | Select-Object -First 6)
+  if ($f.candidates.Count -and [double]@($f.candidates | Sort-Object -Property @{ Expression = { [double]$_.score }; Descending = $true })[0].score -ge 0.6) { $f.action = 'choose'; $f.note = 'not sure which paper this is'; return $f }
+  if ($f.candidates.Count -and -not $f.note) { $f.note = 'no confident match' }
   if (-not $f.note) { $f.note = 'no DOI or title found inside' }
   return $f
 }

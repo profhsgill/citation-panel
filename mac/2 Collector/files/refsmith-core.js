@@ -224,8 +224,10 @@
     }
     return JSON.stringify(out.slice(0, 5));
   }
+  // words run together by the PDF ("Three-DimensionalCellCultureSystems") get their spaces back
+  function splitRunTogether(t) { return /\S{25,}/.test(t) ? t.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/([a-z]),([A-Za-z])/g, "$1, $2") : t; }
   function plausibleTitle(t) {
-    t = trim(t).replace(/\s+/g, " ");
+    t = splitRunTogether(trim(t).replace(/\s+/g, " "));
     if (t.length < 12 || t.length > 300) return "";
     if (/^(microsoft word|untitled|document|title|pdf|slide|powerpoint)\b/i.test(t)) return "";
     if (/\[converted\]|\blogo\b|_logo/i.test(t)) return "";                     // a picture's name, e.g. "NBT_logo_small [Converted].eps"
@@ -237,6 +239,72 @@
     return t.replace(/^(chapter|ch\.)\s*\d+\s*[:.\-\u2013]?\s*/i, "")            // "Chapter 10: ..." -> the title itself
             .replace(/^\d{1,3}(?=[A-Z][a-z])/, "");                                // "19New Techniques" (chapter number run in) -> "New Techniques"
   }
+  // Every DOI the PDF offers, best first: the page text (whole, with long dashes and line breaks mended),
+  // the PDF's raw inside (often broken into pieces: weighed little), and the file name or title field
+  // (journals' codes such as pnas.1103113108, adt.2014.573, a publisher's PII). Several are tried and checked.
+  var DOI_ALL = /10\.\d{4,9}\/[-._;()\/:A-Za-z0-9]+/g;
+  function doiCandidates(text, meta) {
+    var score = {}, from = {}, order = [], labelled = {};
+    function add(d, pts, src) {
+      d = cleanFoundDoi(d).toLowerCase();
+      if (!goodDoi(d) || /[.\/-]$/.test(d) || d.split("/").slice(1).join("/").length < 6) return;   // too short: a piece
+      if (score[d] === undefined) { score[d] = 0; from[d] = src; order.push(d); }
+      score[d] += pts;
+    }
+    var t = str(text).slice(0, 80000).replace(/[\u2010-\u2015\u2212\u0096\u0097]/g, "-").replace(/\u00ad/g, "");   // long dashes (also as Windows-1252 bytes)
+    // a dash inside a DOI written with spaces around it ("10.1007/s10815 - 010 - 9500-x")
+    for (var k = 0; k < 4; k++) t = t.replace(/(10\.\d{4,9}\/[-._;()\/:A-Za-z0-9]*[A-Za-z0-9])[ \t]+-[ \t]+(?=[A-Za-z0-9])/g, "$1-");
+    // a DOI broken at a line end ("10.1016/j." + "jbiosc...", "10.1089/" + "ten..."), not one that ends a reference
+    t = t.replace(/(10\.\d{4,9}\/[-._;()\/:A-Za-z0-9]*[\/-])[ \t]*\r?\n[ \t]*(?=[A-Za-z0-9(])/g, "$1")
+      .replace(/(10\.\d{4,9}\/[-._;()\/:A-Za-z0-9]*\.)[ \t]*\r?\n[ \t]*(?=[a-z])/g, "$1");
+    t = t.replace(/(\bdoi\s*[:.]?[ \t]*)(10\.\d{4,9}[ \t]*\/(?:[ \t]?[-._;()\/:A-Za-z0-9]+){1,8})/gi, function (m, a, b) {
+      return a + b.replace(/[ \t]*([.\/])[ \t]*/g, "$1");                                                    // "10.14800/ scti . 1541"
+    });
+    var m, seen = {};
+    DOI_ALL.lastIndex = 0;
+    while ((m = DOI_ALL.exec(t))) {
+      var raw = m[0], d = cleanFoundDoi(raw).toLowerCase(), before = t.slice(Math.max(0, m.index - 12), m.index);
+      var pts = (seen[d] = (seen[d] || 0) + 1) <= 5 ? 1 : 0;                                // each time it is printed (up to 5)
+      var lab = /(doi\s*[:.]?\s*|doi\.org\/|\/doi\/)$/i.test(before);
+      if (lab) pts += 2;                                                                     // labelled "DOI ..."
+      if (/\.$/.test(raw)) pts -= 1;                                                         // ends a sentence: a reference
+      else if (lab) labelled[d] = (labelled[d] || 0) + 1;
+      add(d, pts, "text");
+    }
+    var rawCount = {};
+    (meta.dois || []).forEach(function (r) {
+      var d = cleanFoundDoi(str(r).replace(/\\([()\\])/g, "$1")).toLowerCase();
+      if ((rawCount[d] = (rawCount[d] || 0) + 1) <= 4) add(d, 0.5, "links");
+    });
+    var prefixes = ["10.1089"];
+    order.concat(meta.dois || []).forEach(function (d) { var p = /^(10\.\d{4,9})\//.exec(str(d)); if (p && prefixes.indexOf(p[1]) < 0) prefixes.push(p[1]); });
+    [str(meta.file).replace(/\.pdf$/i, ""), str(meta.title)].forEach(function (n) {
+      var h;
+      if ((h = /pnas\.(\d{9,10})/i.exec(n))) add("10.1073/pnas." + h[1], 2.5, "name");
+      if ((h = /\b(S?\d{4}-\d{3}[\dX]\(\d\d\)\d{5}-[\dX])/i.exec(n))) add("10.1016/" + h[1], 2.5, "name");      // PII
+      if ((h = /\bscience\.(\d{7})/i.exec(n))) add("10.1126/science." + h[1], 2.5, "name");
+      if ((h = /^\s*(\d{6}[a-z])\s*$/i.exec(n))) add("10.1038/" + h[1], 2.5, "name");                           // Nature news
+      if ((h = /\b(nature\d{5}|srep\d{5}|ncomms\d{4,5}|nbt\d{3,4}|nmeth\d{3,4}|ncb\d{3,4}|nri\d{3,4})(?![\da-z])/i.exec(n))) add("10.1038/" + h[1], 2.5, "name");
+      if ((h = /^\s*((?:[a-z]{2,6}\.){1,2}\d{4}\.\d{3,5})/i.exec(n))) prefixes.slice(0, 3).forEach(function (p) { add(p + "/" + h[1], 2.5, "name"); });
+      if ((h = /\b10\.(\d{4,9})_([-.;()A-Za-z0-9]+)(?:@(\w+))?/.exec(n))) add("10." + h[1] + "/" + h[2] + (h[3] ? "_" + h[3] : ""), 2.5, "name");
+    });
+    order.sort(function (a, b) { return score[b] - score[a] || order.indexOf(a) - order.indexOf(b); });
+    // a DOI that is only the start of another one found is a piece of it
+    order = order.filter(function (d) { return !order.some(function (o) { return o !== d && o.indexOf(d) === 0 && /^[-.(]/.test(o.slice(d.length)); }); });
+    return order.filter(function (d) { return score[d] > 0.4; }).slice(0, 6).map(function (d) { return { doi: d, from: from[d], score: score[d], labelled: labelled[d] || 0 }; });
+  }
+  // A supplement to a paper ("Supplementary Information"), not the paper itself
+  function looksSupplement(text, meta) {
+    return /\bsuppl/i.test(str(meta.file)) ||
+      /(supplementa(ry|l)\s+(information|data|materials?|methods|figures?|tables?)|supporting\s+information)/i.test(str(text).slice(0, 1500));
+  }
+  // A title from the file name ("PNAS-2011-Kim-11031Direct reprogramming of mouse fibroblasts.pdf")
+  function nameTitle(file) {
+    var n = str(file).replace(/\.pdf$/i, "").replace(/[_+]+/g, " ").replace(/(\d)([A-Za-z])/g, "$1 $2").replace(/\b(suppl\w*|review|copy)\b/gi, " ")
+      .replace(/\s+\d{1,2}\s*$/, "").replace(/\s+/g, " ");
+    return words(n).length >= 3 && (n.match(/[a-z]/gi) || []).length >= 15 ? trim(n) : "";
+  }
+
   function rsPdfClues(text, metaJson) {
     var meta = {}; try { meta = JSON.parse(metaJson || "{}") || {}; } catch (e) { }
     text = str(text);
@@ -254,22 +322,16 @@
     // from the PDF's own details, XMP or Crossmark link: reliable
     pick(firstDoi(meta.doi), "details"); pick(firstDoi(meta.markDoi), "crossmark");
     pick(firstDoi(meta.subject), "details"); pick(firstDoi(meta.keywords), "details");
-    // every DOI seen inside the file: the paper's own usually appears several times (links, footer)
-    var count = {}, order = [];
-    (meta.dois || []).forEach(function (d) { d = cleanFoundDoi(d).toLowerCase(); if (!goodDoi(d)) return; if (!count[d]) { count[d] = 0; order.push(d); } count[d]++; });
-    var top = order[0];
-    order.forEach(function (d) { if (count[d] > count[top]) top = d; });
-    if (top && count[top] >= 2) pick(top, "links");
-    var lab = /\bdoi\s*[:.]?\s*(?:https?:\/\/(?:dx\.)?doi\.org\/)?(10\.\d{4,9}\/[^\s"<>\]\[{}]+)/i.exec(text.slice(0, 60000));
-    if (lab) pick(cleanFoundDoi(lab[1]), "text");
-    pick(firstDoi(text.slice(0, 60000)), "text");
-    if (top) pick(top, "links");
+    out.doiCandidates = doiCandidates(text, meta);
+    if (!out.doi && out.doiCandidates.length) { out.doi = out.doiCandidates[0].doi; out.doiSource = out.doiCandidates[0].from; }
+    out.supplement = looksSupplement(text, meta);
+    out.nameTitle = nameTitle(meta.file); out.file = str(meta.file);
     out.title = plausibleTitle(meta.title);
     if (!out.title) {
       // the first long line near the top that reads like a title
       var lines = [], raw = text.slice(0, 6000).split(/\r?\n/), glue = false;
       for (var r = 0; r < raw.length; r++) {
-        var t = trim(raw[r]).replace(/\s+/g, " ");
+        var t = splitRunTogether(trim(raw[r]).replace(/\s+/g, " "));
         // a piece of 1-3 characters is a raised or lowered part of the line (the H of TH1): it and what follows join the line
         if (lines.length && t && (t.length <= 3 || glue)) { lines[lines.length - 1] += t; glue = t.length <= 3; continue; }
         glue = false; lines.push(t);
@@ -303,8 +365,24 @@
   // is this the paper's own title, printed in the PDF? The title must be long enough not to be found by chance,
   // with the first author's name just after it (as at the top of a paper) and not just before it
   // (as in a list of references, where the authors come first)
+  function confirmed(c, it) {
+    if (!inHead(c, it)) return false;
+    if (it.type === "chapter" && c.nameTitle && words(c.nameTitle).length >= 4 && titleLikeness(c.nameTitle, it.title) < 0.4) return false;
+    return true;
+  }
+  // the first author's (or editor's) family name printed near the start of the PDF
+  function authorSeen(c, it) {
+    var ed = (it.editor || [])[0] || {}, fam = squash(familyOf(it) || ed.family || ed.literal);
+    return fam.length >= 3 && (c.head || "").slice(0, 12000).indexOf(fam) >= 0;
+  }
+  // the record's first author and year are both in the file name ("Science-2013-Hou-651-4 ...pdf")
+  function nameMatch(c, it) {
+    var fam = squash(familyOf(it)), n = squash(c.file), y = yearOf(it);
+    return fam.length >= 3 && !!y && n.indexOf(fam) >= 0 && n.indexOf(y) >= 0;
+  }
   function inHead(c, it) {
-    var t = squash(it.title), fam = squash(familyOf(it)), h = c.head || "";
+    var ed = (it.editor || [])[0] || {};
+    var t = squash(it.title), fam = squash(familyOf(it) || ed.family || ed.literal), h = c.head || "";
     if (t.length < 20 || fam.length < 2) return false;
     for (var i = h.indexOf(t); i >= 0; i = h.indexOf(t, i + 1)) {
       if (h.substr(i + t.length, 300).indexOf(fam) >= 0 && h.substring(Math.max(0, i - 150), i).indexOf(fam) < 0) return true;
@@ -334,13 +412,14 @@
   function rsCrossrefCandidates(jsonText, cluesJson) {
     var j = JSON.parse(jsonText), c = JSON.parse(cluesJson);
     var list = (((j.message || {}).items) || []).map(function (m) {
-      var it = P.fromCrossref(m), sc = inHead(c, it) ? 1 : titleLikeness(c.title, it.title);
+      var it = P.fromCrossref(m), sc = confirmed(c, it) ? 1 : titleLikeness(c.title, it.title);
       if (c.year && yearOf(it) === str(c.year)) sc += 0.05;
       if (c.author && familyOf(it) && familyOf(it) === str(c.author).toLowerCase()) sc += 0.05;
-      return { item: it, itemJson: JSON.stringify(it), score: Math.round(Math.min(sc, 1) * 100) / 100, label: label(it) };
+      return { item: it, itemJson: JSON.stringify(it), score: Math.round(Math.min(sc, 1) * 100) / 100, label: label(it), verified: confirmed(c, it) };
     });
-    list.sort(function (a, b) { return b.score - a.score; });
-    var sure = list.length > 0 && list[0].score >= 0.9 && (list.length < 2 || list[0].score - list[1].score >= 0.1);
+    list.sort(function (a, b) { return (b.verified - a.verified) || (b.score - a.score); });
+    // sure: its title is printed in the PDF with its author after it, or it is clearly the best match
+    var sure = list.length > 0 && (list[0].verified || (list[0].score >= 0.9 && (list.length < 2 || list[0].score - list[1].score >= 0.1)));
     return JSON.stringify({ candidates: list.slice(0, 5), sure: sure });
   }
 
@@ -348,8 +427,9 @@
   // -> {itemJson, label, score}: score 1 when the PDF gave no title to compare
   function rsFromCrossrefChecked(jsonText, cluesJson) {
     var j = JSON.parse(jsonText), c = JSON.parse(cluesJson), it = P.fromCrossref(j.message || j);
-    var sc = inHead(c, it) ? 1 : c.title ? titleLikeness(c.title, it.title) : 1;
-    return JSON.stringify({ itemJson: JSON.stringify(it), label: label(it), score: Math.round(sc * 100) / 100 });
+    // score: 1 when confirmed in the PDF; else how well it fits the PDF's title or file name (1 when neither is known)
+    var ok = confirmed(c, it), sc = ok ? 1 : (c.title || c.nameTitle) ? Math.max(c.title ? titleLikeness(c.title, it.title) : 0, c.nameTitle ? titleLikeness(c.nameTitle, it.title) : 0) : 1;
+    return JSON.stringify({ itemJson: JSON.stringify(it), label: label(it), score: Math.round(sc * 100) / 100, verified: ok, authorSeen: authorSeen(c, it), nameMatch: nameMatch(c, it) });
   }
 
   // ---- PDFs kept with the library: path relative to the library's folder, and a fingerprint to spot copies
