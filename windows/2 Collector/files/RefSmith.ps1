@@ -1188,7 +1188,8 @@ function Complete-PdfFinding($f, [string]$lib, [bool]$keep, $folders) {
   $id = $f.id
   if ($f.action -eq 'add') { $r = Add-ToLibrary $lib ('[' + $f.itemJson + ']'); $id = [string]@($r.ids)[0] }
   if (-not $id) { return }
-  Add-FoldersToReference $lib $id $folders
+  # the folder labels must be saved before the PDF is filed: if they cannot be, this PDF stops here (it stays in To check)
+  try { Add-FoldersToReference $lib $id $folders } catch { throw ('its folder labels could not be saved (' + $_.Exception.Message + ')') }
   if (-not $keep) { if ($f.action -ne 'add') { Add-Log ('PDF is of a paper already in the library: ' + $f.label + ' (PDF not kept)') }; return }
   $info = ConvertFrom-Json (Invoke-Reader 'rsItemInfo' @((Read-TextFile $lib), [string]$id))
   $who = (@($info.author, $info.year) | Where-Object { $_ }) -join ' '
@@ -1204,8 +1205,9 @@ function Complete-PdfFinding($f, [string]$lib, [bool]$keep, $folders) {
 function Add-FoldersToReference([string]$lib, [string]$id, $folders) {
   $folders = @($folders | Where-Object { $_ })
   if (-not $id -or -not $folders.Count) { return }
-  $json = ConvertTo-Json -InputObject @($folders | ForEach-Object { [string]$_ }) -Compress
-  Write-Library $lib (Invoke-Reader 'rsAddFolders' @((Read-TextFile $lib), $id, $json))
+  # one name per line (Windows PowerShell writes JSON lists differently from newer versions)
+  $lines = (@($folders | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ }) -join "`n")
+  Write-Library $lib (Invoke-Reader 'rsAddFolders' @((Read-TextFile $lib), [string]$id, $lines))
 }
 
 # ---- PDFs waiting to be checked ("To check")
@@ -2022,10 +2024,10 @@ function Finish-Pdfs($found, [string]$mode, [string]$lib) {
   # the same PDF in two folders: its reference gets both folder names
   $foldersOf = @{}
   foreach ($f in $found) { if ($f.hash) { if (-not $foldersOf.ContainsKey($f.hash)) { $foldersOf[$f.hash] = @() }; $foldersOf[$f.hash] = @($foldersOf[$f.hash] + $f.folders | Select-Object -Unique) } }
-  $added = 0
+  $added = 0; $problems = @()
   foreach ($f in $todo) {
     try { Complete-PdfFinding $f $lib $keep $(if ($f.hash) { $foldersOf[$f.hash] } else { $f.folders }); $added++; if ($f.waiting) { $done += $f } }
-    catch { Add-Log ('Problem with ' + $f.name + ': ' + $_.Exception.Message); if (-not $f.waiting) { $later += $f } }
+    catch { Add-Log ('Problem with ' + $f.name + ': ' + $_.Exception.Message); $problems += ($f.name + ': ' + $_.Exception.Message); if (-not $f.waiting) { $later += $f } }
   }
   # a PDF already kept, found again in a folder: its reference gets that folder's name
   foreach ($f in @($found | Where-Object { $_.action -eq 'dupe' -and $_.id -and @($_.folders).Count })) { try { Add-FoldersToReference $lib $f.id $f.folders } catch { } }
@@ -2034,6 +2036,13 @@ function Finish-Pdfs($found, [string]$mode, [string]$lib) {
   if ($later.Count -or $done.Count) { Update-ToCheck $lib $later $done }
   if ($newLater) { Add-Log ((Get-Plural $newLater 'PDF') + ' kept to check later (in ' + $PapersFolderName + '\' + $ToCheckFolderName + ')') }
   Fill-LibraryBox
+  # problems are shown, not only logged
+  if ($problems.Count) {
+    $list = (@($problems | Select-Object -First 5) -join "`r`n")
+    if ($problems.Count -gt 5) { $list += "`r`n... and " + ($problems.Count - 5) + ' more (see Full log)' }
+    [void][System.Windows.Forms.MessageBox]::Show($Form, ((Get-Plural $problems.Count 'PDF') + ' could not be finished and stay in "To check":' + "`r`n`r`n" + $list + "`r`n`r`n" +
+      (Get-Plural $added 'PDF') + ' were added.'), $AppName, 'OK', 'Warning')
+  }
   if ($added) { Show-Notice 'RefSmith' ((Get-Plural $added 'PDF') + ' added to "' + $libName + '"' + $(if ($keep) { ', kept in ' + $PapersFolderName } else { '' })) }
   elseif ($mode -eq 'watch' -and $newLater) { Show-CheckNotice $newLater }
 }

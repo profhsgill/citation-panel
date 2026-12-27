@@ -362,13 +362,20 @@
     return JSON.stringify(lib, null, 1);
   }
   // ---- the folders a reference's PDF came from (added to any it has; the same name is not added twice)
-  function rsAddFolders(libText, id, foldersJson) {
+  // foldersText: one folder name per line (a JSON list is also accepted). On any problem the library comes back unchanged.
+  function rsAddFolders(libText, id, foldersText) {
     var lib = readLibrary(libText);
-    if (!lib || !lib.items[id]) throw new Error("reference not found");
-    var it = lib.items[id], have = it.cpFolders || [], low = have.map(function (x) { return str(x).toLowerCase(); });
-    (JSON.parse(foldersJson) || []).forEach(function (f) {
-      f = trim(str(f)); if (f && low.indexOf(f.toLowerCase()) < 0) { have.push(f); low.push(f.toLowerCase()); }
-    });
+    if (!lib || !lib.items[id]) return str(libText);
+    var names = [], t = trim(foldersText);
+    if (t.charAt(0) === "[") { try { names = JSON.parse(t) || []; } catch (e) { names = []; } }
+    else names = t.split(/\r?\n/);
+    if (Object.prototype.toString.call(names) !== "[object Array]") names = [names];
+    var it = lib.items[id], have = (Object.prototype.toString.call(it.cpFolders) === "[object Array]") ? it.cpFolders : [], low = [];
+    for (var i = 0; i < have.length; i++) low.push(str(have[i]).toLowerCase());
+    for (var j = 0; j < names.length; j++) {
+      var f = trim(str(names[j]));
+      if (f && low.indexOf(f.toLowerCase()) < 0) { have.push(f); low.push(f.toLowerCase()); }
+    }
     if (have.length) it.cpFolders = have;
     return JSON.stringify(lib, null, 1);
   }
