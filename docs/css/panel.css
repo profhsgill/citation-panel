@@ -125,12 +125,14 @@ body.dragging .drop { display: block; }
 .badge.err { background: var(--refsmith-danger-bg); color: var(--refsmith-danger-text); }
 
 /* Reference rows */
-.ref-item { display: grid; grid-template-columns: 18px 1fr; gap: 7px; padding: 8px; border: 1px solid var(--refsmith-border);
+.ref-item { display: block; padding: 8px; border: 1px solid var(--refsmith-border);
   border-radius: 7px; background: var(--refsmith-card); margin-bottom: 7px; cursor: pointer; }
 .ref-item { transition: border-color .12s, box-shadow .12s; }
 .ref-item:hover { border-color: var(--refsmith-gold); box-shadow: inset 3px 0 0 var(--refsmith-gold); }
 .ref-item.selected { border-color: var(--refsmith-navy-2); box-shadow: inset 3px 0 0 var(--refsmith-gold); }
-.ref-item input[type="checkbox"] { margin: 2px 0 0; }
+/* the tick box sits on the title's first line; the lines below use the full width */
+.ref-item input[type="checkbox"] { float: left; margin: 2px 7px 0 0; }
+.ref-item .ref-meta, .ref-item .badges, .ref-item .row, .ref-item .ref-note, .ref-item .note-edit, .ref-item .card-menu { clear: left; }
 .ref-title { font-weight: 600; line-height: 1.3; }
 .ref-meta { color: var(--refsmith-muted); font-size: 11px; margin-top: 2px; }
 .ref-item .badges { margin-top: 3px; display: flex; gap: 4px; flex-wrap: wrap; }
@@ -226,8 +228,8 @@ footer { display: flex; gap: 6px; padding: 7px 12px; background: var(--refsmith-
 
 /* Card links (open in the browser), the more menu and notes */
 .ref-item .row { gap: 5px; }
-.ref-item .row > button { padding-left: 8px; padding-right: 8px; }
-.ref-item .row .links { margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.ref-item .row > button { padding-left: 7px; padding-right: 7px; }
+.ref-item .row .links { margin-left: auto; display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
 .ref-item .row .links:empty { display: none; }
 a.ext { color: var(--refsmith-navy-2); font-size: 11px; font-weight: 600; text-decoration: underline; white-space: nowrap; cursor: pointer; }
 a.ext:hover { color: var(--refsmith-navy); text-decoration-color: var(--refsmith-gold); }

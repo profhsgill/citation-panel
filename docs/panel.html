@@ -94,6 +94,19 @@
       <div class="row"><button id="fSave" class="primary">Apply</button><button id="fCancel">Undo changes</button></div>
     </div>
 
+    <div id="proxy" class="card">
+      <strong>Library access</strong>
+      <p class="muted">Articles with a DOI open through your library&rsquo;s login, so subscribed full text works on and off campus.
+        Shared by all your documents. Leave the box empty to open the plain DOI link instead.</p>
+      <label for="proxyPrefix">Library proxy prefix</label>
+      <input id="proxyPrefix" type="text" spellcheck="false" placeholder="for example https://proxy.example.edu/login?url=">
+      <div class="row">
+        <button id="proxySave" class="primary">Save</button>
+        <button id="proxyNcsu" title="https://proxying.lib.ncsu.edu/index.php?url=">Use NC State</button>
+        <button id="proxyTest">Test&hellip;</button>
+      </div>
+    </div>
+
     <div id="jm" class="card jm">
       <strong>Journal abbreviations</strong>
       <p class="muted">Shared by all your documents. PubMed&rsquo;s official abbreviation is looked up online once per journal.

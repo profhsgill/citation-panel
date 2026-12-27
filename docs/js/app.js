@@ -759,6 +759,22 @@
     } catch (e) { }
     window.open(url, "_blank", "noopener");
   }
+  // Library access: DOIs open through the library proxy when a prefix is set (NC State by default).
+  var NCSU_PROXY = "https://proxying.lib.ncsu.edu/index.php?url=";
+  function proxyPrefix() {
+    try { var v = window.localStorage.getItem("refsmith-proxy"); return v === null ? NCSU_PROXY : v; } catch (e) { return NCSU_PROXY; }
+  }
+  // Same form as NC State's Library Article Linker: dx.doi.org with the DOI encoded (10.1016%2Fj...).
+  function libraryUrl(it) { var p = proxyPrefix(); return p && it.DOI ? p + "https://dx.doi.org/" + encodeURIComponent(it.DOI) : ""; }
+  function showProxy() { $("proxyPrefix").value = proxyPrefix(); }
+  function saveProxy(v) {
+    v = (v || "").trim();
+    if (v && !/^https?:\/\//i.test(v)) { toast("The prefix should start with https:// (ask your library for its \u201Cproxy prefix\u201D)."); return; }
+    try { window.localStorage.setItem("refsmith-proxy", v); } catch (e) { }
+    showProxy(); render();
+    toast(v ? "Articles with a DOI now open through your library." : "Library access off: articles open with the plain DOI link.");
+  }
+
   function freeTextUrl(it) {
     if (it.PMCID) return "https://pmc.ncbi.nlm.nih.gov/articles/" + it.PMCID + "/";
     return it.cpOA || "";
@@ -772,7 +788,9 @@
   function cardLinks(it) {
     var out = "";
     if (it.PMID) out += extLink("PubMed", "https://pubmed.ncbi.nlm.nih.gov/" + it.PMID + "/");
-    if (it.DOI) out += extLink("DOI", "https://doi.org/" + it.DOI, "Opens the article on the publisher\u2019s site (doi.org/" + it.DOI + ")");
+    if (it.DOI) out += libraryUrl(it)
+      ? extLink("Library", libraryUrl(it), "Opens the article through your library\u2019s login (DOI " + it.DOI + ")")
+      : extLink("DOI", "https://doi.org/" + it.DOI, "Opens the article on the publisher\u2019s site (doi.org/" + it.DOI + ")");
     var free = freeTextUrl(it);
     if (free) out += extLink("Free", free, it.PMCID ? "Free full text in PubMed Central" : "A free, legal copy (open access)");
     if (!it.PMID && !it.DOI) out += extLink("Scholar", scholarUrl(it), "Search Google Scholar for this reference") + extLink("Google", googleUrl(it), "Search Google for this reference");
@@ -784,6 +802,7 @@
       '<button data-act="copy">Copy reference<small>in ' + esc(styleLabel()) + "</small></button>" +
       '<button data-act="note">' + (it.cpNote ? "Edit the note\u2026" : "Add a note\u2026") + "</button>" +
       (src ? '<button data-act="refresh">Refresh details<small>' + src + "</small></button>" : "") +
+      (libraryUrl(it) ? '<button data-act="publisher">Open at the publisher \u2197<small>no library login</small></button>' : "") +
       '<button data-act="scholar">Search Google Scholar \u2197</button>' +
       '<button data-act="google">Search Google \u2197</button></div>';
   }
@@ -1466,6 +1485,15 @@
       if (e.target !== $("mConvert")) resetConvertItem();
       if (S.more && !e.target.closest(".card-menu") && !e.target.closest('[data-act="more"]')) { S.more = null; render(); }
     });
+    showProxy();
+    $("proxySave").onclick = function () { saveProxy($("proxyPrefix").value); };
+    $("proxyNcsu").onclick = function () { $("proxyPrefix").value = NCSU_PROXY; saveProxy(NCSU_PROXY); };
+    $("proxyTest").onclick = function () {
+      var v = $("proxyPrefix").value.trim();
+      if (!v) { toast("Enter a prefix first."); return; }
+      openUrl(v + "https://dx.doi.org/" + encodeURIComponent("10.1038/s41586-020-2649-2"));   // a well-known article, to check the login works
+    };
+    $("proxyPrefix").onkeydown = function (e) { if (e.key === "Enter") saveProxy($("proxyPrefix").value); };
     $("sort").value = S.sort;
     $("sort").onchange = function () {
       S.sort = $("sort").value;
@@ -1497,6 +1525,7 @@
       if (act === "refresh") { S.more = null; render(); refreshDetails(id); return; }
       if (act === "scholar") { S.more = null; render(); openUrl(scholarUrl(it)); return; }
       if (act === "google") { S.more = null; render(); openUrl(googleUrl(it)); return; }
+      if (act === "publisher") { S.more = null; render(); openUrl("https://doi.org/" + it.DOI); return; }
       if (act === "noteSave" || act === "noteDelete") {
         var box = refEl.querySelector("textarea[data-note]"), v = act === "noteSave" && box ? box.value.trim() : "";
         if (v) it.cpNote = v; else delete it.cpNote;
