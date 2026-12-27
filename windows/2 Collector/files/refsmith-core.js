@@ -196,54 +196,112 @@
   var DOI_RE = /\b(10\.\d{4,9}\/[^\s"<>\]\[{}]+)/;
   function cleanFoundDoi(d) {
     d = str(d).replace(/%2F/gi, "/").replace(/[.,;:)\]}>'"]+$/, "");
+    // links to supplementary material or to a page of the article, not the article itself
+    d = d.replace(/\/-\/DC[\w.-]*$/i, "").replace(/\/(abstract|full|pdf|epdf|fulltext|html|suppl[\w.-]*|figures?[\w.-]*|meta)$/i, "")
+      .replace(/\.(pdf|html?)$/i, "").replace(/[.,;:)\]}>'"]+$/, "");
     if ((d.match(/\(/g) || []).length < (d.match(/\)/g) || []).length) d = d.replace(/\)+$/, "");
     return d;
+  }
+  // a real DOI has a suffix of a few characters at least (10.1016/j is a broken piece of one)
+  function goodDoi(d) { var m = /^10\.\d{4,9}\/(.+)$/.exec(str(d)); return !!(m && m[1].length >= 4 && /[0-9]/.test(m[1] + "")); }
+  // A DOI read from page text can run into the next words ("10.1038/nri7051.Dennert"): shorter versions to try
+  function rsDoiVariants(doi) {
+    var out = [], d = cleanFoundDoi(doi);
+    function add(x) { x = cleanFoundDoi(x); if (goodDoi(x) && out.indexOf(x) < 0) out.push(x); }
+    add(d);
+    add(d.replace(/\d*\.?[A-Z][a-z]+[\w.]*$/, ""));            // "...nri7051.Dennert" -> "...nri705"
+    add(d.replace(/\d\.?[A-Z][a-z]+[\w.]*$/, ""));
+    var cut = d;
+    for (var i = 0; i < 3; i++) {
+      var k = Math.max(cut.lastIndexOf("."), cut.lastIndexOf("/"), cut.lastIndexOf("-"));
+      if (k <= cut.indexOf("/") + 3) break;
+      cut = cut.slice(0, k); add(cut);
+    }
+    return JSON.stringify(out.slice(0, 5));
   }
   function plausibleTitle(t) {
     t = trim(t).replace(/\s+/g, " ");
     if (t.length < 12 || t.length > 300) return "";
     if (/^(microsoft word|untitled|document|title|pdf|slide|powerpoint)\b/i.test(t)) return "";
     if (/\.(docx?|pdf|tex|indd|qxd|dvi)$/i.test(t) || /^[\w\-]+$/.test(t) || /^[\w\-. ]+_[\w\-. ]+$/.test(t)) return "";
+    if (/\.\.|^[a-z]{1,5}\d{4,}|^(main[_ ]text|root|layer \d+|untitled|es-\w+)$/i.test(t)) return "";   // typesetting codes
+    if ((t.match(/\d/g) || []).length > t.length * 0.3) return "";
+    if (/\S{32,}/.test(t)) return "";                              // words run together: unreadable
     if (words(t).length < 3) return "";
-    return t;
+    return t.replace(/^(chapter|ch\.)\s*\d+\s*[:.\-\u2013]?\s*/i, "");          // "Chapter 10: ..." -> the title itself
   }
   function rsPdfClues(text, metaJson) {
     var meta = {}; try { meta = JSON.parse(metaJson || "{}") || {}; } catch (e) { }
     text = str(text);
     var out = { doi: "", title: "", year: "", author: "" };
+    // the text, letters and digits only: to confirm that a title Crossref gives is printed as this paper's own
+    out.head = squash(text.slice(0, 60000));
     // DOI: the PDF's own details first, then the text (the paper's own DOI comes before those in its references)
     function firstDoi(x) {
       var m = DOI_RE.exec(str(x).replace(/https?:\/\/(dx\.)?doi\.org\//gi, " ").replace(/doi:\s*/gi, " ").replace(/%2F/gi, "/"));
       return m ? cleanFoundDoi(m[1]) : "";
     }
-    out.doi = firstDoi(meta.doi) || firstDoi(meta.markDoi) || firstDoi(meta.subject) || firstDoi(meta.keywords);
-    if (!out.doi && meta.dois && meta.dois.length) {
-      // every DOI seen inside the file: the paper's own usually appears several times (links, footer, details)
-      var count = {}, order = [];
-      meta.dois.forEach(function (d) { d = cleanFoundDoi(d).toLowerCase(); if (!count[d]) { count[d] = 0; order.push(d); } count[d]++; });
-      var top = order[0];
-      order.forEach(function (d) { if (count[d] > count[top]) top = d; });
-      if (count[top] >= 2) out.doi = top;
-    }
-    if (!out.doi) out.doi = firstDoi(text.slice(0, 60000));
-    if (!out.doi && meta.dois && meta.dois.length) out.doi = cleanFoundDoi(meta.dois[0]);
+    out.doiSource = "";
+    function pick(d, from) { if (!out.doi && goodDoi(d)) { out.doi = d; out.doiSource = from; } }
+    // from the PDF's own details, XMP or Crossmark link: reliable
+    pick(firstDoi(meta.doi), "details"); pick(firstDoi(meta.markDoi), "crossmark");
+    pick(firstDoi(meta.subject), "details"); pick(firstDoi(meta.keywords), "details");
+    // every DOI seen inside the file: the paper's own usually appears several times (links, footer)
+    var count = {}, order = [];
+    (meta.dois || []).forEach(function (d) { d = cleanFoundDoi(d).toLowerCase(); if (!goodDoi(d)) return; if (!count[d]) { count[d] = 0; order.push(d); } count[d]++; });
+    var top = order[0];
+    order.forEach(function (d) { if (count[d] > count[top]) top = d; });
+    if (top && count[top] >= 2) pick(top, "links");
+    var lab = /\bdoi\s*[:.]?\s*(?:https?:\/\/(?:dx\.)?doi\.org\/)?(10\.\d{4,9}\/[^\s"<>\]\[{}]+)/i.exec(text.slice(0, 60000));
+    if (lab) pick(cleanFoundDoi(lab[1]), "text");
+    pick(firstDoi(text.slice(0, 60000)), "text");
+    if (top) pick(top, "links");
     out.title = plausibleTitle(meta.title);
     if (!out.title) {
       // the first long line near the top that reads like a title
-      var lines = text.slice(0, 6000).split(/\r?\n/).map(function (l) { return trim(l).replace(/\s+/g, " "); });
+      var lines = [], raw = text.slice(0, 6000).split(/\r?\n/), glue = false;
+      for (var r = 0; r < raw.length; r++) {
+        var t = trim(raw[r]).replace(/\s+/g, " ");
+        // a piece of 1-3 characters is a raised or lowered part of the line (the H of TH1): it and what follows join the line
+        if (lines.length && t && (t.length <= 3 || glue)) { lines[lines.length - 1] += t; glue = t.length <= 3; continue; }
+        glue = false; lines.push(t);
+      }
       for (var k = 0; k < Math.min(lines.length, 60) && !out.title; k++) {
         var l = lines[k];
         if (l.length < 25 || l.length > 250) continue;
-        if (/doi|http|www\.|journal|volume|vol\.|issn|copyright|\u00a9|received|accepted|published|elsevier|springer|wiley|abstract|keywords|university|department|@|contents lists|available (online|at)|sciencedirect|check for updates|open access|research article|original (article|research)|review article|article info|citation:|licen[cs]e|creative commons|downloaded from|preprint|manuscript|correspond/i.test(l)) continue;
+        if (/doi|http|www\.|journal|volume|vol\.|issn|copyright|\u00a9|received|accepted|published|elsevier|springer|wiley|abstract|keywords|university|department|@|contents lists|available (online|at)|sciencedirect|check for updates|open access|research article|original (article|research)|review article|article info|citation:|licen[cs]e|creative commons|downloaded from|preprint|manuscript|correspond|magazines|\bltd\b|publishing|\binc\.|all rights reserved|macmillan|nature publishing|^layer \d/i.test(l)) continue;
         if ((l.match(/[a-z]/gi) || []).length < l.length * 0.7) continue;
-        if (words(l).length >= 4) out.title = l;
+        if (/\S{32,}/.test(l)) continue;
+        if (!/^["'\u201c\u2018(]?[A-Z0-9]/.test(l)) continue;             // titles start with a capital or a number
+        if (/[a-z]\.\s?[A-Z][a-z]/.test(l)) continue;                          // a sentence break inside: body text
+        if (words(l).length >= 4) {
+          var next = lines[k + 1] || "";
+          if (next && /^[a-z(]/.test(next) && next.length < 120 && !/[.?!]$/.test(l)) l += " " + next;   // the title goes on below
+          out.title = plausibleTitle(l) || "";
+        }
       }
     }
     var ym = /\b(19[5-9]\d|20[0-4]\d)\b/.exec(text.slice(0, 4000));
     if (ym) out.year = ym[1];
     var au = trim(str(meta.author).split(/[;,]| and /)[0]);
-    if (au && au.split(" ").length <= 5) out.author = au.split(" ").pop();
+    if (au && au.split(" ").length <= 5) {
+      var fam = au.split(" ").pop();
+      if (fam.length > 1 && text.slice(0, 5000).toLowerCase().replace(/\s+/g, "").indexOf(fam.toLowerCase()) >= 0) out.author = fam;
+    }
     return JSON.stringify(out);
+  }
+
+  function squash(x) { return str(x).toLowerCase().replace(/<[^>]+>/g, "").replace(/[^a-z0-9]+/g, ""); }
+  // is this the paper's own title, printed in the PDF? The title must be long enough not to be found by chance,
+  // with the first author's name just after it (as at the top of a paper) and not just before it
+  // (as in a list of references, where the authors come first)
+  function inHead(c, it) {
+    var t = squash(it.title), fam = squash(familyOf(it)), h = c.head || "";
+    if (t.length < 20 || fam.length < 2) return false;
+    for (var i = h.indexOf(t); i >= 0; i = h.indexOf(t, i + 1)) {
+      if (h.substr(i + t.length, 300).indexOf(fam) >= 0 && h.substring(Math.max(0, i - 150), i).indexOf(fam) < 0) return true;
+    }
+    return false;
   }
 
   // ---- is it already in the library? -> {id, how} or {id: ""}
@@ -268,7 +326,7 @@
   function rsCrossrefCandidates(jsonText, cluesJson) {
     var j = JSON.parse(jsonText), c = JSON.parse(cluesJson);
     var list = (((j.message || {}).items) || []).map(function (m) {
-      var it = P.fromCrossref(m), sc = titleLikeness(c.title, it.title);
+      var it = P.fromCrossref(m), sc = inHead(c, it) ? 1 : titleLikeness(c.title, it.title);
       if (c.year && yearOf(it) === str(c.year)) sc += 0.05;
       if (c.author && familyOf(it) && familyOf(it) === str(c.author).toLowerCase()) sc += 0.05;
       return { item: it, itemJson: JSON.stringify(it), score: Math.round(Math.min(sc, 1) * 100) / 100, label: label(it) };
@@ -282,7 +340,7 @@
   // -> {itemJson, label, score}: score 1 when the PDF gave no title to compare
   function rsFromCrossrefChecked(jsonText, cluesJson) {
     var j = JSON.parse(jsonText), c = JSON.parse(cluesJson), it = P.fromCrossref(j.message || j);
-    var sc = c.title ? titleLikeness(c.title, it.title) : 1;
+    var sc = inHead(c, it) ? 1 : c.title ? titleLikeness(c.title, it.title) : 1;
     return JSON.stringify({ itemJson: JSON.stringify(it), label: label(it), score: Math.round(sc * 100) / 100 });
   }
 
@@ -322,10 +380,10 @@
   root.rsList = rsList;
   root.rsMakeItem = rsMakeItem; root.rsFromCrossref = rsFromCrossref; root.rsPdfClues = rsPdfClues;
   root.rsFindMatch = rsFindMatch; root.rsCrossrefCandidates = rsCrossrefCandidates; root.rsSetPdf = rsSetPdf;
-  root.rsFindPdf = rsFindPdf; root.rsItemInfo = rsItemInfo; root.rsLabel = rsLabel; root.rsFromCrossrefChecked = rsFromCrossrefChecked;
+  root.rsDoiVariants = rsDoiVariants; root.rsFindPdf = rsFindPdf; root.rsItemInfo = rsItemInfo; root.rsLabel = rsLabel; root.rsFromCrossrefChecked = rsFromCrossrefChecked;
   root.rsDelete = rsDelete;
   if (typeof module !== "undefined" && module.exports)
     module.exports = { rsParse: rsParse, rsAddParsed: rsAddParsed, rsLastLibrary: rsLastLibrary, rsSelfTest: rsSelfTest, rsCount: rsCount, rsNewLibrary: rsNewLibrary, rsAdd: rsAdd, rsList: rsList, rsDelete: rsDelete,
       rsMakeItem: rsMakeItem, rsFromCrossref: rsFromCrossref, rsPdfClues: rsPdfClues, rsFindMatch: rsFindMatch,
-      rsCrossrefCandidates: rsCrossrefCandidates, rsSetPdf: rsSetPdf, rsFindPdf: rsFindPdf, rsItemInfo: rsItemInfo, rsLabel: rsLabel, rsFromCrossrefChecked: rsFromCrossrefChecked };
+      rsCrossrefCandidates: rsCrossrefCandidates, rsSetPdf: rsSetPdf, rsDoiVariants: rsDoiVariants, rsFindPdf: rsFindPdf, rsItemInfo: rsItemInfo, rsLabel: rsLabel, rsFromCrossrefChecked: rsFromCrossrefChecked };
 })(typeof window !== "undefined" ? window : this);

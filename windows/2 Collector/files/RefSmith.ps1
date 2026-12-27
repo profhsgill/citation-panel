@@ -288,22 +288,37 @@ function Expand-PdfStreams([byte[]]$bytes, [string]$all) {
       while (($n = $ds.Read($buf, 0, $buf.Length)) -gt 0) { $outMs.Write($buf, 0, $n); if ($outMs.Length -gt 4MB) { break } }
       $ds.Dispose()
       $t = $Latin1.GetString($outMs.ToArray()); $parts.Add($t); $total += $t.Length; $count++
+      if ($Script:PumpUi -and ($count % 20) -eq 0) { & $Script:PumpUi }
     } catch { }
   }
   return ,$parts
 }
 
 function Get-PdfPageText([string]$content) {
-  # the readable strings of a page's drawing commands, with line breaks where lines move
-  if ($content -notmatch 'BT' -or $content -notmatch 'T[Jj]') { return '' }
+  # the readable strings of a page's drawing commands. Spaces and line breaks come from where each piece
+  # is placed: a move along the same line is a space, a move to another line is a line break.
+  if ($content.IndexOf('BT') -lt 0 -or $content -notmatch 'T[Jj]') { return '' }
   $sb = New-Object System.Text.StringBuilder
-  foreach ($m in [regex]::Matches($content, '\(((?:\\.|[^\\)])*)\)|<([0-9A-Fa-f\s]+)>|(T\*|Td|TD|ET|'')\b|(-?\d{3,})\s', 'Singleline')) {
-    if ($m.Groups[1].Success) { [void]$sb.Append((ConvertFrom-PdfString $m.Groups[1].Value $false $true)) }
-    elseif ($m.Groups[3].Success) { [void]$sb.Append("`n") }
-    elseif ($m.Groups[4].Success) { if ([int]$m.Groups[4].Value -lt -200) { [void]$sb.Append(' ') } }
+  $lastY = $null
+  $pattern = '\(((?:\\.|[^\\)])*)\)|<([0-9A-Fa-f\s]+)>|(-?\d*\.?\d+)\s+(-?\d*\.?\d+)\s+(Td|TD)\b|(-?\d*\.?\d+)\s+(-?\d*\.?\d+)\s+Tm\b|(T\*|'')|(-?\d{3,}(?:\.\d+)?)\s'
+  foreach ($m in [regex]::Matches($content, $pattern, 'Singleline')) {
+    if ($m.Groups[1].Success) {
+      $raw = $m.Groups[1].Value
+      if ($raw.IndexOf('\') -lt 0) { [void]$sb.Append($raw) } else { [void]$sb.Append((ConvertFrom-PdfString $raw $false $true)) }
+    }
+    elseif ($m.Groups[5].Success) {
+      if ([Math]::Abs([double]$m.Groups[4].Value) -lt 0.5) { [void]$sb.Append(' ') } else { [void]$sb.Append("`n"); $lastY = $null }
+    }
+    elseif ($m.Groups[7].Success) {
+      $y = [double]$m.Groups[7].Value
+      if ($null -ne $lastY -and [Math]::Abs($y - $lastY) -lt 0.5) { [void]$sb.Append(' ') } else { [void]$sb.Append("`n") }
+      $lastY = $y
+    }
+    elseif ($m.Groups[8].Success) { [void]$sb.Append("`n"); $lastY = $null }
+    elseif ($m.Groups[9].Success) { if ([double]$m.Groups[9].Value -lt -180) { [void]$sb.Append(' ') } }
     if ($sb.Length -gt 60000) { break }
   }
-  return $sb.ToString()
+  return ($sb.ToString() -replace ' {2,}', ' ')
 }
 
 # -> @{ meta = (JSON for rsPdfClues); text = ... }
@@ -338,15 +353,43 @@ function Read-PdfInside([string]$path) {
   $meta.dois = @([regex]::Matches(($everything -replace '%2F', '/'), '\b10\.\d{4,9}/[^\s"<>\[\]{}()\\]+') | Select-Object -First 300 | ForEach-Object { $_.Value })
 
   $text = ''
-  foreach ($part in $inflated) { $t = Get-PdfPageText $part; if ($t) { $text += $t + "`n" }; if ($text.Length -gt 40000) { break } }
+  $reliable = ($meta.doi -match '10\.\d{4,9}/\S{4,}') -or ($meta.markDoi -match '10\.\d{4,9}/\S{4,}') -or (([string]$meta.subject + ' ' + [string]$meta.keywords) -match '10\.\d{4,9}/\S{4,}')
+  if (-not $reliable) {
+    # no DOI in the details: the page text has the title, and often the DOI
+    foreach ($part in $inflated) {
+      if ($part.IndexOf('BT') -lt 0) { continue }
+      $t = Get-PdfPageText $part; if ($t) { $text += $t + "`n" }
+      if ($text.Length -gt 40000) { break }
+      if ($Script:PumpUi) { & $Script:PumpUi }
+    }
+  }
   return @{ meta = (ConvertTo-Json -InputObject $meta -Compress -Depth 3); text = $text }
 }
 
 # ---------------------------------------------------------------- the internet (PubMed, Crossref)
+# Free services limit how quickly one computer may ask (Crossref answers 429 "too many requests"):
+# requests are spaced out, and a refused or failed one is asked again after a pause.
+$Script:NextWebAt = [DateTime]::MinValue
+function Wait-Briefly([int]$ms) {
+  $until = (Get-Date).AddMilliseconds($ms)
+  while ((Get-Date) -lt $until) { Start-Sleep -Milliseconds 50; if ($Script:PumpUi) { & $Script:PumpUi } }
+}
 function Get-WebText([string]$url) {
   try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
-  $r = Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 25 -UserAgent 'RefSmith citation collector'
-  return [Text.Encoding]::UTF8.GetString($r.RawContentStream.ToArray())    # as UTF-8, whatever the server says
+  for ($try = 0; ; $try++) {
+    $gap = ($Script:NextWebAt - (Get-Date)).TotalMilliseconds
+    if ($gap -gt 0) { Wait-Briefly ([int]$gap) }
+    try {
+      $r = Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 25 -UserAgent 'RefSmith citation collector'
+      $Script:NextWebAt = (Get-Date).AddMilliseconds(350)
+      return [Text.Encoding]::UTF8.GetString($r.RawContentStream.ToArray())    # as UTF-8, whatever the server says
+    } catch {
+      $code = 0; try { $code = [int]$_.Exception.Response.StatusCode } catch { }
+      $Script:NextWebAt = (Get-Date).AddMilliseconds(350)
+      if ($code -eq 404 -or $code -eq 400 -or $try -ge 3) { throw }        # not there: no point asking again
+      Wait-Briefly (2000 * ($try + 1))                                         # too many requests, or no answer: wait, then again
+    }
+  }
 }
 function ConvertTo-UrlDoi([string]$doi) { return ([Uri]::EscapeDataString($doi) -replace '%2F', '/') }
 
@@ -923,8 +966,9 @@ $FieldLabels = @{ 'title' = 'Title'; 'authors' = 'Authors'; 'editors' = 'Editors
   'DOI' = 'DOI'; 'PMID' = 'PMID'; 'URL' = 'Web address'; 'accessed' = 'Accessed' }
 
 # Shows the form for one type; adds the reference. Returns its id, or $null if cancelled.
-function Show-HandForm([string]$type, $prefill) {
-  $lib = Need-Library $Form; if (-not $lib) { return $null }
+function Show-HandForm([string]$type, $prefill, $owner) {
+  if (-not $owner) { $owner = $Form }
+  $lib = Need-Library $owner; if (-not $lib) { return $null }
   if (-not $prefill) { $prefill = @{} }
   $specs = @($HandFields[$type]); $boxes = [ordered]@{}
   $multi = @('authors', 'editors')
@@ -960,7 +1004,8 @@ function Show-HandForm([string]$type, $prefill) {
     } catch { [void][System.Windows.Forms.MessageBox]::Show($d, 'Could not add it: ' + $_.Exception.Message, $AppName) }
   })
   $d.Add_Shown({ $boxes['title'].Focus() })
-  [void]$d.ShowDialog($Form); $d.Dispose()
+  if ($owner -ne $Form) { $d.TopMost = $true }
+  [void]$d.ShowDialog($owner); $d.Dispose()
   Fill-LibraryBox
   return $Script:HandId
 }
@@ -1056,14 +1101,22 @@ function Get-PdfFinding([string]$path, [string]$libText, $hashesSeen) {
     if ($info.pdf) { $f.action = 'haspdf'; $f.note = 'its reference already has a PDF' } else { $f.action = 'attach' }
     return $f
   }
+  $fromDoi = $null
   if ($f.clues.doi) {
-    try {
-      $j = Get-WebText ('https://api.crossref.org/works/' + (ConvertTo-UrlDoi ([string]$f.clues.doi)))
+    # a DOI read from page text can run into the next words: shorter versions are tried too
+    $reliable = @('details', 'crossmark') -contains [string]$f.clues.doiSource
+    $variants = @([string]$f.clues.doi)
+    if (-not $reliable) { $variants = @((ConvertFrom-Json (Invoke-Reader 'rsDoiVariants' @([string]$f.clues.doi))) | ForEach-Object { [string]$_ } | Where-Object { $_ }) }
+    $reached = $false
+    foreach ($v in $variants) {
+      try { $j = Get-WebText ('https://api.crossref.org/works/' + (ConvertTo-UrlDoi ([string]$v))) } catch { continue }
+      $reached = $true
       $c = ConvertFrom-Json (Invoke-Reader 'rsFromCrossrefChecked' @($j, $f.cluesJson))
-      if ([double]$c.score -ge 0.5) { $f.action = 'add'; $f.itemJson = [string]$c.itemJson; $f.label = [string]$c.label; return $f }
-      $f.candidates = @($c); $f.action = 'choose'; $f.note = 'the DOI inside points to a paper with another title'
-      return $f
-    } catch { $f.note = 'Crossref could not be reached, or does not know DOI ' + $f.clues.doi }
+      # a DOI from the PDF's own details or Crossmark link is used as it is (the page's title can be unreadable)
+      if ($reliable -or -not $f.clues.title -or [double]$c.score -ge 0.5) { $f.action = 'add'; $f.itemJson = [string]$c.itemJson; $f.label = [string]$c.label; return $f }
+      $fromDoi = $c; break
+    }
+    if (-not $reached) { $f.note = 'Crossref does not know DOI ' + $f.clues.doi + ' (or could not be reached)' }
   }
   if ($f.clues.title) {
     try {
@@ -1072,8 +1125,12 @@ function Get-PdfFinding([string]$path, [string]$libText, $hashesSeen) {
       $c = ConvertFrom-Json (Invoke-Reader 'rsCrossrefCandidates' @($j, $f.cluesJson))
       $f.candidates = @($c.candidates | Where-Object { $_ })
       if ($c.sure) { $top = $f.candidates[0]; $f.action = 'add'; $f.itemJson = [string]$top.itemJson; $f.label = [string]$top.label; return $f }
-      if ($f.candidates.Count) { $f.action = 'choose'; $f.note = 'not sure which paper this is'; return $f }
+      if ($fromDoi) { $f.candidates = @($fromDoi) + $f.candidates }
+      if ($f.candidates.Count -and [double]$f.candidates[0].score -ge 0.6) { $f.action = 'choose'; $f.note = 'not sure which paper this is'; return $f }
+      if ($f.candidates.Count) { $f.note = 'no confident match' }
     } catch { if (-not $f.note) { $f.note = 'Crossref could not be reached' } }
+  } elseif ($fromDoi) {
+    $f.candidates = @($fromDoi); $f.action = 'choose'; $f.note = 'the DOI inside points to a paper with another title'; return $f
   }
   if (-not $f.note) { $f.note = 'no DOI or title found inside' }
   return $f
@@ -1102,12 +1159,13 @@ function Get-FindingText($f) {
     'haspdf' { return $(if ($f.note -like 'another PDF*') { 'Skip: ' + $f.note } else { 'Skip: it already has a PDF (tick to replace)' }) }
     'dupe'   { return 'Skip: ' + $f.note }
     'choose' { return 'Choose the paper (double-click)' }
-    default  { return 'Not found: double-click to type it in' }
+    default  { return 'Not found: double-click to choose or type it in' }
   }
 }
 
 # Which paper is it? Lets the person pick from Crossref's suggestions, or type it in.
-function Show-PdfChoose($f) {
+function Show-PdfChoose($f, $owner) {
+  if (-not $owner) { $owner = $Form }
   $d = New-Dialog 'RefSmith - which paper is this PDF?' 600 300
   $from = @(); if ($f.clues) { if ($f.clues.title) { $from += '"' + $f.clues.title + '"' }; if ($f.clues.year) { $from += $f.clues.year }; if ($f.clues.doi) { $from += 'DOI ' + $f.clues.doi } }
   $l = New-Label ($f.name + $(if ($from.Count) { '  -  found inside: ' + ($from -join ', ') } else { '  -  ' + $f.note })) (Pt 14 12) (Sz 572 36)
@@ -1133,7 +1191,7 @@ function Show-PdfChoose($f) {
     $pre = @{}
     if ($f.clues) { $pre['title'] = $f.clues.title; $pre['year'] = $f.clues.year; $pre['DOI'] = $f.clues.doi; $pre['authors'] = $f.clues.author }
     $d.Hide()
-    $newId = Show-HandForm 'article-journal' $pre
+    $newId = Show-HandForm 'article-journal' $pre $owner
     if ($newId) {
       $f.action = 'attach'; $f.id = $newId
       $f.label = [string](ConvertFrom-Json (Invoke-Reader 'rsItemInfo' @((Read-TextFile (Get-CurrentLibrary)), $newId))).label
@@ -1141,7 +1199,8 @@ function Show-PdfChoose($f) {
     }
     $d.Close()
   })
-  [void]$d.ShowDialog($Form); $d.Dispose()
+  $d.TopMost = $true
+  [void]$d.ShowDialog($owner); $d.Dispose()
   return $Script:Chose
 }
 
@@ -1170,7 +1229,7 @@ function Show-PdfReview($findings, [string]$heading) {
     if (-not $lv.SelectedItems.Count) { return }
     $it = $lv.SelectedItems[0]; $f = $it.Tag
     if (@('choose', 'none', 'add') -notcontains $f.action) { return }
-    if (Show-PdfChoose $f) { $it.SubItems[1].Text = $f.label; $it.SubItems[2].Text = (Get-FindingText $f); $it.Checked = $true }
+    if (Show-PdfChoose $f $d) { $it.SubItems[1].Text = $f.label; $it.SubItems[2].Text = (Get-FindingText $f); $it.Checked = $true }
   }
   $choose.Add_Click($pick); $lv.Add_DoubleClick($pick)
   $answer = $d.ShowDialog($Form)
@@ -1192,6 +1251,9 @@ function Set-BatchDuplicates($found) {
     else { $taken[$key] = $f.name }
   }
 }
+
+# Lets the window redraw while a long PDF is read (otherwise Windows calls it "Not responding").
+$Script:PumpUi = { [System.Windows.Forms.Application]::DoEvents() }
 
 # PDFs from Add PDF, a drop, or the downloads folder (mode 'watch').
 function Process-Pdfs($paths, [string]$mode) {
