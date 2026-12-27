@@ -1,10 +1,11 @@
-﻿# RefSmith for Windows
+﻿﻿# RefSmith for Windows
 # While this window is open, it watches your Downloads folder. When a citation file arrives
-# (.nbib, .ris, .bib, .enw, EndNote .xml, PubMed .txt) it asks whether to add it to a citation
-# library, then moves the file into a "Citation records" folder next to that library.
+# (.nbib, .ris, .bib, .enw, EndNote .xml, PubMed .txt) it asks which citation library to add it to
+# (or adds it to the current library without asking, if you turn that on), then moves the file
+# into a "Citation records" folder next to that library.
 # Close the window to stop. Nothing runs in the background after that.
 # Uses only what comes with Windows: PowerShell 5.1, Windows Forms and the built-in browser engine
-# (to run the Citation Panel's own file reader, parsers.js).
+# (to run the Citation Panel's own file reader, parsers.js + refsmith-core.js).
 
 # Sharp text on scaled screens (125%, 150%, 200%...): tell Windows this program draws at the
 # screen's scale, so Windows does not stretch (blur) its windows. Must come before any window.
@@ -31,6 +32,8 @@ $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $AppName = 'RefSmith'
 $RecordsFolderName = 'Citation records'
 $Extensions = @('.nbib', '.ris', '.bib', '.enw', '.xml', '.txt')
+$Navy = [System.Drawing.Color]::FromArgb(18, 32, 56)
+$Muted = [System.Drawing.Color]::FromArgb(91, 104, 125)
 
 function Show-Error([string]$msg) {
   [void][System.Windows.Forms.MessageBox]::Show($msg, $AppName, 'OK', 'Error')
@@ -40,25 +43,27 @@ function Show-Error([string]$msg) {
 $createdNew = $false
 $Mutex = New-Object System.Threading.Mutex($true, 'Local\RefSmithWindow', [ref]$createdNew)
 if (-not $createdNew) {
-  [void][System.Windows.Forms.MessageBox]::Show("$AppName is already open. Look for its window on the taskbar.", $AppName)
+  [void][System.Windows.Forms.MessageBox]::Show("$AppName is already open. Look for its window on the taskbar, or its icon next to the clock.", $AppName)
   return
 }
 
-# ---------------------------------------------------------------- settings (recent libraries)
+# ---------------------------------------------------------------- settings
 $SettingsDir = Join-Path $env:APPDATA 'RefSmith'
 $SettingsFile = Join-Path $SettingsDir 'settings.json'
+$LogFile = Join-Path $SettingsDir 'activity.log'
 # keep the recent libraries from before the rename (earlier names: CiteSmith, Citation Jedi)
 $OldSettings = @('CiteSmith', 'CitationJedi') | ForEach-Object { Join-Path (Join-Path $env:APPDATA $_) 'settings.json' } |
   Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
 if (-not (Test-Path -LiteralPath $SettingsFile) -and $OldSettings) {
   try { New-Item -ItemType Directory -Path $SettingsDir -Force | Out-Null; Copy-Item -LiteralPath $OldSettings -Destination $SettingsFile } catch { }
 }
-$Settings = [pscustomobject]@{ recent = @(); watch = '' }
+$Settings = [pscustomobject]@{ recent = @(); watch = ''; auto = $false }
 try {
   if (Test-Path -LiteralPath $SettingsFile) {
     $s = Get-Content -LiteralPath $SettingsFile -Raw -Encoding UTF8 | ConvertFrom-Json
     if ($s.recent) { $Settings.recent = @($s.recent) }
     if ($s.watch) { $Settings.watch = [string]$s.watch }
+    if ($s.auto) { $Settings.auto = [bool]$s.auto }
   }
 } catch { }
 
@@ -156,67 +161,294 @@ function Write-Library([string]$path, [string]$text) {
   } else { [IO.File]::Move($tmp, $path) }
 }
 
+function New-Label([string]$text, $pt, $size) {
+  $l = New-Object System.Windows.Forms.Label
+  $l.Text = $text; $l.Location = $pt
+  if ($size) { $l.Size = $size; $l.AutoEllipsis = $true } else { $l.AutoSize = $true }
+  return $l
+}
+
+function New-Button([string]$text, $pt, [int]$w) {
+  $b = New-Object System.Windows.Forms.Button
+  $b.Text = $text; $b.Location = $pt; $b.Size = (Sz $w 28)
+  return $b
+}
+
+# ---------------------------------------------------------------- choosing or making a library
+# Both return the library's path, or $null if cancelled.
+function Choose-ExistingLibrary($owner) {
+  $o = New-Object System.Windows.Forms.OpenFileDialog
+  $o.Title = 'Choose a citation library'; $o.Filter = 'Citation library (*.json)|*.json'
+  if ($o.ShowDialog($owner) -ne 'OK') { return $null }
+  $txt = Read-TextFile $o.FileName
+  if ([int](Invoke-Reader 'rsCount' @($txt)) -lt 0) {
+    [void][System.Windows.Forms.MessageBox]::Show($owner, 'That file is not a citation library. Choose a library file, or create a new library.', $AppName)
+    return $null
+  }
+  Add-Log ('Library: "' + (Get-LibraryName $o.FileName) + '"')
+  return $o.FileName
+}
+
+function Create-NewLibrary($owner) {
+  $s = New-Object System.Windows.Forms.SaveFileDialog
+  $s.Title = 'Create a new citation library: choose its folder and name'
+  $s.Filter = 'Citation library (*.json)|*.json'
+  $s.FileName = 'My project - citation library.json'
+  $s.InitialDirectory = [Environment]::GetFolderPath('MyDocuments')
+  $s.OverwritePrompt = $true
+  if ($s.ShowDialog($owner) -ne 'OK') { return $null }
+  $name = Get-LibraryName $s.FileName
+  Write-Library $s.FileName (Invoke-Reader 'rsNewLibrary' @($name))
+  Add-Log ('Created library "' + $name + '" in ' + (Split-Path -Parent $s.FileName))
+  return $s.FileName
+}
+
+$ChooseOther = 'Choose another library...'
+$CreateNew = 'Create a new library...'
+
 # ---------------------------------------------------------------- main window
 $Font = New-Object System.Drawing.Font('Segoe UI', 9)
+$Bold = New-Object System.Drawing.Font('Segoe UI', 9, [System.Drawing.FontStyle]::Bold)
 $Form = New-Object System.Windows.Forms.Form
 $Form.Text = $AppName
 $Form.AutoScaleMode = 'None'     # sizes are already scaled by Pt/Sz
 $Form.Font = $Font
-$Form.Size = (Sz 520 360)
-$Form.MinimumSize = (Sz 420 280)
+$Form.ClientSize = (Sz 540 470)
+$Form.MinimumSize = (Sz 460 420)
 $Form.StartPosition = 'CenterScreen'
-try { $Form.Icon = New-Object System.Drawing.Icon((Join-Path $Here 'refsmith.ico'), (Sz 32 32)) } catch { }
+$IconPath = Join-Path $Here 'refsmith.ico'
+try { $Form.Icon = New-Object System.Drawing.Icon($IconPath, (Sz 32 32)) } catch { }
 $Form.Controls.Add($Reader)
 
-$lblTop = New-Object System.Windows.Forms.Label
-$lblTop.Text = 'Watching for downloaded citation files in:'
-$lblTop.Location = (Pt 12 12); $lblTop.AutoSize = $true
-$Form.Controls.Add($lblTop)
-
-$lblFolder = New-Object System.Windows.Forms.Label
-$lblFolder.Location = (Pt 12 32); $lblFolder.Size = (Sz 400 18)
-$lblFolder.Anchor = 'Top, Left, Right'; $lblFolder.AutoEllipsis = $true
-$lblFolder.Font = New-Object System.Drawing.Font('Segoe UI', 9, [System.Drawing.FontStyle]::Bold)
-$lblFolder.Text = $WatchFolder
+# -- watching
+$Form.Controls.Add((New-Label 'Watching for downloaded citation files in:' (Pt 12 12) $null))
+$lblFolder = New-Label $WatchFolder (Pt 12 31) (Sz 440 18)
+$lblFolder.Anchor = 'Top, Left, Right'; $lblFolder.Font = $Bold
 $Form.Controls.Add($lblFolder)
-
 $lnkFolder = New-Object System.Windows.Forms.LinkLabel
 $lnkFolder.Text = 'Change...'; $lnkFolder.AutoSize = $true
-$lnkFolder.Location = (Pt 430 32); $lnkFolder.Anchor = 'Top, Right'
+$lnkFolder.Location = (Pt 470 31); $lnkFolder.Anchor = 'Top, Right'
 $Form.Controls.Add($lnkFolder)
 
-$lblHint = New-Object System.Windows.Forms.Label
-$lblHint.Text = 'Download citations from PubMed or a publisher as usual. Close this window to stop.'
-$lblHint.ForeColor = [System.Drawing.Color]::DimGray
-$lblHint.Location = (Pt 12 56); $lblHint.Size = (Sz 480 18)
-$lblHint.Anchor = 'Top, Left, Right'
-$Form.Controls.Add($lblHint)
+# -- library
+$Form.Controls.Add((New-Label 'Library:' (Pt 12 66) $null))
+$cboLib = New-Object System.Windows.Forms.ComboBox
+$cboLib.DropDownStyle = 'DropDownList'
+$cboLib.Location = (Pt 70 62); $cboLib.Size = (Sz 352 24); $cboLib.Anchor = 'Top, Left, Right'
+$Form.Controls.Add($cboLib)
+$btnList = New-Button 'Show list...' (Pt 430 61) 98
+$btnList.Anchor = 'Top, Right'
+$Form.Controls.Add($btnList)
+$lblLibInfo = New-Label '' (Pt 70 90) (Sz 458 18)
+$lblLibInfo.ForeColor = $Muted; $lblLibInfo.Anchor = 'Top, Left, Right'
+$Form.Controls.Add($lblLibInfo)
 
+# -- options
+$chkAuto = New-Object System.Windows.Forms.CheckBox
+$chkAuto.Text = 'Add new citation files to this library without asking'
+$chkAuto.Location = (Pt 12 116); $chkAuto.AutoSize = $true
+$chkAuto.Checked = [bool]$Settings.auto
+$Form.Controls.Add($chkAuto)
+$chkPause = New-Object System.Windows.Forms.CheckBox
+$chkPause.Text = 'Pause (ignore new downloads for now)'
+$chkPause.Location = (Pt 12 140); $chkPause.AutoSize = $true
+$Form.Controls.Add($chkPause)
+
+# -- activity
+$lblAct = New-Label 'Activity' (Pt 12 172) $null
+$lblAct.Font = $Bold; $lblAct.ForeColor = $Navy
+$Form.Controls.Add($lblAct)
+$lnkLog = New-Object System.Windows.Forms.LinkLabel
+$lnkLog.Text = 'Open the full log'; $lnkLog.AutoSize = $true
+$lnkLog.Location = (Pt 425 172); $lnkLog.Anchor = 'Top, Right'
+$Form.Controls.Add($lnkLog)
 $Log = New-Object System.Windows.Forms.ListBox
-$Log.Location = (Pt 12 80); $Log.Size = (Sz 480 190)
+$Log.Location = (Pt 12 192); $Log.Size = (Sz 516 230)
 $Log.Anchor = 'Top, Bottom, Left, Right'; $Log.HorizontalScrollbar = $true; $Log.IntegralHeight = $false
 $Form.Controls.Add($Log)
 
-$btnAddFiles = New-Object System.Windows.Forms.Button
-$btnAddFiles.Text = 'Add files...'; $btnAddFiles.Size = (Sz 100 28)
-$btnAddFiles.Location = (Pt 12 280); $btnAddFiles.Anchor = 'Bottom, Left'
+# -- bottom
+$btnAddFiles = New-Button 'Add files...' (Pt 12 432) 100
+$btnAddFiles.Anchor = 'Bottom, Left'
 $Form.Controls.Add($btnAddFiles)
-
-$btnClose = New-Object System.Windows.Forms.Button
-$btnClose.Text = 'Close'; $btnClose.Size = (Sz 90 28)
-$btnClose.Location = (Pt 402 280); $btnClose.Anchor = 'Bottom, Right'
+$btnClose = New-Button 'Close' (Pt 438 432) 90
+$btnClose.Anchor = 'Bottom, Right'
 $btnClose.Add_Click({ $Form.Close() })
 $Form.Controls.Add($btnClose)
+$tip = New-Object System.Windows.Forms.ToolTip
+$tip.SetToolTip($btnAddFiles, 'Add citation files that were already on your computer')
+$tip.SetToolTip($btnClose, 'Stop watching and close RefSmith')
 
-function Add-Log([string]$msg) {
-  $Log.Items.Insert(0, ((Get-Date).ToString('HH:mm') + '  ' + $msg))
-  while ($Log.Items.Count -gt 200) { $Log.Items.RemoveAt($Log.Items.Count - 1) }
+# -- icon next to the clock: shows notices, and brings the window back
+$Tray = New-Object System.Windows.Forms.NotifyIcon
+try { $Tray.Icon = New-Object System.Drawing.Icon($IconPath, [System.Windows.Forms.SystemInformation]::SmallIconSize) } catch { $Tray.Icon = [System.Drawing.SystemIcons]::Application }
+$Tray.Text = 'RefSmith - watching for citation files'
+$TrayMenu = New-Object System.Windows.Forms.ContextMenuStrip
+$miShow = $TrayMenu.Items.Add('Show RefSmith')
+$miPause = $TrayMenu.Items.Add('Pause')
+[void]$TrayMenu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
+$miClose = $TrayMenu.Items.Add('Close RefSmith')
+$Tray.ContextMenuStrip = $TrayMenu
+
+function Show-Main {
+  if ($Form.WindowState -eq 'Minimized') { $Form.WindowState = 'Normal' }
+  $Form.Activate(); $Form.BringToFront()
+}
+$Tray.Add_MouseDoubleClick({ Show-Main })
+$Tray.Add_BalloonTipClicked({ Show-Main })
+$miShow.Add_Click({ Show-Main })
+$miPause.Add_Click({ $chkPause.Checked = -not $chkPause.Checked })
+$miClose.Add_Click({ $Form.Close() })
+
+function Show-Notice([string]$title, [string]$msg) {
+  try { $Tray.ShowBalloonTip(5000, $title, $msg, [System.Windows.Forms.ToolTipIcon]::Info) } catch { }
 }
 
-# ---------------------------------------------------------------- the question window
-$ChooseOther = 'Choose another library...'
-$CreateNew = 'Create a new library...'
+# ---------------------------------------------------------------- activity log (window + file)
+function Add-Log([string]$msg) {
+  $Log.Items.Insert(0, ((Get-Date).ToString('HH:mm') + '  ' + $msg))
+  while ($Log.Items.Count -gt 300) { $Log.Items.RemoveAt($Log.Items.Count - 1) }
+  try {
+    if (-not (Test-Path -LiteralPath $SettingsDir)) { New-Item -ItemType Directory -Path $SettingsDir -Force | Out-Null }
+    if ((Test-Path -LiteralPath $LogFile) -and (Get-Item -LiteralPath $LogFile).Length -gt 1MB) {
+      Move-Item -LiteralPath $LogFile -Destination ($LogFile -replace '\.log$', '.old.log') -Force
+    }
+    [IO.File]::AppendAllText($LogFile, (Get-Date).ToString('yyyy-MM-dd HH:mm:ss') + '  ' + $msg + "`r`n", $Utf8NoBom)
+  } catch { }
+}
+$lnkLog.Add_LinkClicked({
+  if (Test-Path -LiteralPath $LogFile) { Start-Process notepad.exe -ArgumentList ('"' + $LogFile + '"') }
+  else { [void][System.Windows.Forms.MessageBox]::Show($Form, 'Nothing has been logged yet.', $AppName) }
+})
 
+# ---------------------------------------------------------------- library list in the main window
+$Script:Filling = $false
+function Fill-LibraryBox {
+  $Script:Filling = $true
+  try {
+    $cboLib.Items.Clear()
+    $recent = @(Get-RecentLibraries)
+    foreach ($p in $recent) { [void]$cboLib.Items.Add((Get-LibraryName $p)) }
+    [void]$cboLib.Items.Add($ChooseOther); [void]$cboLib.Items.Add($CreateNew)
+    $cboLib.SelectedIndex = if ($recent.Count) { 0 } else { -1 }
+    $btnList.Enabled = $recent.Count -gt 0
+    if ($recent.Count) {
+      $n = -1; try { $n = [int](Invoke-Reader 'rsCount' @((Read-TextFile $recent[0]))) } catch { }
+      $count = if ($n -ge 0) { "$n reference" + $(if ($n -eq 1) { '' } else { 's' }) + ' - ' } else { '' }
+      $lblLibInfo.Text = $count + (Split-Path -Parent $recent[0])
+    } else { $lblLibInfo.Text = 'No library yet: choose one, or create a new one.' }
+  } finally { $Script:Filling = $false }
+}
+
+$cboLib.Add_SelectedIndexChanged({
+  if ($Script:Filling) { return }
+  $recent = @(Get-RecentLibraries)
+  $i = $cboLib.SelectedIndex
+  $path = $null
+  if ($i -ge 0 -and $i -lt $recent.Count) { $path = $recent[$i] }
+  elseif ($cboLib.SelectedItem -eq $ChooseOther) { $path = Choose-ExistingLibrary $Form }
+  elseif ($cboLib.SelectedItem -eq $CreateNew) { $path = Create-NewLibrary $Form }
+  if ($path) { Set-RecentLibrary $path }
+  Fill-LibraryBox
+})
+
+$chkAuto.Add_CheckedChanged({
+  $Settings.auto = $chkAuto.Checked; Save-Settings
+  Add-Log $(if ($chkAuto.Checked) { 'New citation files are now added without asking.' } else { 'RefSmith will ask before adding.' })
+})
+$chkPause.Add_CheckedChanged({
+  $miPause.Text = if ($chkPause.Checked) { 'Resume' } else { 'Pause' }
+  $Tray.Text = if ($chkPause.Checked) { 'RefSmith - paused' } else { 'RefSmith - watching for citation files' }
+  if ($chkPause.Checked) { Add-Log 'Paused. New downloads are left alone.' }
+  else { Mark-ExistingAsSeen; Add-Log 'Watching again (files downloaded while paused are left alone).' }
+})
+
+# ---------------------------------------------------------------- the library's references (search, delete)
+function Show-LibraryList {
+  $recent = @(Get-RecentLibraries)
+  if (-not $recent.Count) { return }
+  $path = $recent[0]
+  $d = New-Object System.Windows.Forms.Form
+  $d.Text = 'RefSmith - ' + (Get-LibraryName $path); $d.Font = $Font; $d.AutoScaleMode = 'None'
+  $d.StartPosition = 'CenterParent'; $d.ClientSize = (Sz 760 480); $d.MinimumSize = (Sz 520 320)
+  $d.ShowInTaskbar = $false; $d.MinimizeBox = $false
+  if ($Form.Icon) { $d.Icon = $Form.Icon }
+
+  $d.Controls.Add((New-Label 'Search:' (Pt 12 16) $null))
+  $q = New-Object System.Windows.Forms.TextBox
+  $q.Location = (Pt 64 12); $q.Size = (Sz 360 24); $q.Anchor = 'Top, Left, Right'
+  $d.Controls.Add($q)
+  $cnt = New-Label '' (Pt 436 16) (Sz 312 18)
+  $cnt.ForeColor = $Muted; $cnt.Anchor = 'Top, Right'; $cnt.TextAlign = 'TopRight'
+  $d.Controls.Add($cnt)
+
+  $lv = New-Object System.Windows.Forms.ListView
+  $lv.View = 'Details'; $lv.FullRowSelect = $true; $lv.MultiSelect = $true; $lv.HideSelection = $false
+  $lv.Location = (Pt 12 44); $lv.Size = (Sz 736 386); $lv.Anchor = 'Top, Bottom, Left, Right'
+  [void]$lv.Columns.Add('Year', [int](52 * $Scale))
+  [void]$lv.Columns.Add('First author', [int](130 * $Scale))
+  [void]$lv.Columns.Add('Title', [int](380 * $Scale))
+  [void]$lv.Columns.Add('Journal', [int](150 * $Scale))
+  $d.Controls.Add($lv)
+
+  $del = New-Button 'Delete selected' (Pt 12 442) 120
+  $del.Anchor = 'Bottom, Left'; $del.ForeColor = [System.Drawing.Color]::FromArgb(185, 28, 28); $del.Enabled = $false
+  $d.Controls.Add($del)
+  $close = New-Button 'Close' (Pt 658 442) 90
+  $close.Anchor = 'Bottom, Right'; $close.DialogResult = 'Cancel'
+  $d.Controls.Add($close); $d.CancelButton = $close
+
+  $Script:ListRows = @()
+  $load = {
+    $Script:ListRows = @()
+    try { $Script:ListRows = @(Invoke-Reader 'rsList' @((Read-TextFile $path)) | ConvertFrom-Json) } catch { }
+  }
+  $show = {
+    $needle = $q.Text.Trim().ToLower()
+    $lv.BeginUpdate(); $lv.Items.Clear()
+    $shown = 0
+    foreach ($r in $Script:ListRows) {
+      if ($needle -and -not (($r.title + ' ' + $r.author + ' ' + $r.journal + ' ' + $r.year).ToLower().Contains($needle))) { continue }
+      $it = New-Object System.Windows.Forms.ListViewItem([string]$r.year)
+      [void]$it.SubItems.Add([string]$r.author); [void]$it.SubItems.Add([string]$r.title); [void]$it.SubItems.Add([string]$r.journal)
+      $it.Tag = [string]$r.id
+      [void]$lv.Items.Add($it); $shown++
+    }
+    $lv.EndUpdate()
+    $total = $Script:ListRows.Count
+    $cnt.Text = if ($needle) { "$shown of $total shown" } else { "$total reference" + $(if ($total -eq 1) { '' } else { 's' }) }
+    $del.Enabled = $false
+  }
+  & $load; & $show
+  $q.Add_TextChanged({ & $show })
+  $lv.Add_SelectedIndexChanged({
+    $n = $lv.SelectedItems.Count
+    $del.Enabled = $n -gt 0
+    $del.Text = if ($n -gt 1) { "Delete $n selected" } else { 'Delete selected' }
+  })
+  $doDelete = {
+    $ids = @($lv.SelectedItems | ForEach-Object { [string]$_.Tag })
+    if (-not $ids.Count) { return }
+    $what = if ($ids.Count -eq 1) { '"' + $lv.SelectedItems[0].SubItems[2].Text + '"' } else { "these $($ids.Count) references" }
+    $a = [System.Windows.Forms.MessageBox]::Show($d, "Delete $what from the library `"$(Get-LibraryName $path)`"?`r`n`r`nThis can't be undone. Documents that already cite them keep their copy.", $AppName, 'YesNo', 'Warning', 'Button2')
+    if ($a -ne 'Yes') { return }
+    try {
+      $r = Invoke-Reader 'rsDelete' @((Read-TextFile $path), (ConvertTo-Json -InputObject $ids -Compress)) | ConvertFrom-Json
+      Write-Library $path ([string]$r.library)
+      Add-Log ("Deleted $($r.removed) reference" + $(if ($r.removed -eq 1) { '' } else { 's' }) + ' from "' + (Get-LibraryName $path) + '"')
+      & $load; & $show
+    } catch { [void][System.Windows.Forms.MessageBox]::Show($d, 'Could not delete: ' + $_.Exception.Message, $AppName) }
+  }
+  $del.Add_Click($doDelete)
+  $lv.Add_KeyDown({ param($s, $e) if ($e.KeyCode -eq 'Delete') { & $doDelete } })
+  $d.Add_Shown({ $q.Focus() })
+  [void]$d.ShowDialog($Form)
+  $d.Dispose()
+  Fill-LibraryBox
+}
+$btnList.Add_Click({ Show-LibraryList })
+
+# ---------------------------------------------------------------- the question window
 # Returns the library path to add to, or $null for "Don't add".
 function Ask-Library($fileName, $labels, [int]$count) {
   $d = New-Object System.Windows.Forms.Form
@@ -241,15 +473,11 @@ function Ask-Library($fileName, $labels, [int]$count) {
   $t.Location = (Pt 14 42); $t.Size = (Sz 442 76)
   $d.Controls.Add($t)
 
-  $f = New-Object System.Windows.Forms.Label
-  $f.Text = 'File: ' + $fileName; $f.ForeColor = [System.Drawing.Color]::DimGray
-  $f.Location = (Pt 14 124); $f.Size = (Sz 442 18); $f.AutoEllipsis = $true
+  $f = New-Label ('File: ' + $fileName) (Pt 14 124) (Sz 442 18)
+  $f.ForeColor = [System.Drawing.Color]::DimGray
   $d.Controls.Add($f)
 
-  $l = New-Object System.Windows.Forms.Label
-  $l.Text = 'Library:'; $l.Location = (Pt 14 157); $l.AutoSize = $true
-  $d.Controls.Add($l)
-
+  $d.Controls.Add((New-Label 'Library:' (Pt 14 157) $null))
   $c = New-Object System.Windows.Forms.ComboBox
   $c.DropDownStyle = 'DropDownList'
   $c.Location = (Pt 70 153); $c.Size = (Sz 386 24)
@@ -258,9 +486,8 @@ function Ask-Library($fileName, $labels, [int]$count) {
   [void]$c.Items.Add($ChooseOther); [void]$c.Items.Add($CreateNew)
   $d.Controls.Add($c)
 
-  $where = New-Object System.Windows.Forms.Label
-  $where.ForeColor = [System.Drawing.Color]::DimGray; $where.AutoEllipsis = $true
-  $where.Location = (Pt 70 182); $where.Size = (Sz 386 36)
+  $where = New-Label '' (Pt 70 182) (Sz 386 36)
+  $where.ForeColor = [System.Drawing.Color]::DimGray
   $d.Controls.Add($where)
   $c.Add_SelectedIndexChanged({
     $i = $c.SelectedIndex
@@ -284,33 +511,13 @@ function Ask-Library($fileName, $labels, [int]$count) {
   $ok.Add_Click({
     $i = $c.SelectedIndex
     if ($i -lt $recent.Count) { $Script:Chosen = $recent[$i] }
-    elseif ($c.SelectedItem -eq $ChooseOther) {
-      $o = New-Object System.Windows.Forms.OpenFileDialog
-      $o.Title = 'Choose a citation library'; $o.Filter = 'Citation library (*.json)|*.json'
-      if ($o.ShowDialog($d) -ne 'OK') { return }
-      $txt = Read-TextFile $o.FileName
-      if ([int](Invoke-Reader 'rsCount' @($txt)) -lt 0) {
-        [void][System.Windows.Forms.MessageBox]::Show($d, 'That file is not a citation library. Choose a library file, or create a new library.', $AppName)
-        return
-      }
-      $Script:Chosen = $o.FileName
-    } else {
-      $s = New-Object System.Windows.Forms.SaveFileDialog
-      $s.Title = 'Create a new citation library: choose its folder and name'
-      $s.Filter = 'Citation library (*.json)|*.json'
-      $s.FileName = 'My project - citation library.json'
-      $s.InitialDirectory = [Environment]::GetFolderPath('MyDocuments')
-      $s.OverwritePrompt = $true
-      if ($s.ShowDialog($d) -ne 'OK') { return }
-      $name = Get-LibraryName $s.FileName
-      Write-Library $s.FileName (Invoke-Reader 'rsNewLibrary' @($name))
-      Add-Log ('Created library "' + $name + '" in ' + (Split-Path -Parent $s.FileName))
-      $Script:Chosen = $s.FileName
-    }
+    elseif ($c.SelectedItem -eq $ChooseOther) { $Script:Chosen = Choose-ExistingLibrary $d; if (-not $Script:Chosen) { return } }
+    else { $Script:Chosen = Create-NewLibrary $d; if (-not $Script:Chosen) { return } }
     $d.DialogResult = 'OK'; $d.Close()
   })
   $d.Add_Shown({ $d.Activate(); $d.BringToFront(); $t.SelectionStart = 0; $t.SelectionLength = 0; $d.ActiveControl = $ok })
   [System.Media.SystemSounds]::Asterisk.Play()
+  Show-Notice 'RefSmith: new citation file' ($(if (@($labels).Count) { @($labels)[0] } else { $fileName }))
   [void]$d.ShowDialog($Form)
   $d.Dispose()
   return $Script:Chosen
@@ -328,8 +535,13 @@ function Handle-File([string]$path, [bool]$manual) {
     if ($manual -or $name -match '\.(nbib|ris|bib|enw)$') { Add-Log ("Not a citation file I can read: " + $name) }
     return
   }
-  $lib = Ask-Library $name @($p.labels) ([int]$p.count)
-  if (-not $lib) { Add-Log ("Not added: " + $name); return }
+  $recent = @(Get-RecentLibraries)
+  $asked = $true
+  if ($chkAuto.Checked -and $recent.Count) { $lib = $recent[0]; $asked = $false }
+  else {
+    $lib = Ask-Library $name @($p.labels) ([int]$p.count)
+    if (-not $lib) { Add-Log ("Not added: " + $name); return }
+  }
 
   $libText = Read-TextFile $lib
   $r = Invoke-Reader 'rsAddParsed' @($libText) | ConvertFrom-Json
@@ -337,9 +549,15 @@ function Handle-File([string]$path, [bool]$manual) {
   Set-RecentLibrary $lib
   $libName = Get-LibraryName $lib
   foreach ($x in @($r.labelsAdded)) { Add-Log ('Added to "' + $libName + '": ' + $x) }
-  foreach ($x in @($r.labelsAlready)) { Add-Log ('Already in "' + $libName + '" (details merged): ' + $x) }
+  foreach ($x in @($r.labelsAlready)) { Add-Log ('Already in "' + $libName + '", not added again: ' + $x) }
   try { [void](Move-ToRecords $path $lib); Add-Log ('Moved ' + $name + ' to ' + $RecordsFolderName) }
   catch { Add-Log ('Added, but could not move ' + $name + ': ' + $_.Exception.Message) }
+  Fill-LibraryBox
+  if (-not $asked) {
+    $first = @($r.labelsAdded + $r.labelsAlready)[0]
+    $head = if ([int]$r.added -gt 0) { "Added to `"$libName`"" } else { "Already in `"$libName`"" }
+    Show-Notice ('RefSmith: ' + $head) ([string]$first)
+  }
 }
 
 function Safe-Handle([string]$path, [bool]$manual) {
@@ -376,9 +594,10 @@ $Timer.Add_Tick({
     $Script:ReaderChecked = $true
     $ok = 'failed'; try { $ok = Invoke-Reader 'rsSelfTest' @() } catch { }
     if ($ok -ne 'ok') { Add-Log 'The file reader is not working on this computer. Please tell whoever gave you RefSmith.'; $Timer.Stop(); return }
+    Fill-LibraryBox
     Add-Log 'Ready.'
   }
-  if ($Script:Busy) { return }
+  if ($Script:Busy -or $chkPause.Checked) { return }
   $Script:Busy = $true
   try {
     foreach ($f in Get-CandidateFiles) {
@@ -417,12 +636,18 @@ $lnkFolder.Add_LinkClicked({
 
 $Form.Add_Load({ $Reader.DocumentText = $ReaderPage })
 $Form.Add_Shown({
+  $Tray.Visible = $true
   Mark-ExistingAsSeen
   $rl = @(Get-RecentLibraries)
-  Add-Log ('Started. ' + $(if ($rl.Count) { 'Last library: "' + (Get-LibraryName $rl[0]) + '".' } else { 'You will be asked which library to use.' }))
+  Add-Log ('Started. ' + $(if ($rl.Count) { 'Library: "' + (Get-LibraryName $rl[0]) + '".' } else { 'You will be asked which library to use.' }))
   $Timer.Start()
 })
-$Form.Add_FormClosed({ $Timer.Stop(); try { $Mutex.ReleaseMutex() } catch { } })
+$Form.Add_FormClosed({
+  $Timer.Stop()
+  try { $Tray.Visible = $false; $Tray.Dispose() } catch { }
+  try { $Mutex.ReleaseMutex() } catch { }
+})
 
 try { [void]$Form.ShowDialog() }
 catch { Show-Error ("RefSmith stopped because of a problem:`r`n" + $_.Exception.Message) }
+finally { try { $Tray.Visible = $false; $Tray.Dispose() } catch { } }

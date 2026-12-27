@@ -24,16 +24,6 @@ reference), **In text** (the citation at the cursor, all citations in the docume
 format, journal abbreviations) and **Review** (checks before submitting, convert to plain text, export).
 Styles included: ACS, RSC, APA 7th, Chicago author-date, IEEE, MLA 9th, Vancouver (NLM); any other .csl can be added.
 
-## The web collector (v0.9.14, being tried out)
-
-Open **https://profhsgill.github.io/citation-panel/collector/** in Chrome or Edge (Windows or Mac).
-It does what the Windows and Mac collectors do, in one version for both: it watches the downloads
-folder, asks which library to add each citation file to (or adds it straight away), skips papers
-already in the library, and moves added files into a `Citation records` folder inside Downloads.
-It also lists the library (search, delete) and keeps an activity log.
-Install it as an app from the browser's address bar so it opens in its own window.
-Its files are `docs/collector/`; it uses the panel's own reader (`docs/js/parsers.js`, `docs/js/refsmith-core.js`).
-
 ## Notes
 
 - Publishing a new panel version: change the number in `docs/version.json`. Never change

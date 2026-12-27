@@ -102,6 +102,35 @@
   }
   function rsLastLibrary() { return lastLibrary; }
 
+  // The library's references as short rows for a list, newest first:
+  // -> [{id, year, author, title, journal}] (or [] if the text is not a library)
+  function rsList(libText) {
+    var lib; try { lib = readLibrary(libText); } catch (e) { lib = null; }
+    if (!lib) return "[]";
+    var ids = Object.keys(lib.items);
+    ids.sort(function (a, b) {
+      var ca = str(lib.items[a]._collected), cb = str(lib.items[b]._collected);
+      return ca < cb ? 1 : ca > cb ? -1 : (a < b ? -1 : a > b ? 1 : 0);
+    });
+    return JSON.stringify(ids.map(function (id) {
+      var it = lib.items[id], a = (it.author || [])[0] || (it.editor || [])[0] || {};
+      var who = a.family || a.literal || "";
+      if (who && (it.author || []).length > 1) who += " et al.";
+      return { id: id, year: str((((it.issued || {})["date-parts"] || [[""]])[0] || [""])[0]), author: who,
+        title: str(it.title), journal: str(it["container-title-short"] || it["container-title"] || it.publisher) };
+    }));
+  }
+
+  // Removes references (JSON array of ids) -> {library: new text, removed}
+  function rsDelete(libText, idsJson) {
+    var lib = readLibrary(libText);
+    if (!lib) throw new Error("not a library");
+    var removed = 0;
+    JSON.parse(idsJson).forEach(function (id) { if (lib.items[id]) { delete lib.items[id]; removed++; } });
+    lib.exported = new Date().toISOString();
+    return JSON.stringify({ library: JSON.stringify(lib, null, 1), removed: removed });
+  }
+
   // Quick self-check for the Windows script: "ok" when this engine can run the reader.
   function rsSelfTest() {
     var r = JSON.parse(rsParse("TY  - JOUR\nTI  - A test title for the self check\nPY  - 2020\nER  - \n"));
@@ -115,6 +144,8 @@
   root.rsCount = rsCount;
   root.rsNewLibrary = rsNewLibrary;
   root.rsAdd = rsAdd;
+  root.rsList = rsList;
+  root.rsDelete = rsDelete;
   if (typeof module !== "undefined" && module.exports)
-    module.exports = { rsParse: rsParse, rsAddParsed: rsAddParsed, rsLastLibrary: rsLastLibrary, rsSelfTest: rsSelfTest, rsCount: rsCount, rsNewLibrary: rsNewLibrary, rsAdd: rsAdd };
+    module.exports = { rsParse: rsParse, rsAddParsed: rsAddParsed, rsLastLibrary: rsLastLibrary, rsSelfTest: rsSelfTest, rsCount: rsCount, rsNewLibrary: rsNewLibrary, rsAdd: rsAdd, rsList: rsList, rsDelete: rsDelete };
 })(typeof window !== "undefined" ? window : this);
