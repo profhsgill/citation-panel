@@ -218,3 +218,26 @@ footer { display: flex; gap: 6px; padding: 7px 12px; background: var(--refsmith-
 .abbr-hint[hidden] { display: none; }
 .edit .abbr-hint label { display: flex; align-items: center; gap: 4px; margin: 0; color: var(--refsmith-text); font-size: 11px; font-weight: 400; }
 .edit .abbr-hint input[type=radio] { width: auto; margin: 0; }
+
+/* Search and sort side by side */
+.search-row { display: flex; gap: 6px; }
+.search-row #search { flex: 1; min-width: 0; }
+.search-row #sort { width: auto; flex: none; max-width: 42%; font-size: 11.5px; }
+
+/* Card links (open in the browser), the more menu and notes */
+.ref-item .row { gap: 5px; }
+.ref-item .row > button { padding-left: 8px; padding-right: 8px; }
+.ref-item .row .links { margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.ref-item .row .links:empty { display: none; }
+a.ext { color: var(--refsmith-navy-2); font-size: 11px; font-weight: 600; text-decoration: underline; white-space: nowrap; cursor: pointer; }
+a.ext:hover { color: var(--refsmith-navy); text-decoration-color: var(--refsmith-gold); }
+.ref-item .row > button.more { padding: 6px 6px; letter-spacing: 0; }
+button.more.on { background: var(--refsmith-tab-bar); box-shadow: inset 0 -2px 0 var(--refsmith-gold); }
+.card-menu { margin: 6px 0 0; }
+.badge.cite-go { cursor: pointer; }
+.badge.cite-go:hover { background: var(--refsmith-gold-badge-bg); color: var(--refsmith-gold-badge-text); }
+.ref-note { margin-top: 5px; padding: 3px 7px; border-left: 3px solid var(--refsmith-gold); background: var(--refsmith-surface-subtle);
+  font-size: 11px; font-style: italic; color: var(--refsmith-muted); white-space: pre-line; }
+.note-edit { margin-top: 6px; }
+.note-edit textarea { min-height: 46px; font-size: 11.5px; }
+.note-edit .row { margin-top: 4px; }

@@ -20,7 +20,7 @@
   var S = {
     lib: emptyLibrary(), locale: null, styleCache: {}, selected: {}, open: {}, editing: null,
     cited: {}, citationCount: 0, hasBib: false, query: "", inWord: false, confirmDelete: null,
-    tags: [], order: [], ctx: { kind: "none" }, whereIdx: {}, confirmConvert: false, numeric: true, tab: "library", scrollPos: {}, newRef: null, lookupFailed: {}, notInPubMed: {}
+    tags: [], order: [], ctx: { kind: "none" }, whereIdx: {}, confirmConvert: false, numeric: true, tab: "library", scrollPos: {}, newRef: null, lookupFailed: {}, notInPubMed: {}, sort: loadSort(), more: null, noteEdit: null
   };
 
   function emptyLibrary() {
@@ -467,7 +467,7 @@
       if (unreadable.length) setTimeout(function () { toast("No references found in: " + unreadable.join(", "), 5000); }, 3600);
       render(); save();
       refocus();
-      verifyJournals().then(function () { return fillAbbreviations(res.ids, true); });
+      verifyJournals().then(function () { return fillAbbreviations(res.ids, true); }).then(checkOpenAccess);
     });
   }
 
@@ -510,7 +510,7 @@
       if (failed.length) setTimeout(function () { toast("Not found: " + failed.join(", "), 6000); }, 3600);
       $("idInput").value = "";
       render(); save(); updateStatus();
-      verifyJournals();
+      verifyJournals().then(checkOpenAccess);
       refocus();
     });
   }
@@ -746,10 +746,168 @@
     }).catch(function (e) { showError("Could not convert", e); });
   }
 
+  // ---------------------------------------------------------------- links, notes, copy, refresh, free full text
+  function loadSort() { try { return window.localStorage.getItem("refsmith-sort") || "recent"; } catch (e) { return "recent"; } }
+  function styleLabel() { var sel = $("style"), o = sel && sel.options[sel.selectedIndex]; return o ? o.text : "this style"; }
+  function yearOf(it) { return ((it.issued || {})["date-parts"] || [[""]])[0][0] || ""; }
+  function firstAuthor(it) { var a = (it.author || it.editor || [])[0] || {}; return a.family || a.literal || ""; }
+
+  // Opens a web page in the person's browser (Word's own way when it has one).
+  function openUrl(url) {
+    try {
+      if (S.inWord && Office.context.ui && Office.context.ui.openBrowserWindow) { Office.context.ui.openBrowserWindow(url); return; }
+    } catch (e) { }
+    window.open(url, "_blank", "noopener");
+  }
+  function freeTextUrl(it) {
+    if (it.PMCID) return "https://pmc.ncbi.nlm.nih.gov/articles/" + it.PMCID + "/";
+    return it.cpOA || "";
+  }
+  function searchQuery(it) { return [it.title, firstAuthor(it), yearOf(it)].filter(Boolean).join(" "); }
+  function scholarUrl(it) { return "https://scholar.google.com/scholar?q=" + encodeURIComponent(searchQuery(it)); }
+  function googleUrl(it) { return "https://www.google.com/search?q=" + encodeURIComponent(searchQuery(it)); }
+  function extLink(label, url, tip) {
+    return '<a class="ext" href="#" data-url="' + esc(url) + '" title="' + esc(tip || ("Opens in your browser: " + url)) + '">' + label + " \u2197</a>";
+  }
+  function cardLinks(it) {
+    var out = "";
+    if (it.PMID) out += extLink("PubMed", "https://pubmed.ncbi.nlm.nih.gov/" + it.PMID + "/");
+    if (it.DOI) out += extLink("DOI", "https://doi.org/" + it.DOI, "Opens the article on the publisher\u2019s site (doi.org/" + it.DOI + ")");
+    var free = freeTextUrl(it);
+    if (free) out += extLink("Free", free, it.PMCID ? "Free full text in PubMed Central" : "A free, legal copy (open access)");
+    if (!it.PMID && !it.DOI) out += extLink("Scholar", scholarUrl(it), "Search Google Scholar for this reference") + extLink("Google", googleUrl(it), "Search Google for this reference");
+    return out;
+  }
+  function moreMenu(it) {
+    var src = it.PMID ? "from PubMed" : it.DOI ? "from Crossref" : "";
+    return '<div class="add-menu card-menu">' +
+      '<button data-act="copy">Copy reference<small>in ' + esc(styleLabel()) + "</small></button>" +
+      '<button data-act="note">' + (it.cpNote ? "Edit the note\u2026" : "Add a note\u2026") + "</button>" +
+      (src ? '<button data-act="refresh">Refresh details<small>' + src + "</small></button>" : "") +
+      '<button data-act="scholar">Search Google Scholar \u2197</button>' +
+      '<button data-act="google">Search Google \u2197</button></div>';
+  }
+  function noteBox(it) {
+    return '<div class="note-edit"><textarea data-note placeholder="A note for yourself, for example: key paper for the methods chapter">' + esc(it.cpNote || "") + "</textarea>" +
+      '<div class="row"><button class="primary" data-act="noteSave">Save note</button><button data-act="noteCancel">Cancel</button>' +
+      (it.cpNote ? '<button class="link danger" data-act="noteDelete">Remove note</button>' : "") + "</div></div>";
+  }
+
+  // Jumps to each place a reference is cited, one after another.
+  function goToCited(id) {
+    var tags = tagsCiting(id);
+    if (!tags.length) { toast("Not cited in the document yet."); return; }
+    var i = ((S.whereIdx[id] == null ? -1 : S.whereIdx[id]) + 1) % tags.length;
+    S.whereIdx[id] = i;
+    W.selectCitation(tags[i]).then(W.focusDocument).then(function () {
+      toast((S.numeric && S.cited[id] ? "[" + S.cited[id] + "] " : "") + "cited here: " + (i + 1) + " of " + tags.length + (tags.length > 1 ? ". Click again for the next place." : "."));
+    }, function (e) { showError("Could not go to the citation", e); });
+  }
+
+  function copyText(text) {
+    var fallback = function () {
+      var ta = document.createElement("textarea");
+      ta.value = text; ta.style.position = "fixed"; ta.style.left = "-9999px";
+      document.body.appendChild(ta); ta.select();
+      var ok = false; try { ok = document.execCommand("copy"); } catch (e) { }
+      document.body.removeChild(ta);
+      return ok;
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(text).then(function () { return true; }, fallback);
+    return Promise.resolve(fallback());
+  }
+
+  // The reference as it appears in the bibliography (current style), without its number.
+  function copyReference(id) {
+    var it = S.lib.items[id];
+    return withStyle(function (sx, lx) {
+      var items = {}; items[id] = it;
+      var r = F.render(sx, lx, items, [[id]]);
+      var text = F.runsToText(r.bibliography[0] || r.citations[0] || []).replace(/\s+/g, " ").trim();
+      if (r.numeric) text = text.replace(/^[\[(]?\d+[\])]?\.?\s*/, "");
+      return copyText(text).then(function (ok) {
+        toast(ok ? "Copied (" + styleLabel() + "): " + (text.length > 90 ? text.slice(0, 88) + "\u2026" : text) : "Could not copy. Select the text in the bibliography instead.", 5000);
+      });
+    }).catch(function (e) { showError("Could not copy the reference", e); });
+  }
+
+  // Fetches the record again (PubMed by PMID, else Crossref by DOI) and fills what was missing.
+  function refreshDetails(id) {
+    var it = S.lib.items[id];
+    var get = it.PMID ? fetchPubMed([it.PMID]).then(function (a) { return a[0]; }) : fetchCrossref(it.DOI);
+    setStatus("Refreshing details\u2026");
+    return get.then(function (fresh) {
+      if (!fresh) throw new Error("not found");
+      var filled = P.mergeInto(it, fresh);
+      if (fresh.PMCID && !it.PMCID) { it.PMCID = fresh.PMCID; filled.push("PMCID"); }
+      updateStatus();
+      if (!filled.length) { toast("Already up to date: nothing new " + (it.PMID ? "in PubMed." : "in Crossref.")); return; }
+      save(); render(); refreshIfCited([id]);
+      toast("Updated: " + filled.join(", ").replace(/container-title-short/, "journal abbreviation").replace(/container-title/, "journal").replace(/issued/, "date") + ".");
+    }).catch(function (e) {
+      updateStatus();
+      toast("Could not refresh: " + (it.PMID ? "PubMed" : "Crossref") + " could not be reached or has no record (" + (e && e.message || e) + ").", 6000);
+    });
+  }
+
+  // Free full text: PubMed Central copies come with the record; for other papers with a DOI,
+  // OpenAlex (a free scholarly database) is asked once a month for a legal open-access copy.
+  var oaRunning = false;
+  function checkOpenAccess() {
+    if (oaRunning) return;
+    var month = 30 * 24 * 3600 * 1000, now = Date.now();
+    var todo = Object.keys(S.lib.items).filter(function (id) {
+      var it = S.lib.items[id];
+      return it.DOI && !it.PMCID && !it.cpOA && !(it.cpOAChecked && now - it.cpOAChecked < month);
+    }).slice(0, 40);
+    if (!todo.length) return;
+    oaRunning = true;
+    var found = 0, changed = false, chain = Promise.resolve();
+    todo.forEach(function (id) {
+      chain = chain.then(function () {
+        var it = S.lib.items[id]; if (!it || !it.DOI) return;
+        return fetch("https://api.openalex.org/works/https://doi.org/" + encodeURIComponent(it.DOI).replace(/%2F/g, "/") + "?select=open_access,best_oa_location,ids")
+          .then(function (r) { if (r.status === 404) return null; if (!r.ok) throw new Error("OpenAlex " + r.status); return r.json(); })
+          .then(function (j) {
+            var url = "";
+            if (j) {
+              var loc = j.best_oa_location || {};
+              url = (j.open_access && j.open_access.is_oa && (j.open_access.oa_url || loc.landing_page_url || loc.pdf_url)) || "";
+              var pmc = j.ids && j.ids.pmcid && /PMC\d+/.exec(j.ids.pmcid);
+              if (pmc && !it.PMCID) { it.PMCID = pmc[0]; url = ""; found++; }
+            }
+            if (url) { it.cpOA = url; found++; }
+            it.cpOAChecked = Date.now(); changed = true;
+          }, function () { /* not reachable now: asked again next time */ })
+          .then(function () { return sleep(150); });
+      });
+    });
+    chain.then(function () {
+      oaRunning = false;
+      if (changed) save();
+      if (found) render();
+    });
+  }
+
+  function sortIds(ids) {
+    var by = S.sort, items = S.lib.items;
+    var recent = function (a, b) { return (items[b]._added || 0) - (items[a]._added || 0); };
+    var txt = function (x) { return String(x || "").toLowerCase(); };
+    ids.sort(function (a, b) {
+      var A = items[a], B = items[b], c = 0;
+      if (by === "cited") c = (S.cited[a] || 1e9) - (S.cited[b] || 1e9);
+      else if (by === "author") c = txt(firstAuthor(A)).localeCompare(txt(firstAuthor(B)));
+      else if (by === "year") c = (+yearOf(B) || 0) - (+yearOf(A) || 0);
+      else if (by === "title") c = txt(A.title).localeCompare(txt(B.title));
+      return c || recent(a, b);
+    });
+    return ids;
+  }
+
   // ---------------------------------------------------------------- list
   function matches(it, q) {
     if (!q) return true;
-    var hay = [it.title, it["container-title"], it["container-title-short"], it.DOI, it.PMID,
+    var hay = [it.title, it["container-title"], it["container-title-short"], it.DOI, it.PMID, it.cpNote,
       ((it.issued || {})["date-parts"] || [[""]])[0][0]].concat((it.author || []).map(function (a) {
         return (a.family || "") + " " + (a.given || "") + " " + (a.literal || "");
       })).join(" ").toLowerCase();
@@ -762,11 +920,7 @@
       list.innerHTML = '<div class="empty">No references yet.<br>Add citations from a <b>Library</b>, from <b>Citation files</b> (or drag files here: .ris, .nbib, .bib, .enw, EndNote .xml), by <b>PMID / DOI</b>, or <b>Type in</b> one by hand.</div>';
       updateButtons(); return;
     }
-    ids.sort(function (a, b) {
-      var ca = S.cited[a] || 1e9, cb = S.cited[b] || 1e9;
-      if (ca !== cb) return ca - cb;
-      return (S.lib.items[b]._added || 0) - (S.lib.items[a]._added || 0);
-    });
+    sortIds(ids);
     var html = "", shown = 0;
     ids.forEach(function (id) {
       var it = S.lib.items[id];
@@ -777,10 +931,15 @@
         '<input type="checkbox"' + (sel ? " checked" : "") + ' tabindex="-1">' +
         '<div><div class="ref-title">' + esc(p.title) + "</div>" +
         '<div class="ref-meta">' + esc(p.meta) + "</div>" +
-        '<div class="badges">' + (S.cited[id] ? '<span class="badge" title="Cited in this document">cited' + (S.numeric ? " [" + S.cited[id] + "]" : "") + "</span>" : "") +
+        '<div class="badges">' + (S.cited[id] ? '<span class="badge cite-go" data-act="goto" title="Go to where it is cited in the document">cited' + (S.numeric ? " [" + S.cited[id] + "]" : "") + " \u2193</span>" : "") +
         (JOURNAL_TYPES.test(it.type) && !it["container-title-short"] ? '<span class="badge gold" title="No journal abbreviation yet">no abbreviation</span>' : "") + "</div>" +
+        (it.cpNote && S.noteEdit !== id ? '<div class="ref-note" title="Your note">' + esc(it.cpNote) + "</div>" : "") +
+        (S.noteEdit === id ? noteBox(it) : "") +
         '<div class="row"><button data-act="cite" title="Insert this reference at the cursor">Cite</button>' +
-        '<button data-act="edit">Edit</button></div></div></div>';
+        '<button data-act="edit">Edit</button>' +
+        '<button data-act="more" class="more' + (S.more === id ? " on" : "") + '" title="More: copy, note, refresh, search">\u00B7\u00B7\u00B7</button>' +
+        '<span class="links">' + cardLinks(it) + "</span></div>" +
+        (S.more === id ? moreMenu(it) : "") + "</div></div>";
     });
     if (!shown) html = '<div class="empty">No references match \u201C' + esc(S.query) + "\u201D.</div>";
     list.innerHTML = html;
@@ -1303,7 +1462,16 @@
       var ed = e.target.closest("[data-edit]");
       if (ed) openEditor(ed.getAttribute("data-edit"));
     });
-    document.addEventListener("click", function (e) { if (e.target !== $("mConvert")) resetConvertItem(); });
+    document.addEventListener("click", function (e) {
+      if (e.target !== $("mConvert")) resetConvertItem();
+      if (S.more && !e.target.closest(".card-menu") && !e.target.closest('[data-act="more"]')) { S.more = null; render(); }
+    });
+    $("sort").value = S.sort;
+    $("sort").onchange = function () {
+      S.sort = $("sort").value;
+      try { window.localStorage.setItem("refsmith-sort", S.sort); } catch (e) { }
+      render(); $("sort").blur();
+    };
     $("fSave").onclick = applyFormat;
     $("fCancel").onclick = function () { openFormat(); };
     $("fCiteColor").oninput = function () { $("fCiteAuto").checked = false; };
@@ -1316,13 +1484,32 @@
     // Reference cards: Cite, Edit, or click anywhere else to tick it.
     $("list").onclick = function (e) {
       var refEl = e.target.closest(".ref-item"); if (!refEl) return;
-      var id = refEl.getAttribute("data-id"), act = e.target.getAttribute("data-act");
+      var id = refEl.getAttribute("data-id"), it = S.lib.items[id];
+      var link = e.target.closest("a.ext");
+      if (link) { e.preventDefault(); openUrl(link.getAttribute("data-url")); return; }
+      var actEl = e.target.closest("[data-act]"), act = actEl ? actEl.getAttribute("data-act") : null;
       if (act === "cite") { e.target.blur(); insertCitation([id]); return; }
-      if (act === "edit") { e.target.blur(); openEditor(id); return; }
+      if (act === "edit") { e.target.blur(); S.more = null; openEditor(id); return; }
+      if (act === "goto") { goToCited(id); return; }
+      if (act === "more") { S.more = S.more === id ? null : id; render(); return; }
+      if (act === "copy") { S.more = null; render(); copyReference(id); return; }
+      if (act === "note") { S.more = null; S.noteEdit = id; render(); var ta = $("list").querySelector("textarea[data-note]"); if (ta) { ta.focus(); ta.selectionStart = ta.value.length; } return; }
+      if (act === "refresh") { S.more = null; render(); refreshDetails(id); return; }
+      if (act === "scholar") { S.more = null; render(); openUrl(scholarUrl(it)); return; }
+      if (act === "google") { S.more = null; render(); openUrl(googleUrl(it)); return; }
+      if (act === "noteSave" || act === "noteDelete") {
+        var box = refEl.querySelector("textarea[data-note]"), v = act === "noteSave" && box ? box.value.trim() : "";
+        if (v) it.cpNote = v; else delete it.cpNote;
+        S.noteEdit = null; save(); render();
+        toast(v ? "Note saved." : "Note removed."); return;
+      }
+      if (act === "noteCancel") { S.noteEdit = null; render(); return; }
+      if (e.target.closest(".note-edit, .card-menu")) return;
+      if (S.more) { S.more = null; }
       S.selected[id] = !S.selected[id]; render();
     };
     $("list").ondblclick = function (e) {
-      var r = e.target.closest(".ref-item"); if (!r || e.target.closest("button")) return;
+      var r = e.target.closest(".ref-item"); if (!r || e.target.closest("button, a, .note-edit, .card-menu, .badge")) return;
       insertCitation([r.getAttribute("data-id")]);
     };
 
@@ -1404,7 +1591,7 @@
         try {
           Office.context.document.addHandlerAsync(Office.EventType.DocumentSelectionChanged, onSelectionChanged);
         } catch (e) {}
-        return W.scanCitations(S.lib).then(function (info) { applyScan(info); render(); onSelectionChanged(); });
+        return W.scanCitations(S.lib).then(function (info) { applyScan(info); render(); onSelectionChanged(); checkOpenAccess(); });
       }
     }).catch(function (e) { setStatus("Could not read this document's library: " + e.message, true); });
   }
