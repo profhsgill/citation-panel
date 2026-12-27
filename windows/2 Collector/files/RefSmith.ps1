@@ -26,6 +26,21 @@ try {
 [System.Runtime.InteropServices.DllImport("shell32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] public static extern int SetCurrentProcessExplicitAppUserModelID(string appID);
 '@
 } catch { }
+# A scrolling list that stays where it was scrolled when its window is clicked again
+# (a normal one jumps to the control that has the focus, usually at the top).
+try {
+  Add-Type -ReferencedAssemblies System.Windows.Forms, System.Drawing -TypeDefinition @'
+namespace RefSmith {
+  public class StayList : System.Windows.Forms.FlowLayoutPanel {
+    public bool AllowJump = false;
+    protected override System.Drawing.Point ScrollToControl(System.Windows.Forms.Control c) {
+      if (AllowJump) return base.ScrollToControl(c);
+      return this.DisplayRectangle.Location;
+    }
+  }
+}
+'@
+} catch { }
 # Its own app name, so the taskbar shows RefSmith's icon rather than PowerShell's. Must come before any window.
 try { [void][RefSmith.Native]::SetCurrentProcessExplicitAppUserModelID('RefSmith.Collector') } catch { }
 $HandCursor = [System.Windows.Forms.Cursors]::Default
@@ -1256,6 +1271,7 @@ $OkBg = Rgb 204 251 241; $OkText = Rgb 15 118 110; $Slate = Rgb 226 232 240
 $SemiBold = New-Object System.Drawing.Font('Segoe UI Semibold', 9.4)
 $LinkFont = New-Object System.Drawing.Font('Segoe UI Semibold', 8.25, [System.Drawing.FontStyle]::Underline)
 $Script:FixTarget = $null
+$Script:Tips = New-Object System.Windows.Forms.ToolTip
 
 function New-Link([string]$text) {
   $l = New-Object System.Windows.Forms.Label
@@ -1293,7 +1309,8 @@ function Show-PdfReview($findings, [string]$heading, [string]$subheading) {
   $btnLater = New-Btn 'Save all for later' (Pt 408 10) 136 'normal'; $btnLater.Anchor = 'Top, Right'
   $btnAdd = New-Btn 'Add ticked' (Pt 552 10) 134 'gold'; $btnAdd.Anchor = 'Top, Right'
   foreach ($c in $note, $btnLater, $btnAdd) { $ft.Controls.Add($c) }
-  $flow = New-Object System.Windows.Forms.FlowLayoutPanel
+  $flow = $null; try { $flow = New-Object RefSmith.StayList } catch { }
+  if (-not $flow) { $flow = New-Object System.Windows.Forms.FlowLayoutPanel }
   $flow.Dock = 'Fill'; $flow.FlowDirection = 'TopDown'; $flow.WrapContents = $false; $flow.AutoScroll = $true; $flow.BackColor = $Page
   $flow.Padding = New-Object System.Windows.Forms.Padding([int](14 * $Scale), [int](6 * $Scale), [int](14 * $Scale), [int](10 * $Scale))
   $d.Controls.Add($flow); $d.Controls.Add($hl); $d.Controls.Add($hd); $d.Controls.Add($ft)
@@ -1329,22 +1346,24 @@ function Show-PdfReview($findings, [string]$heading, [string]$subheading) {
     $gh.Controls.Add($pill)
     $gt = New-Label $gd.text (Pt 0 8) $null; $gt.AutoSize = $true; $gt.Font = $Small; $gt.ForeColor = $Muted; $gt.BackColor = $gd.tint
     $gh.Controls.Add($gt); $gt.Left = $pill.Left + $pill.PreferredWidth + [int](8 * $Scale)
+    $fold = New-Link 'Collapse'; $fold.BackColor = $gd.tint; $fold.Anchor = 'Top, Right'; $fold.Tag = $g
+    $gh.Controls.Add($fold); $fold.Location = New-Object System.Drawing.Point(($gh.Width - $fold.PreferredWidth - [int](12 * $Scale)), [int](8 * $Scale))
+    $fold.Add_Click({ $this.Tag.collapsed = -not $this.Tag.collapsed; Set-GroupView $this.Tag })
+    $g.fold = $fold; $g.collapsed = $false; $g.showAll = $false
     $flow.Controls.Add($gh)
     $R.groups[$gd.key] = $g
-    $n = 0
-    foreach ($f in $mine) {
-      $rs = New-ReviewRow $f $gd.key $g
-      $n++
-      if ($gd.key -eq 'ready' -and $n -gt 6) { $rs.row.Visible = $false; $rs.hiddenAtStart = $true }
-    }
-    if ($gd.key -eq 'ready' -and $mine.Count -gt 6) {
+    foreach ($f in $mine) { [void](New-ReviewRow $f $gd.key $g) }
+    # long groups show their first 6 rows, with "show all" / "show fewer"
+    if ($mine.Count -gt 6) {
       $more = New-Object System.Windows.Forms.Panel
       $more.Height = [int](26 * $Scale); $more.Width = (& $R.width); $more.BackColor = [System.Drawing.Color]::White; $more.Margin = New-Object System.Windows.Forms.Padding(0)
       $more.Add_Paint($Script:PaintRowEdge)
-      $ml = New-Link ('and ' + ($mine.Count - 6) + ' more: show all'); $ml.Location = (Pt 32 5); $ml.Tag = @{ g = $g; panel = $more }
-      $ml.Add_Click({ foreach ($r in $this.Tag.g.rows) { $r.row.Visible = $true }; $this.Tag.panel.Visible = $false })
+      $ml = New-Link ''; $ml.Location = (Pt 32 5); $ml.Tag = $g
+      $ml.Add_Click({ $this.Tag.showAll = -not $this.Tag.showAll; Set-GroupView $this.Tag })
       $more.Controls.Add($ml); $flow.Controls.Add($more)
+      $g.more = $more; $g.moreLink = $ml
     }
+    Set-GroupView $g
   }
   $flow.Add_Resize({ $w = & $Script:Review.width; foreach ($c in $this.Controls) { $c.Width = $w } })
 
@@ -1375,6 +1394,25 @@ function Show-PdfReview($findings, [string]$heading, [string]$subheading) {
   [void]$d.ShowDialog($Form)
   $res = $R.result; $d.Dispose(); $Script:Review = $null; $Script:FixTarget = $null
   return $res
+}
+
+# Which rows of a group show: none when collapsed; else the first 6 unless "show all".
+function Set-GroupView($g) {
+  $i = 0; $left = 0
+  foreach ($rs in $g.rows) {
+    if ($rs.f.action -eq 'remove') { $rs.row.Visible = $false; continue }
+    $i++
+    $show = (-not $g.collapsed) -and ($g.showAll -or $i -le 6)
+    if (-not $show -and -not $g.collapsed) { $left++ }
+    if (-not $show -and $Script:FixTarget -eq $rs) { Close-Fix $rs }
+    $rs.row.Visible = $show
+  }
+  if ($g.more) {
+    $g.more.Visible = (-not $g.collapsed) -and $i -gt 6
+    $g.moreLink.Text = $(if ($g.showAll) { 'Show fewer' } else { 'and ' + $left + ' more: show all' })
+  }
+  $g.fold.Text = $(if ($g.collapsed) { 'Expand' } else { 'Collapse' })
+  $g.fold.Left = $g.fold.Parent.Width - $g.fold.PreferredWidth - [int](12 * $Scale)
 }
 
 function Get-ReviewGroup($f) {
@@ -1412,7 +1450,7 @@ function New-ReviewRow($f, [string]$group, $g) {
   $sub = New-Object System.Windows.Forms.FlowLayoutPanel
   $sub.Location = (Pt 32 24); $sub.AutoSize = $true; $sub.WrapContents = $false; $sub.BackColor = [System.Drawing.Color]::White
   $file = New-Object System.Windows.Forms.Label; $file.AutoSize = $true; $file.Font = $Small; $file.ForeColor = $Muted; $file.Margin = New-Object System.Windows.Forms.Padding(0)
-  $file.MaximumSize = New-Object System.Drawing.Size([int](300 * $Scale), 0); $file.AutoEllipsis = $true
+  $file.AutoSize = $false; $file.AutoEllipsis = $true; $file.Height = [int](16 * $Scale)
   $sub.Controls.Add($file); $rs.file = $file
   $open = New-Link 'Open PDF'; $open.Tag = $rs
   $open.Add_Click({ $p = $this.Tag.f.path; if (Test-Path -LiteralPath $p) { try { Start-Process -FilePath $p } catch { [void][System.Windows.Forms.MessageBox]::Show($Script:Review.dialog, 'Could not open it: ' + $_.Exception.Message, $AppName) } } })
@@ -1449,6 +1487,8 @@ function Set-RowText($rs) {
   if ($f.folders -and @($f.folders).Count) { $fileText += '   (' + (@($f.folders) -join ' > ') + ')' }
   if ($rs.group -eq 'skip') { $fileText += '  -  ' + $f.note }
   $rs.file.Text = $fileText
+  $rs.file.Width = [Math]::Min($rs.file.PreferredWidth + [int](2 * $Scale), [int]($rs.row.Width * 0.55))
+  $Script:Tips.SetToolTip($rs.file, $fileText)
   switch ($f.action) {
     'add'    { Set-Chip $rs.chip 'new' $OkBg $OkText }
     'attach' { Set-Chip $rs.chip 'attach to existing' $Slate $Navy }
@@ -1489,7 +1529,10 @@ function Switch-Fix($rs) {
   $rs.fix.Visible = $true; $Script:FixTarget = $rs
   $rs.toggle.Text = 'Close'
   Set-FixLayout $rs
-  $Script:Review.flow.ScrollControlIntoView($rs.row)
+  $fl = $Script:Review.flow
+  try { $fl.AllowJump = $true } catch { }
+  $fl.ScrollControlIntoView($rs.row)
+  try { $fl.AllowJump = $false } catch { }
 }
 function Close-Fix($rs) {
   if ($rs.fix) { $rs.fix.Visible = $false }
@@ -1508,7 +1551,7 @@ function New-FixPanel($rs) {
   $rs.cands = New-Object System.Windows.Forms.Panel; $rs.cands.Location = (Pt 10 0); $rs.cands.Width = [int]($fw - 20 * $Scale); $rs.cands.Anchor = 'Top, Left, Right'; $rs.cands.BackColor = $WarnBg
   $rs.lblSearch = & $mk 'Paste a DOI, PMID, link or title, or type author + year + a few words'
   $rs.search = New-Object System.Windows.Forms.TextBox; $rs.search.Location = (Pt 10 0); $rs.search.Width = [int]($fw - 96 * $Scale); $rs.search.Anchor = 'Top, Left, Right'
-  $rs.btnFind = New-Btn 'Find' (Pt 0 0) 70 'normal'; $rs.btnFind.Height = [int](24 * $Scale); $rs.btnFind.Anchor = 'Top, Right'; $rs.btnFind.Left = [int]($fw - 80 * $Scale); $rs.btnFind.Tag = $rs
+  $rs.btnFind = New-Btn 'Find' (Pt 0 0) 70 'normal'; $rs.btnFind.Height = [int](24 * $Scale); $rs.btnFind.Anchor = 'Top, Right'; $rs.btnFind.Left = [int]($fw - 80 * $Scale); $rs.btnFind.Tag.rs = $rs
   $rs.msg = New-Label '' (Pt 10 0) (Sz ($fw / $Scale - 20) 16); $rs.msg.Font = $Small; $rs.msg.ForeColor = $Muted; $rs.msg.Anchor = 'Top, Left, Right'
   $rs.lblFile = & $mk 'Or use a citation file'
   $rs.drop = New-Object System.Windows.Forms.Label
@@ -1517,14 +1560,14 @@ function New-FixPanel($rs) {
   $rs.drop.BackColor = [System.Drawing.Color]::White; $rs.drop.ForeColor = $Muted; $rs.drop.Font = $Small; $rs.drop.Cursor = $HandCursor; $rs.drop.AllowDrop = $true; $rs.drop.Tag = $rs
   $rs.drop.Add_Paint({ param($s, $e) $pen = New-Object System.Drawing.Pen($Line, [single]($Px * 1.5)); $pen.DashStyle = [System.Drawing.Drawing2D.DashStyle]::Dash
     $e.Graphics.DrawRectangle($pen, [int]$Px, [int]$Px, $s.Width - 2 * $Px, $s.Height - 2 * $Px); $pen.Dispose() })
-  $rs.btnHand = New-Btn 'Type by hand...' (Pt 10 0) 112 'normal'; $rs.btnHand.Height = [int](26 * $Scale); $rs.btnHand.Tag = $rs
-  $rs.btnRemove = New-Btn 'Not a paper: remove' (Pt 128 0) 146 'danger'; $rs.btnRemove.Height = [int](26 * $Scale); $rs.btnRemove.Tag = $rs
-  $rs.btnUse = New-Btn 'Use this' (Pt 0 0) 88 'gold'; $rs.btnUse.Height = [int](26 * $Scale); $rs.btnUse.Anchor = 'Top, Right'; $rs.btnUse.Left = [int]($fw - 98 * $Scale); $rs.btnUse.Tag = $rs
+  $rs.btnHand = New-Btn 'Type by hand...' (Pt 10 0) 112 'normal'; $rs.btnHand.Height = [int](26 * $Scale); $rs.btnHand.Tag.rs = $rs
+  $rs.btnRemove = New-Btn 'Not a paper: remove' (Pt 128 0) 146 'danger'; $rs.btnRemove.Height = [int](26 * $Scale); $rs.btnRemove.Tag.rs = $rs
+  $rs.btnUse = New-Btn 'Use this' (Pt 0 0) 88 'gold'; $rs.btnUse.Height = [int](26 * $Scale); $rs.btnUse.Anchor = 'Top, Right'; $rs.btnUse.Left = [int]($fw - 98 * $Scale); $rs.btnUse.Tag.rs = $rs
   foreach ($c in $rs.lblCands, $rs.cands, $rs.lblSearch, $rs.search, $rs.btnFind, $rs.msg, $rs.lblFile, $rs.drop, $rs.btnHand, $rs.btnRemove, $rs.btnUse) { $p.Controls.Add($c) }
   $rs.fix = $p; $rs.row.Controls.Add($p)
   if ($rs.f.clues -and $rs.f.clues.title -and $rs.group -eq 'need') { $rs.search.Text = [string]$rs.f.clues.title }
 
-  $rs.btnFind.Add_Click({ Find-ForRow $this.Tag })
+  $rs.btnFind.Add_Click({ Find-ForRow $this.Tag.rs })
   $rs.search.Tag = $rs
   $rs.search.Add_KeyDown({ param($s, $e) if ($e.KeyCode -eq 'Return') { $e.SuppressKeyPress = $true; Find-ForRow $s.Tag } })
   $rs.drop.Add_Click({
@@ -1535,7 +1578,7 @@ function New-FixPanel($rs) {
   $rs.drop.Add_DragEnter({ param($s, $e) if ($e.Data.GetDataPresent([System.Windows.Forms.DataFormats]::FileDrop)) { $e.Effect = [System.Windows.Forms.DragDropEffects]::Copy } })
   $rs.drop.Add_DragDrop({ param($s, $e) $files = @($e.Data.GetData([System.Windows.Forms.DataFormats]::FileDrop)); if ($files.Count) { Use-CitationFileForRow $s.Tag ([string]$files[0]) } })
   $rs.btnUse.Add_Click({
-    $rs = $this.Tag; $i = -1
+    $rs = $this.Tag.rs; $i = -1
     for ($k = 0; $k -lt $rs.cands.Controls.Count; $k++) { if ($rs.cands.Controls[$k] -is [System.Windows.Forms.RadioButton] -and $rs.cands.Controls[$k].Checked) { $i = [int]$rs.cands.Controls[$k].Tag } }
     if ($i -lt 0) { Set-FixMessage $rs 'Choose one of the possible papers first, or find it with the search box.' $WarnText; return }
     $c = @($rs.f.candidates)[$i]
@@ -1543,7 +1586,7 @@ function New-FixPanel($rs) {
     Complete-RowFix $rs
   })
   $rs.btnHand.Add_Click({
-    $rs = $this.Tag; $pre = @{}
+    $rs = $this.Tag.rs; $pre = @{}
     if ($rs.f.clues) { $pre['title'] = $rs.f.clues.title; $pre['year'] = $rs.f.clues.year; $pre['DOI'] = $rs.f.clues.doi; $pre['authors'] = $rs.f.clues.author }
     $newId = Show-HandForm 'article-journal' $pre $Script:Review.dialog
     if ($newId) {
@@ -1553,9 +1596,10 @@ function New-FixPanel($rs) {
     }
   })
   $rs.btnRemove.Add_Click({
-    $rs = $this.Tag; Close-Fix $rs
-    $rs.f.action = 'remove'; $rs.row.Visible = $false
+    $rs = $this.Tag.rs; Close-Fix $rs
+    $rs.f.action = 'remove'
     if ($rs.chk) { $rs.chk.Checked = $false }
+    Set-GroupView $rs.g
     Update-ReviewCounts
   })
 }
