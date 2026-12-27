@@ -1,4 +1,4 @@
-﻿﻿# RefSmith for Windows
+﻿# RefSmith for Windows
 # While this window is open, it watches your Downloads folder. When a citation file arrives
 # (.nbib, .ris, .bib, .enw, EndNote .xml, PubMed .txt) it asks which citation library to add it to
 # (or adds it to the current library without asking, if you turn that on), then moves the file
@@ -19,11 +19,23 @@ try {
 
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
+try {
+  Add-Type -Namespace RefSmith -Name Native -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern System.IntPtr LoadCursor(System.IntPtr hInstance, int name);
+[System.Runtime.InteropServices.DllImport("shell32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] public static extern int SetCurrentProcessExplicitAppUserModelID(string appID);
+'@
+} catch { }
+# Its own app name, so the taskbar shows RefSmith's icon rather than PowerShell's. Must come before any window.
+try { [void][RefSmith.Native]::SetCurrentProcessExplicitAppUserModelID('RefSmith.Collector') } catch { }
+$HandCursor = [System.Windows.Forms.Cursors]::Default
+try { $h = [RefSmith.Native]::LoadCursor([IntPtr]::Zero, 32649); if ($h -ne [IntPtr]::Zero) { $HandCursor = New-Object System.Windows.Forms.Cursor($h) } } catch { }
 [System.Windows.Forms.Application]::EnableVisualStyles()
 
 # Window layout is written for 100% scaling; Pt and Sz grow it to the screen's scaling.
 $Scale = 1.0
 try { $g = [System.Drawing.Graphics]::FromHwnd([IntPtr]::Zero); $Scale = $g.DpiX / 96.0; $g.Dispose() } catch { }
+# One pixel in the Word panel's CSS is this many screen pixels (edges and lines use it).
+$Px = [Math]::Max(1, [int][Math]::Round($Scale))
 function Pt([int]$x, [int]$y) { New-Object System.Drawing.Point([int]($x * $Scale), [int]($y * $Scale)) }
 function Sz([int]$w, [int]$h) { New-Object System.Drawing.Size([int]($w * $Scale), [int]($h * $Scale)) }
 
@@ -168,11 +180,7 @@ function New-Label([string]$text, $pt, $size) {
   return $l
 }
 
-function New-Button([string]$text, $pt, [int]$w) {
-  $b = New-Object System.Windows.Forms.Button
-  $b.Text = $text; $b.Location = $pt; $b.Size = (Sz $w 28)
-  return $b
-}
+function New-Button([string]$text, $pt, [int]$w) { New-Btn $text $pt $w 'normal' }
 
 # ---------------------------------------------------------------- choosing or making a library
 # Both return the library's path, or $null if cancelled.
@@ -210,8 +218,9 @@ $CreateNew = 'Create a new library...'
 # Colours and look of the RefSmith panel in Word: navy header with a gold line, white cards.
 function Rgb([int]$r, [int]$g, [int]$b) { [System.Drawing.Color]::FromArgb($r, $g, $b) }
 $Gold = Rgb 229 190 89; $Page = Rgb 244 246 250; $Line = Rgb 215 223 236; $Ink = Rgb 15 23 42
-$Font = New-Object System.Drawing.Font('Segoe UI', 9)
-$Bold = New-Object System.Drawing.Font('Segoe UI', 9, [System.Drawing.FontStyle]::Bold)
+# Sizes from panel.css (px x 0.75 = points): text 12.5px, small text 11px, buttons 11.5px semibold, title 15px bold
+$Font = New-Object System.Drawing.Font('Segoe UI', 9.4)
+$Bold = New-Object System.Drawing.Font('Segoe UI', 9.4, [System.Drawing.FontStyle]::Bold)
 $Small = New-Object System.Drawing.Font('Segoe UI', 8.25)
 $Form = New-Object System.Windows.Forms.Form
 $Form.Text = $AppName
@@ -224,24 +233,72 @@ $IconPath = Join-Path $Here 'refsmith.ico'
 try { $Form.Icon = New-Object System.Drawing.Icon($IconPath, (Sz 32 32)) } catch { }
 $Form.Controls.Add($Reader)
 
-function New-Btn([string]$text, $pt, [int]$w, [bool]$gold) {
+# Buttons drawn like the Word panel's: rounded, semibold, grey shade + gold underline on hover.
+# Kinds: normal, primary (navy, gold text), gold (gold, navy text), danger (pale red).
+$BtnFont = New-Object System.Drawing.Font('Segoe UI Semibold', 8.6)
+$BtnColors = @{
+  normal  = @{ bg = [System.Drawing.Color]::White; hover = (Rgb 242 242 242); down = (Rgb 230 236 245); fg = $Ink; line = $Line }
+  primary = @{ bg = $Navy; hover = (Rgb 29 50 87); down = (Rgb 29 50 87); fg = $Gold; line = $Navy }
+  gold    = @{ bg = $Gold; hover = (Rgb 236 201 111); down = (Rgb 217 173 69); fg = $Navy; line = $Gold }
+  danger  = @{ bg = (Rgb 254 242 242); hover = (Rgb 241 230 230); down = (Rgb 230 236 245); fg = (Rgb 185 28 28); line = (Rgb 254 202 202) }
+}
+function Blend($c, $toward, [double]$t) {
+  [System.Drawing.Color]::FromArgb([int]($c.R + ($toward.R - $c.R) * $t), [int]($c.G + ($toward.G - $c.G) * $t), [int]($c.B + ($toward.B - $c.B) * $t))
+}
+$PaintBtn = {
+  param($s, $e)
+  $st = $s.Tag; $pal = $BtnColors[$st.kind]; $g = $e.Graphics
+  $g.Clear($s.Parent.BackColor)
+  $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+  $bg = if (-not $s.Enabled) { $pal.bg } elseif ($st.down) { $pal.down } elseif ($st.hover) { $pal.hover } else { $pal.bg }
+  $fg = $pal.fg; $ln = $pal.line
+  if (-not $s.Enabled) { $bg = Blend $bg $s.Parent.BackColor 0.55; $fg = Blend $fg $s.Parent.BackColor 0.55; $ln = Blend $ln $s.Parent.BackColor 0.55 }
+  $w = $s.Width; $h = $s.Height
+  $path = Get-RoundPath $w $h (6 * $Scale) ($Px / 2.0)
+  $br = New-Object System.Drawing.SolidBrush($bg); $g.FillPath($br, $path); $br.Dispose()
+  if ($s.Enabled -and $st.hover -and ($st.kind -eq 'normal' -or $st.kind -eq 'danger')) {
+    $g.SetClip($path); $gb = New-Object System.Drawing.SolidBrush($Gold)
+    $g.FillRectangle($gb, 0, $h - 2 * $Px, $w, 2 * $Px); $gb.Dispose(); $g.ResetClip()
+  }
+  $edge = if ($s.Focused -and $s.Enabled -and $st.kind -eq 'normal') { $Gold } else { $ln }
+  $pen = New-Object System.Drawing.Pen($edge, [single]$Px); $g.DrawPath($pen, $path); $pen.Dispose(); $path.Dispose()
+  $flags = [System.Windows.Forms.TextFormatFlags]'HorizontalCenter, VerticalCenter, EndEllipsis, SingleLine'
+  [System.Windows.Forms.TextRenderer]::DrawText($g, $s.Text, $BtnFont, (New-Object System.Drawing.Rectangle(0, 0, $s.Width, $s.Height)), $fg, $flags)
+}
+function New-Btn([string]$text, $pt, [int]$w, [string]$kind) {
+  if (-not $kind) { $kind = 'normal' }
   $b = New-Object System.Windows.Forms.Button
-  $b.Text = $text; $b.Location = $pt; $b.Size = (Sz $w 28)
-  $b.FlatStyle = 'Flat'; $b.FlatAppearance.BorderColor = $Line; $b.Cursor = 'Hand'
-  if ($gold) { $b.BackColor = $Gold; $b.ForeColor = $Navy; $b.FlatAppearance.BorderColor = $Gold; $b.Font = $Bold
-    $b.FlatAppearance.MouseOverBackColor = Rgb 236 201 111; $b.FlatAppearance.MouseDownBackColor = Rgb 217 173 69 }
-  else { $b.BackColor = [System.Drawing.Color]::White; $b.ForeColor = $Ink
-    $b.FlatAppearance.MouseOverBackColor = Rgb 238 241 246; $b.FlatAppearance.MouseDownBackColor = Rgb 226 232 240 }
+  $b.Text = $text; $b.Location = $pt; $b.Size = (Sz $w 30); $b.Cursor = $HandCursor
+  $b.FlatStyle = 'Flat'; $b.FlatAppearance.BorderSize = 0; $b.UseVisualStyleBackColor = $false
+  $b.Tag = @{ kind = $kind; hover = $false; down = $false }
+  $b.Add_Paint($PaintBtn)
+  $b.Add_MouseEnter({ $this.Tag.hover = $true; $this.Invalidate() })
+  $b.Add_MouseLeave({ $this.Tag.hover = $false; $this.Tag.down = $false; $this.Invalidate() })
+  $b.Add_MouseDown({ $this.Tag.down = $true; $this.Invalidate() })
+  $b.Add_MouseUp({ $this.Tag.down = $false; $this.Invalidate() })
+  $b.Add_EnabledChanged({ $this.Invalidate() })
+  $b.Add_GotFocus({ $this.Invalidate() }); $b.Add_LostFocus({ $this.Invalidate() })
   return $b
+}
+function Get-RoundPath([double]$w, [double]$h, [double]$r, [double]$inset) {
+  $p = New-Object System.Drawing.Drawing2D.GraphicsPath; $d = [single](2 * $r)
+  $x0 = [single]$inset; $y0 = [single]$inset; $x1 = [single]($w - $inset); $y1 = [single]($h - $inset)
+  $p.AddArc($x0, $y0, $d, $d, 180, 90); $p.AddArc($x1 - $d, $y0, $d, $d, 270, 90)
+  $p.AddArc($x1 - $d, $y1 - $d, $d, $d, 0, 90); $p.AddArc($x0, $y1 - $d, $d, $d, 90, 90); $p.CloseFigure()
+  return ,$p
 }
 function New-Card([int]$y, [int]$h) {
   $p = New-Object System.Windows.Forms.Panel
   $p.Location = (Pt 12 $y); $p.Size = (Sz 496 $h); $p.BackColor = [System.Drawing.Color]::White
   $p.Anchor = 'Top, Left, Right'
   $p.Add_Paint({ param($s, $e)
-    $pen = New-Object System.Drawing.Pen($Line); $e.Graphics.DrawRectangle($pen, 0, 0, $s.Width - 1, $s.Height - 1); $pen.Dispose()
-    if ($s.Tag -eq 'accent') { $br = New-Object System.Drawing.SolidBrush($Gold); $e.Graphics.FillRectangle($br, 0, 0, [int](3 * $Scale), $s.Height); $br.Dispose() }
+    $g = $e.Graphics; $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+    $edge = Get-RoundPath $s.Width $s.Height (8 * $Scale) ($Px / 2.0)
+    if ($s.Tag -eq 'accent') { $g.SetClip($edge); $br = New-Object System.Drawing.SolidBrush($Gold); $g.FillRectangle($br, 0, 0, [int](3 * $Scale), $s.Height); $br.Dispose(); $g.ResetClip() }
+    $pen = New-Object System.Drawing.Pen($Line, [single]$Px); $g.DrawPath($pen, $edge); $pen.Dispose(); $edge.Dispose()
   })
+  $p.Add_Resize({ $this.Region = New-Object System.Drawing.Region((Get-RoundPath $this.Width $this.Height (8 * $Scale) 0)); $this.Invalidate() })
+  $p.Region = New-Object System.Drawing.Region((Get-RoundPath $p.Width $p.Height (8 * $Scale) 0))
   $Form.Controls.Add($p)
   return $p
 }
@@ -255,25 +312,38 @@ function New-Step([string]$text, $card, [int]$h) {
 # -- header
 $Head = New-Object System.Windows.Forms.Panel
 $Head.Location = (Pt 0 0); $Head.Size = (Sz 520 56); $Head.BackColor = $Navy; $Head.Anchor = 'Top, Left, Right'
+$Navy2 = Rgb 29 50 87
+$Head.Add_Paint({ param($s, $e)
+  if ($s.Width -lt 2 -or $s.Height -lt 2) { return }
+  $gb = New-Object System.Drawing.Drawing2D.LinearGradientBrush($s.ClientRectangle, $Navy, $Navy2, [single]45, $true)
+  $e.Graphics.FillRectangle($gb, $s.ClientRectangle); $gb.Dispose()
+})
+$Head.Add_Resize({ $this.Invalidate() })
 $Form.Controls.Add($Head)
 $GoldLine = New-Object System.Windows.Forms.Panel
 $GoldLine.Location = (Pt 0 56); $GoldLine.Size = (Sz 520 2); $GoldLine.BackColor = $Gold; $GoldLine.Anchor = 'Top, Left, Right'
 $Form.Controls.Add($GoldLine)
 $Logo = New-Object System.Windows.Forms.PictureBox
-$Logo.Location = (Pt 12 10); $Logo.Size = (Sz 36 36); $Logo.SizeMode = 'Zoom'
-try { $Logo.Image = (New-Object System.Drawing.Icon($IconPath, (Sz 48 48))).ToBitmap() } catch { }
+$Logo.Location = (Pt 12 12); $Logo.Size = (Sz 32 32); $Logo.SizeMode = 'Zoom'; $Logo.BackColor = $Navy
+$Logo.Region = New-Object System.Drawing.Region((Get-RoundPath $Logo.Width $Logo.Height (7 * $Scale) 0))
+$Logo.Add_Paint({ param($s, $e)
+  $e.Graphics.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+  $edge = Get-RoundPath $s.Width $s.Height (7 * $Scale) ($Px / 2.0)
+  $pen = New-Object System.Drawing.Pen($Gold, [single]$Px); $e.Graphics.DrawPath($pen, $edge); $pen.Dispose(); $edge.Dispose()
+})
+try { $Logo.Image = [System.Drawing.Image]::FromStream((New-Object System.IO.MemoryStream(,[IO.File]::ReadAllBytes((Join-Path $Here 'refsmith.png'))))) } catch { }
 $Head.Controls.Add($Logo)
-$lblTitle = New-Label 'RefSmith' (Pt 56 9) $null
-$lblTitle.Font = New-Object System.Drawing.Font('Segoe UI', 12, [System.Drawing.FontStyle]::Bold); $lblTitle.ForeColor = [System.Drawing.Color]::White
+$lblTitle = New-Label 'RefSmith' (Pt 53 9) $null
+$lblTitle.Font = New-Object System.Drawing.Font('Segoe UI', 11.25, [System.Drawing.FontStyle]::Bold); $lblTitle.ForeColor = [System.Drawing.Color]::White; $lblTitle.BackColor = [System.Drawing.Color]::Transparent
 $Head.Controls.Add($lblTitle)
-$lblSub = New-Label 'Citation collector' (Pt 57 31) $null
-$lblSub.Font = $Small; $lblSub.ForeColor = Rgb 219 234 254
+$lblSub = New-Label 'Citation collector' (Pt 54 31) $null
+$lblSub.Font = $Small; $lblSub.ForeColor = Rgb 219 234 254; $lblSub.BackColor = [System.Drawing.Color]::Transparent
 $Head.Controls.Add($lblSub)
-$Pill = New-Label 'Monitoring' (Pt 400 17) (Sz 104 22)
-$Pill.TextAlign = 'MiddleCenter'; $Pill.Font = $Bold; $Pill.Anchor = 'Top, Right'; $Pill.AutoEllipsis = $false
+$Pill = New-Label 'Monitoring' (Pt 414 18) (Sz 90 20)
+$Pill.TextAlign = 'MiddleCenter'; $Pill.Font = New-Object System.Drawing.Font('Segoe UI Semibold', 8); $Pill.Anchor = 'Top, Right'; $Pill.AutoEllipsis = $false
 $Head.Controls.Add($Pill)
-function Set-Pill([bool]$paused) {
-  if ($paused) { $Pill.Text = 'Paused'; $Pill.BackColor = Rgb 255 251 235; $Pill.ForeColor = Rgb 180 83 9 }
+function Set-Pill([bool]$isPaused) {
+  if ($isPaused) { $Pill.Text = 'Paused'; $Pill.BackColor = Rgb 255 251 235; $Pill.ForeColor = Rgb 180 83 9 }
   else { $Pill.Text = 'Monitoring'; $Pill.BackColor = Rgb 204 251 241; $Pill.ForeColor = Rgb 15 118 110 }
   $path = New-Object System.Drawing.Drawing2D.GraphicsPath
   $w = $Pill.Width; $h = $Pill.Height; $d = $h
@@ -287,7 +357,7 @@ $Card1 = New-Card 70 92
 $lblFolder = New-Label $WatchFolder (Pt 10 28) (Sz 476 18)
 $lblFolder.Font = $Bold
 $Card1.Controls.Add($lblFolder)
-$btnFolder = New-Btn 'Change folder...' (Pt 10 54) 120 $false
+$btnFolder = New-Btn 'Change folder...' (Pt 10 54) 124 'normal'
 $Card1.Controls.Add($btnFolder)
 
 # -- 2: library
@@ -302,11 +372,11 @@ $Card2.Controls.Add($lblLibInfo)
 $lblNoLib = New-Label 'No library yet. Make one for your project, or open one you already have.' (Pt 10 28) (Sz 476 34)
 $lblNoLib.ForeColor = $Muted; $lblNoLib.AutoEllipsis = $false
 $Card2.Controls.Add($lblNoLib)
-$btnNewLib = New-Btn 'New library...' (Pt 10 68) 112 $true
-$btnOpenLib = New-Btn 'Open library...' (Pt 128 68) 112 $false
-$btnList = New-Btn 'Show references...' (Pt 10 68) 130 $false
-$btnSwitch = New-Btn ('Switch ' + [char]0x25BE) (Pt 146 68) 86 $false
-$btnNewLib2 = New-Btn 'New...' (Pt 238 68) 70 $false
+$btnNewLib = New-Btn 'New library...' (Pt 10 66) 116 'gold'
+$btnOpenLib = New-Btn 'Open library...' (Pt 132 66) 116 'normal'
+$btnList = New-Btn 'Show references...' (Pt 10 66) 140 'gold'
+$btnSwitch = New-Btn ('Switch ' + [char]0x25BE) (Pt 156 66) 90 'normal'
+$btnNewLib2 = New-Btn 'New...' (Pt 252 66) 70 'normal'
 foreach ($b in $btnNewLib, $btnOpenLib, $btnList, $btnSwitch, $btnNewLib2) { $Card2.Controls.Add($b) }
 
 # -- 3: when a file arrives
@@ -323,9 +393,9 @@ if ($Settings.auto) { $rbAuto.Checked = $true } else { $rbAsk.Checked = $true }
 $Card4 = New-Card 364 160
 $Card4.Anchor = 'Top, Bottom, Left, Right'
 [void](New-Step 'Activity' $Card4 16)
-$lnkLog = New-Object System.Windows.Forms.LinkLabel
-$lnkLog.Text = 'Full log'; $lnkLog.AutoSize = $true; $lnkLog.Font = $Small
-$lnkLog.Location = (Pt 440 8); $lnkLog.Anchor = 'Top, Right'; $lnkLog.LinkColor = Rgb 29 50 87
+$lnkLog = New-Object System.Windows.Forms.Label
+$lnkLog.Text = 'Full log'; $lnkLog.AutoSize = $true; $lnkLog.Font = New-Object System.Drawing.Font('Segoe UI', 8.25, [System.Drawing.FontStyle]::Underline)
+$lnkLog.Location = (Pt 440 8); $lnkLog.Anchor = 'Top, Right'; $lnkLog.ForeColor = Rgb 29 50 87; $lnkLog.Cursor = $HandCursor
 $Card4.Controls.Add($lnkLog); $lnkLog.BringToFront()
 $Log = New-Object System.Windows.Forms.ListBox
 $Log.Location = (Pt 10 28); $Log.Size = (Sz 476 124); $Log.BorderStyle = 'None'
@@ -339,10 +409,12 @@ $Foot.Add_Paint({ param($s, $e) $pen = New-Object System.Drawing.Pen($Line); $e.
 $Status = New-Object System.Windows.Forms.Label
 $Status.Dock = 'Bottom'; $Status.Height = [int](24 * $Scale); $Status.BackColor = $Navy; $Status.ForeColor = Rgb 248 250 252
 $Status.Font = $Small; $Status.TextAlign = 'MiddleLeft'; $Status.Padding = New-Object System.Windows.Forms.Padding([int](12 * $Scale), 0, 0, 0)
-$Form.Controls.Add($Foot); $Form.Controls.Add($Status)
-$btnAddFiles = New-Btn 'Add existing files...' (Pt 12 9) 140 $false
-$btnPause = New-Btn 'Pause' (Pt 158 9) 80 $false
-$btnClose = New-Btn 'Close' (Pt 418 9) 90 $false
+$StatusLine = New-Object System.Windows.Forms.Panel
+$StatusLine.Dock = 'Bottom'; $StatusLine.Height = $Px; $StatusLine.BackColor = $Gold
+$Form.Controls.Add($Foot); $Form.Controls.Add($StatusLine); $Form.Controls.Add($Status)
+$btnAddFiles = New-Btn 'Add existing files...' (Pt 12 8) 150 'normal'
+$btnPause = New-Btn 'Pause' (Pt 168 8) 80 'normal'
+$btnClose = New-Btn 'Close' (Pt 418 8) 90 'normal'
 $btnClose.Anchor = 'Top, Right'
 $btnClose.Add_Click({ $Form.Close() })
 foreach ($b in $btnAddFiles, $btnPause, $btnClose) { $Foot.Controls.Add($b) }
@@ -354,7 +426,16 @@ $tip.SetToolTip($btnSwitch, 'Collect into another library')
 
 # -- icon next to the clock: shows notices, and brings the window back
 $Tray = New-Object System.Windows.Forms.NotifyIcon
-try { $Tray.Icon = New-Object System.Drawing.Icon($IconPath, [System.Windows.Forms.SystemInformation]::SmallIconSize) } catch { $Tray.Icon = [System.Drawing.SystemIcons]::Application }
+$Tray.Icon = [System.Drawing.SystemIcons]::Application
+try {
+  $src = [System.Drawing.Image]::FromStream((New-Object System.IO.MemoryStream(,[IO.File]::ReadAllBytes((Join-Path $Here 'refsmith.png')))))
+  $n = [Math]::Max(16, [int](16 * $Scale))
+  $bmp = New-Object System.Drawing.Bitmap($n, $n)
+  $gx = [System.Drawing.Graphics]::FromImage($bmp)
+  $gx.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+  $gx.DrawImage($src, 0, 0, $n, $n); $gx.Dispose(); $src.Dispose()
+  $Tray.Icon = [System.Drawing.Icon]::FromHandle($bmp.GetHicon())
+} catch { }
 $Tray.Text = 'RefSmith - monitoring for citation files'
 $TrayMenu = New-Object System.Windows.Forms.ContextMenuStrip
 $miShow = $TrayMenu.Items.Add('Show RefSmith')
@@ -388,7 +469,7 @@ function Add-Log([string]$msg) {
     [IO.File]::AppendAllText($LogFile, (Get-Date).ToString('yyyy-MM-dd HH:mm:ss') + '  ' + $msg + "`r`n", $Utf8NoBom)
   } catch { }
 }
-$lnkLog.Add_LinkClicked({
+$lnkLog.Add_Click({
   if (Test-Path -LiteralPath $LogFile) { Start-Process notepad.exe -ArgumentList ('"' + $LogFile + '"') }
   else { [void][System.Windows.Forms.MessageBox]::Show($Form, 'Nothing has been logged yet.', $AppName) }
 })
@@ -432,7 +513,7 @@ $btnSwitch.Add_Click({
   for ($i = 0; $i -lt $recent.Count; $i++) {
     $mi = $m.Items.Add((Get-LibraryName $recent[$i]))
     $mi.Tag = $recent[$i]; $mi.ToolTipText = Split-Path -Parent $recent[$i]
-    if ($i -eq 0) { $mi.Checked = $true }
+    if ($i -eq 0) { $mi.Font = $Bold; $mi.Text += '  (in use)' }   # bold, not a tick: the tick is drawn tiny on scaled screens
     $mi.Add_Click({ param($s, $e) if ($s.Tag -ne @(Get-RecentLibraries)[0]) { Add-Log ('Library: "' + (Get-LibraryName $s.Tag) + '"') }; Use-Library ([string]$s.Tag) })
   }
   [void]$m.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
@@ -468,7 +549,7 @@ function Show-LibraryList {
   $d = New-Object System.Windows.Forms.Form
   $d.Text = 'RefSmith - ' + (Get-LibraryName $path); $d.Font = $Font; $d.AutoScaleMode = 'None'
   $d.StartPosition = 'CenterParent'; $d.ClientSize = (Sz 760 480); $d.MinimumSize = (Sz 520 320)
-  $d.ShowInTaskbar = $false; $d.MinimizeBox = $false
+  $d.ShowInTaskbar = $false; $d.MinimizeBox = $false; $d.BackColor = $Page
   if ($Form.Icon) { $d.Icon = $Form.Icon }
 
   $d.Controls.Add((New-Label 'Search:' (Pt 12 16) $null))
@@ -488,17 +569,17 @@ function Show-LibraryList {
   [void]$lv.Columns.Add('Journal', [int](150 * $Scale))
   $d.Controls.Add($lv)
 
-  $del = New-Button 'Delete selected' (Pt 12 442) 120
-  $del.Anchor = 'Bottom, Left'; $del.ForeColor = [System.Drawing.Color]::FromArgb(185, 28, 28); $del.Enabled = $false
+  $del = New-Btn 'Delete selected' (Pt 12 440) 130 'danger'
+  $del.Anchor = 'Bottom, Left'; $del.Enabled = $false
   $d.Controls.Add($del)
-  $close = New-Button 'Close' (Pt 658 442) 90
+  $close = New-Button 'Close' (Pt 658 440) 90
   $close.Anchor = 'Bottom, Right'; $close.DialogResult = 'Cancel'
   $d.Controls.Add($close); $d.CancelButton = $close
 
   $Script:ListRows = @()
   $load = {
     $Script:ListRows = @()
-    try { $Script:ListRows = @(Invoke-Reader 'rsList' @((Read-TextFile $path)) | ConvertFrom-Json) } catch { }
+    try { $rows = ConvertFrom-Json (Invoke-Reader 'rsList' @((Read-TextFile $path))); if ($rows) { $Script:ListRows = @($rows) } } catch { }   # not piped: piping keeps the whole list as one item
   }
   $show = {
     $needle = $q.Text.Trim().ToLower()
@@ -530,7 +611,8 @@ function Show-LibraryList {
     $a = [System.Windows.Forms.MessageBox]::Show($d, "Delete $what from the library `"$(Get-LibraryName $path)`"?`r`n`r`nThis can't be undone. Documents that already cite them keep their copy.", $AppName, 'YesNo', 'Warning', 'Button2')
     if ($a -ne 'Yes') { return }
     try {
-      $r = Invoke-Reader 'rsDelete' @((Read-TextFile $path), (ConvertTo-Json -InputObject $ids -Compress)) | ConvertFrom-Json
+      $r = ConvertFrom-Json (Invoke-Reader 'rsDelete' @((Read-TextFile $path), ($ids -join "`n")))
+      if ($r.error) { throw [string]$r.error }
       Write-Library $path ([string]$r.library)
       Add-Log ("Deleted $($r.removed) reference" + $(if ($r.removed -eq 1) { '' } else { 's' }) + ' from "' + (Get-LibraryName $path) + '"')
       & $load; & $show
@@ -552,7 +634,7 @@ function Ask-Library($fileName, $labels, [int]$count) {
   $d.Text = $AppName; $d.Font = $Font; $d.AutoScaleMode = 'None'
   $d.FormBorderStyle = 'FixedDialog'; $d.MaximizeBox = $false; $d.MinimizeBox = $false
   $d.StartPosition = 'CenterScreen'; $d.TopMost = $true; $d.ShowInTaskbar = $true
-  $d.ClientSize = (Sz 470 272)
+  $d.ClientSize = (Sz 470 272); $d.BackColor = $Page
   if ($Form.Icon) { $d.Icon = $Form.Icon }
 
   $q = New-Object System.Windows.Forms.Label
@@ -594,14 +676,11 @@ function Ask-Library($fileName, $labels, [int]$count) {
   })
   $c.SelectedIndex = if ($recent.Count) { 0 } else { $c.Items.Count - 1 }
 
-  $ok = New-Object System.Windows.Forms.Button
-  $ok.Text = 'Add'; $ok.Size = (Sz 90 30)
-  $ok.Location = (Pt 270 228)
+  $ok = New-Btn 'Add' (Pt 270 228) 90 'gold'
   $d.Controls.Add($ok); $d.AcceptButton = $ok
 
-  $no = New-Object System.Windows.Forms.Button
-  $no.Text = "Don't add"; $no.Size = (Sz 90 30)
-  $no.Location = (Pt 366 228); $no.DialogResult = 'Cancel'
+  $no = New-Btn "Don't add" (Pt 366 228) 90 'normal'
+  $no.DialogResult = 'Cancel'
   $d.Controls.Add($no); $d.CancelButton = $no
 
   $Script:Chosen = $null
@@ -652,8 +731,8 @@ function Handle-File([string]$path, [bool]$manual) {
   Fill-LibraryBox
   if (-not $asked) {
     $first = @($r.labelsAdded + $r.labelsAlready)[0]
-    $head = if ([int]$r.added -gt 0) { "Added to `"$libName`"" } else { "Already in `"$libName`"" }
-    Show-Notice ('RefSmith: ' + $head) ([string]$first)
+    $noticeTitle = if ([int]$r.added -gt 0) { "Added to `"$libName`"" } else { "Already in `"$libName`"" }
+    Show-Notice ('RefSmith: ' + $noticeTitle) ([string]$first)
   }
 }
 

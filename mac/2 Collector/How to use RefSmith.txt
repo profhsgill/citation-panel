@@ -24,13 +24,14 @@ START AND STOP
 --------------
 Start: double-click "Start RefSmith.command", or open RefSmith from
 Applications, Launchpad or Spotlight (Cmd+Space, type RefSmith).
-Its icon appears in the Dock.
-A message confirms which folder it watches (normally Downloads).
+Its icon appears in the Dock, and the RefSmith menu opens (see below).
+While RefSmith is open, it monitors your Downloads folder.
 
 The first time, the Mac asks whether RefSmith may use your Downloads folder
 and send notifications: click Allow for both.
 
-Stop: right-click RefSmith in the Dock > Quit. Nothing keeps running after that.
+Stop: choose "Quit RefSmith" in the menu, or right-click RefSmith in the Dock > Quit.
+Nothing keeps running after that.
 Tip: right-click its Dock icon > Options > Keep in Dock, to start it from there.
 
 
@@ -53,8 +54,35 @@ If a paper is already in the library (same DOI, PubMed ID, or same title and
 year), it is not added twice; any missing details are filled in.
 
 Files that were in Downloads before you started are left alone. To add them,
-click the RefSmith icon in the Dock and choose "Add files...".
+click the RefSmith icon in the Dock and choose "Add existing files...".
 If your browser saves downloads somewhere else, choose "Change folder..." there.
+
+
+THE REFSMITH MENU
+-----------------
+Click the RefSmith icon in the Dock. The menu shows:
+  1  the folder it monitors (normally Downloads)
+  2  the library it collects into, and how many references it holds
+  3  what happens when a citation file arrives
+and lets you choose:
+  Change folder...            monitor another folder
+  Show references...          list the library's references; search; select
+                              references (Cmd-click for several) and click
+                              Delete to remove them
+  Switch library...           collect into another library
+  New library...              make a new library for a project
+  Add new files to ... without asking
+                              skip the question: each new file goes straight
+                              into the library (a notification says what was
+                              added). "Ask me which library, from now on"
+                              switches back.
+  Pause / Resume monitoring   files downloaded while paused are left alone
+  Add existing files...       citation files already on your computer
+  Open the full activity log  everything RefSmith did (useful if something
+                              went wrong)
+  Quit RefSmith
+Click Close to put the menu away. Files downloaded while the menu is open are
+picked up as soon as you close it.
 
 
 IN WORD

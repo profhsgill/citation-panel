@@ -121,14 +121,25 @@
     }));
   }
 
-  // Removes references (JSON array of ids) -> {library: new text, removed}
-  function rsDelete(libText, idsJson) {
-    var lib = readLibrary(libText);
-    if (!lib) throw new Error("not a library");
-    var removed = 0;
-    JSON.parse(idsJson).forEach(function (id) { if (lib.items[id]) { delete lib.items[id]; removed++; } });
-    lib.exported = new Date().toISOString();
-    return JSON.stringify({ library: JSON.stringify(lib, null, 1), removed: removed });
+  // Removes references -> {library: new text, removed} or {error: reason}.
+  // ids: one per line (or a JSON array of ids).
+  function rsDelete(libText, idsText) {
+    try {
+      var lib = readLibrary(libText);
+      if (!lib) return JSON.stringify({ error: "this is not a citation library" });
+      var t = str(idsText), ids;
+      if (t.charAt(0) === "[") ids = JSON.parse(t);
+      else ids = t.split(/[\r\n,]+/);
+      var removed = 0;
+      for (var i = 0; i < ids.length; i++) {
+        var id = str(ids[i]).replace(/^\s+|\s+$/g, "");
+        if (id && lib.items.hasOwnProperty(id)) { delete lib.items[id]; removed++; }
+      }
+      lib.exported = new Date().toISOString();
+      return JSON.stringify({ library: JSON.stringify(lib, null, 1), removed: removed });
+    } catch (e) {
+      return JSON.stringify({ error: (e && (e.message || e.description)) || String(e) });
+    }
   }
 
   // Quick self-check for the Windows script: "ok" when this engine can run the reader.
