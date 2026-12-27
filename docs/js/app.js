@@ -791,8 +791,6 @@
     if (it.DOI) out += libraryUrl(it)
       ? extLink("Library", libraryUrl(it), "Opens the article through your library\u2019s login (DOI " + it.DOI + ")")
       : extLink("DOI", "https://doi.org/" + it.DOI, "Opens the article on the publisher\u2019s site (doi.org/" + it.DOI + ")");
-    var free = freeTextUrl(it);
-    if (free) out += extLink("Free", free, it.PMCID ? "Free full text in PubMed Central" : "A free, legal copy (open access)");
     if (!it.PMID && !it.DOI) out += extLink("Scholar", scholarUrl(it), "Search Google Scholar for this reference") + extLink("Google", googleUrl(it), "Search Google for this reference");
     return out;
   }
@@ -802,6 +800,7 @@
       '<button data-act="copy">Copy reference<small>in ' + esc(styleLabel()) + "</small></button>" +
       '<button data-act="note">' + (it.cpNote ? "Edit the note\u2026" : "Add a note\u2026") + "</button>" +
       (src ? '<button data-act="refresh">Refresh details<small>' + src + "</small></button>" : "") +
+      (freeTextUrl(it) ? '<button data-act="free">Free full text \u2197<small>' + (it.PMCID ? "PubMed Central" : "open access") + "</small></button>" : "") +
       (libraryUrl(it) ? '<button data-act="publisher">Open at the publisher \u2197<small>no library login</small></button>' : "") +
       '<button data-act="scholar">Search Google Scholar \u2197</button>' +
       '<button data-act="google">Search Google \u2197</button></div>';
@@ -1525,6 +1524,7 @@
       if (act === "refresh") { S.more = null; render(); refreshDetails(id); return; }
       if (act === "scholar") { S.more = null; render(); openUrl(scholarUrl(it)); return; }
       if (act === "google") { S.more = null; render(); openUrl(googleUrl(it)); return; }
+      if (act === "free") { S.more = null; render(); openUrl(freeTextUrl(it)); return; }
       if (act === "publisher") { S.more = null; render(); openUrl("https://doi.org/" + it.DOI); return; }
       if (act === "noteSave" || act === "noteDelete") {
         var box = refEl.querySelector("textarea[data-note]"), v = act === "noteSave" && box ? box.value.trim() : "";
