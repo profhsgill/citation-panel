@@ -635,6 +635,12 @@ $Drop.Add_Paint({ param($s, $e)
   $e.Graphics.DrawRectangle($pen, [int]($Px / 2), [int]($Px / 2), $s.Width - $Px, $s.Height - $Px); $pen.Dispose()
 })
 foreach ($c in $btnAddPdf, $chkKeepPdf, $Drop) { $Card4.Controls.Add($c) }
+$WaitBox = New-Object System.Windows.Forms.Panel
+$WaitBox.Location = (Pt 10 94); $WaitBox.Size = (Sz 516 30); $WaitBox.BackColor = Rgb 255 251 235; $WaitBox.Anchor = 'Top, Left, Right'; $WaitBox.Visible = $false
+$WaitBox.Add_Paint({ param($s, $e) $pen = New-Object System.Drawing.Pen((Rgb 253 230 138), [single]$Px); $e.Graphics.DrawRectangle($pen, 0, 0, $s.Width - $Px, $s.Height - $Px); $pen.Dispose() })
+$lblWait = New-Label '' (Pt 10 6) (Sz 380 18); $lblWait.Font = $Bold; $lblWait.ForeColor = Rgb 120 53 15; $lblWait.BackColor = Rgb 255 251 235
+$btnCheck = New-Btn 'Check now...' (Pt 406 3) 104 'gold'; $btnCheck.Height = [int](24 * $Scale); $btnCheck.Anchor = 'Top, Right'
+$WaitBox.Controls.Add($lblWait); $WaitBox.Controls.Add($btnCheck); $Card4.Controls.Add($WaitBox)
 
 # -- activity
 $Card5 = New-Card 462 100
@@ -669,6 +675,7 @@ $tip.SetToolTip($btnAddCite, 'Add citation files (.ris, .nbib, .bib, .enw, EndNo
 $tip.SetToolTip($btnHand, 'Type in a journal article, book, book chapter, web page, report or other reference')
 $tip.SetToolTip($btnById, 'Fetch references from PubMed (PMID) or Crossref (DOI)')
 $tip.SetToolTip($btnAddPdf, 'Find the reference for PDFs from the DOI or title inside them')
+$tip.SetToolTip($btnCheck, 'PDFs whose paper was not certain, kept so you can check them now or later')
 $tip.SetToolTip($chkKeepPdf, 'Keep a copy of each PDF in a folder named Papers, next to the library')
 $tip.SetToolTip($chkPdfWatch, 'When a PDF of a paper is downloaded, find its reference too (other PDFs are left alone)')
 $tip.SetToolTip($btnPause, 'Stop noticing new downloads for now')
@@ -700,11 +707,13 @@ function Show-Main {
   $Form.Activate(); $Form.BringToFront()
 }
 $Tray.Add_MouseDoubleClick({ Show-Main })
-$Tray.Add_BalloonTipClicked({ Show-Main })
+$Script:BalloonAction = $null
+$Tray.Add_BalloonTipClicked({ Show-Main; if ($Script:BalloonAction -eq 'check') { $Script:BalloonAction = $null; if (-not $Script:Busy) { Show-Waiting } } })
 $miShow.Add_Click({ Show-Main })
 $miClose.Add_Click({ $Form.Close() })
 
 function Show-Notice([string]$title, [string]$msg) {
+  $Script:BalloonAction = $null
   try { $Tray.ShowBalloonTip(5000, $title, $msg, [System.Windows.Forms.ToolTipIcon]::Info) } catch { }
 }
 
@@ -735,6 +744,11 @@ function Update-Status {
     elseif ($rbAuto.Checked) { "Monitoring $folder  -  adds to " + (Get-LibraryName $recent[0]) }
     else { "Monitoring $folder  -  asks before adding" }
   $Tray.Text = if ($Script:Paused) { 'RefSmith - paused' } else { 'RefSmith - monitoring for citation files' }
+  if ($Script:WaitingCount) {
+    $more = (Get-Plural $Script:WaitingCount 'PDF') + ' to check'
+    $Status.Text += '  -  ' + $more
+    $Tray.Text = ('RefSmith - ' + $(if ($Script:Paused) { 'paused' } else { 'monitoring' }) + ' - ' + $more)
+  }
 }
 
 function Fill-LibraryBox {
@@ -757,6 +771,7 @@ function Fill-LibraryBox {
     $lblLibInfo.Text = $info -join '  -  '
     $tip.SetToolTip($lblLibInfo, $recent[0])
   }
+  Update-Waiting
   Update-Status
 }
 
@@ -1178,93 +1193,474 @@ function Add-FoldersToReference([string]$lib, [string]$id, $folders) {
   Write-Library $lib (Invoke-Reader 'rsAddFolders' @((Read-TextFile $lib), $id, $json))
 }
 
-function Get-FindingText($f) {
-  switch ($f.action) {
-    'attach' { return 'Attach to its reference' }
-    'add'    { return 'Add as a new reference' }
-    'haspdf' { return $(if ($f.note -like 'another PDF*') { 'Skip: ' + $f.note } else { 'Skip: it already has a PDF (tick to replace)' }) }
-    'dupe'   { return 'Skip: ' + $f.note }
-    'choose' { return 'Choose the paper (double-click)' }
-    default  { return 'Not found: double-click to choose or type it in' }
-  }
+# ---- PDFs waiting to be checked ("To check")
+# Kept next to the library: "<library> - PDFs to check.json", with a copy of each PDF in Papers\To check
+# (so it still works if the original is deleted from Downloads). What was read is kept, so nothing is read again.
+$ToCheckFolderName = 'To check'
+function Get-ToCheckPath([string]$lib) { Join-Path (Split-Path -Parent $lib) ((Get-LibraryName $lib) + ' - PDFs to check.json') }
+function Get-ToCheck([string]$lib) {
+  $out = @()
+  if (-not $lib) { return }
+  $p = Get-ToCheckPath $lib
+  if (-not (Test-Path -LiteralPath $p)) { return }
+  try { $a = ConvertFrom-Json (Read-TextFile $p); foreach ($e in $a) { if ($e -and $e.hash) { $out += $e } } } catch { Add-Log ('Could not read the list of PDFs to check: ' + $_.Exception.Message) }
+  return $out
 }
-
-# Which paper is it? Lets the person pick from Crossref's suggestions, or type it in.
-function Show-PdfChoose($f, $owner) {
-  if (-not $owner) { $owner = $Form }
-  $d = New-Dialog 'RefSmith - which paper is this PDF?' 600 300
-  $from = @(); if ($f.clues) { if ($f.clues.title) { $from += '"' + $f.clues.title + '"' }; if ($f.clues.year) { $from += $f.clues.year }; if ($f.clues.doi) { $from += 'DOI ' + $f.clues.doi } }
-  $l = New-Label ($f.name + $(if ($from.Count) { '  -  found inside: ' + ($from -join ', ') } else { '  -  ' + $f.note })) (Pt 14 12) (Sz 572 36)
-  $l.AutoEllipsis = $false; $d.Controls.Add($l)
-  $lb = New-Object System.Windows.Forms.ListBox
-  $lb.Location = (Pt 14 52); $lb.Size = (Sz 572 190); $lb.IntegralHeight = $false; $lb.HorizontalScrollbar = $true
-  foreach ($c in @($f.candidates)) { [void]$lb.Items.Add($c.label) }
-  if ($lb.Items.Count) { $lb.SelectedIndex = 0 } else { [void]$lb.Items.Add('(Crossref suggested nothing)'); $lb.Enabled = $false }
-  $d.Controls.Add($lb)
-  $use = New-Btn 'Use this' (Pt 290 254) 90 'gold'
-  $type = New-Btn 'Type it in...' (Pt 386 254) 104 'normal'
-  $skip = New-Btn 'Skip' (Pt 496 254) 90 'normal'; $skip.DialogResult = 'Cancel'
-  foreach ($b in $use, $type, $skip) { $d.Controls.Add($b) }
-  $d.CancelButton = $skip; $use.Enabled = $lb.Enabled
-  $Script:Chose = $false
-  $use.Add_Click({
-    $c = @($f.candidates)[$lb.SelectedIndex]
-    $f.action = 'add'; $f.itemJson = [string]$c.itemJson; $f.label = [string]$c.label
-    $Script:Chose = $true; $d.Close()
-  })
-  $lb.Add_DoubleClick({ if ($use.Enabled) { $use.PerformClick() } })
-  $type.Add_Click({
-    $pre = @{}
-    if ($f.clues) { $pre['title'] = $f.clues.title; $pre['year'] = $f.clues.year; $pre['DOI'] = $f.clues.doi; $pre['authors'] = $f.clues.author }
-    $d.Hide()
-    $newId = Show-HandForm 'article-journal' $pre $owner
-    if ($newId) {
-      $f.action = 'attach'; $f.id = $newId
-      $f.label = [string](ConvertFrom-Json (Invoke-Reader 'rsItemInfo' @((Read-TextFile (Get-CurrentLibrary)), $newId))).label
-      $Script:Chose = $true
+function Save-ToCheckList([string]$lib, $entries) {
+  $p = Get-ToCheckPath $lib
+  $entries = @($entries | Where-Object { $_ })
+  if (-not $entries.Count) { if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force }; return }
+  [IO.File]::WriteAllText($p, (ConvertTo-Json -InputObject $entries -Depth 8), $Utf8NoBom)
+}
+# A finding from a saved entry (the PDF is the copy in Papers\To check).
+function ConvertFrom-ToCheckEntry($e, [string]$lib) {
+  $path = Join-Path (Split-Path -Parent $lib) (([string]$e.file) -replace '/', [IO.Path]::DirectorySeparatorChar)
+  $cands = @(); foreach ($c in @($e.candidates)) { if ($c -and $c.itemJson) { $cands += [pscustomobject]@{ label = [string]$c.label; itemJson = [string]$c.itemJson; score = [double]$c.score } } }
+  $f = [pscustomobject]@{ path = $path; name = [string]$e.name; hash = [string]$e.hash; action = [string]$e.action; id = [string]$e.id; itemJson = [string]$e.itemJson
+    label = [string]$e.label; candidates = $cands; clues = $null; cluesJson = $(if ($e.cluesJson) { [string]$e.cluesJson } else { '{}' }); note = [string]$e.note
+    folders = @(@($e.folders) | Where-Object { $_ } | ForEach-Object { [string]$_ }); waiting = [string]$e.file }
+  try { $f.clues = ConvertFrom-Json $f.cluesJson } catch { }
+  if (@('add', 'attach', 'choose') -notcontains $f.action) { $f.action = 'none' }
+  if (-not (Test-Path -LiteralPath $path)) { $f.action = 'gone'; $f.note = 'its copy in ' + $PapersFolderName + '\' + $ToCheckFolderName + ' is missing' }
+  return $f
+}
+# Puts findings on the list (copying their PDF into Papers\To check), and takes finished ones off.
+function Update-ToCheck([string]$lib, $later, $finished) {
+  $later = @($later | Where-Object { $_ }); $finished = @($finished | Where-Object { $_ })
+  $off = @{}; foreach ($f in $finished + $later) { if ($f.hash) { $off[$f.hash] = $true } }
+  $entries = @(Get-ToCheck $lib | Where-Object { -not $off.ContainsKey([string]$_.hash) })
+  foreach ($f in $later) {
+    $file = [string]$f.waiting
+    if (-not $file) {
+      try {
+        $target = Copy-NextToLibrary $f.path $lib ($PapersFolderName + [IO.Path]::DirectorySeparatorChar + $ToCheckFolderName) ''
+        $file = $PapersFolderName + '/' + $ToCheckFolderName + '/' + (Split-Path -Leaf $target)
+      } catch { Add-Log ('Could not keep ' + $f.name + ' to check later: ' + $_.Exception.Message); continue }
     }
-    $d.Close()
+    $entries += [pscustomobject]@{ file = $file; name = $f.name; hash = $f.hash; action = $f.action; id = $f.id; itemJson = $f.itemJson; label = $f.label
+      note = $f.note; cluesJson = $f.cluesJson; folders = @($f.folders); saved = (Get-Date).ToString('yyyy-MM-dd HH:mm')
+      candidates = @(@($f.candidates) | Where-Object { $_ } | ForEach-Object { [pscustomobject]@{ label = [string]$_.label; itemJson = [string]$_.itemJson; score = [double]$_.score } }) }
+  }
+  Save-ToCheckList $lib $entries
+  # the copies of finished ones are no longer needed (a kept PDF was copied into Papers)
+  foreach ($f in $finished) { if ($f.waiting -and (Test-Path -LiteralPath $f.path)) { try { Remove-Item -LiteralPath $f.path -Force } catch { } } }
+}
+
+# ---- the review window
+# Groups: Ready (found with confidence), Needs you (not sure, or nothing found), Skipped (nothing to do).
+# A row opens to fix it: possible papers, a search box (DOI, PMID, link, title or words), a citation file
+# (dropped, chosen, or downloaded while the row is open), typing it in, or removing it from the list.
+# Returns @{ add = findings to add now; later = findings to keep in "To check"; done = waiting ones to take off the list }.
+$WarnBg = Rgb 255 251 235; $WarnLine = Rgb 253 230 138; $WarnText = Rgb 180 83 9; $WarnDark = Rgb 120 53 15
+$OkBg = Rgb 204 251 241; $OkText = Rgb 15 118 110; $Slate = Rgb 226 232 240
+$SemiBold = New-Object System.Drawing.Font('Segoe UI Semibold', 9.4)
+$LinkFont = New-Object System.Drawing.Font('Segoe UI Semibold', 8.25, [System.Drawing.FontStyle]::Underline)
+$Script:FixTarget = $null
+
+function New-Link([string]$text) {
+  $l = New-Object System.Windows.Forms.Label
+  $l.Text = $text; $l.AutoSize = $true; $l.Font = $LinkFont; $l.ForeColor = $Navy2; $l.Cursor = $HandCursor
+  $l.Margin = New-Object System.Windows.Forms.Padding([int](8 * $Scale), 0, 0, 0)
+  return $l
+}
+function Set-Chip($label, [string]$text, $bg, $fg) {
+  $label.Text = $text; $label.BackColor = $bg; $label.ForeColor = $fg; $label.Visible = [bool]$text
+}
+function Get-ScholarQuery($f) {
+  if ($f.clues -and $f.clues.title) { return [string]$f.clues.title }
+  return ([IO.Path]::GetFileNameWithoutExtension($f.name) -replace '[_\-]+', ' ')
+}
+
+function Show-PdfReview($findings, [string]$heading, [string]$subheading) {
+  $d = New-Dialog 'RefSmith - PDFs' 700 600
+  $d.FormBorderStyle = 'Sizable'; $d.MaximizeBox = $true; $d.MinimumSize = (Sz 560 360); $d.ShowInTaskbar = $true; $d.MinimizeBox = $true
+  # in front when it opens, but not kept in front: an opened PDF must be able to sit beside or over it
+  $d.TopMost = $true; $d.Add_Shown({ $this.Activate(); $this.TopMost = $false })
+  $R = @{ rows = @(); groups = @{}; result = $null; dialog = $d; syncing = $false }
+  $Script:Review = $R
+
+  # header, footer, and the scrolling list
+  $hd = New-Object System.Windows.Forms.Panel; $hd.Dock = 'Top'; $hd.Height = [int](40 * $Scale); $hd.BackColor = $Navy
+  $ht = New-Label $heading (Pt 14 10) $null; $ht.AutoSize = $true; $ht.Font = New-Object System.Drawing.Font('Segoe UI', 10.5, [System.Drawing.FontStyle]::Bold); $ht.ForeColor = [System.Drawing.Color]::White
+  $hd.Controls.Add($ht)
+  $hs = New-Label $subheading (Pt 0 14) $null; $hs.AutoSize = $true; $hs.Font = $Small; $hs.ForeColor = Rgb 219 234 254
+  $hd.Controls.Add($hs); $hs.Left = $ht.Left + $ht.PreferredWidth + [int](8 * $Scale)
+  $hl = New-Object System.Windows.Forms.Panel; $hl.Dock = 'Top'; $hl.Height = [int](2 * $Scale); $hl.BackColor = $Gold
+  $ft = New-Object System.Windows.Forms.Panel; $ft.Dock = 'Bottom'; $ft.Height = [int](50 * $Scale); $ft.BackColor = [System.Drawing.Color]::White
+  $ft.Add_Paint({ param($s, $e) $pen = New-Object System.Drawing.Pen($Line); $e.Graphics.DrawLine($pen, 0, 0, $s.Width, 0); $pen.Dispose() })
+  $note = New-Label 'Anything not added waits in "To check". Closing this window loses nothing.' (Pt 14 10) (Sz 330 30)
+  $note.Font = $Small; $note.ForeColor = $Muted; $note.AutoEllipsis = $false; $note.Anchor = 'Top, Left, Right'
+  $btnLater = New-Btn 'Save all for later' (Pt 408 10) 136 'normal'; $btnLater.Anchor = 'Top, Right'
+  $btnAdd = New-Btn 'Add ticked' (Pt 552 10) 134 'gold'; $btnAdd.Anchor = 'Top, Right'
+  foreach ($c in $note, $btnLater, $btnAdd) { $ft.Controls.Add($c) }
+  $flow = New-Object System.Windows.Forms.FlowLayoutPanel
+  $flow.Dock = 'Fill'; $flow.FlowDirection = 'TopDown'; $flow.WrapContents = $false; $flow.AutoScroll = $true; $flow.BackColor = $Page
+  $flow.Padding = New-Object System.Windows.Forms.Padding([int](14 * $Scale), [int](6 * $Scale), [int](14 * $Scale), [int](10 * $Scale))
+  $d.Controls.Add($flow); $d.Controls.Add($hl); $d.Controls.Add($hd); $d.Controls.Add($ft)
+  $R.flow = $flow; $R.btnAdd = $btnAdd
+  $R.width = { [int]($Script:Review.flow.ClientSize.Width - $Script:Review.flow.Padding.Horizontal - [System.Windows.Forms.SystemInformation]::VerticalScrollBarWidth) }
+
+  # one group: a tinted heading with an "All" box, then its rows
+  $groupDefs = @(
+    @{ key = 'ready'; title = 'Ready'; text = 'Found with confidence'; bg = $OkBg; fg = $OkText; tint = (Rgb 248 250 252); all = $true }
+    @{ key = 'need'; title = 'Needs you'; text = 'Not sure which paper: click a row to fix it'; bg = (Rgb 254 243 199); fg = $WarnDark; tint = $WarnBg; all = $true }
+    @{ key = 'skip'; title = 'Skipped'; text = 'Nothing to do'; bg = $Slate; fg = $Navy; tint = (Rgb 248 250 252); all = $false }
+  )
+  foreach ($gd in $groupDefs) {
+    $mine = @($findings | Where-Object { (Get-ReviewGroup $_) -eq $gd.key })
+    if (-not $mine.Count) { continue }
+    $g = @{ key = $gd.key; rows = @() }
+    $gh = New-Object System.Windows.Forms.Panel
+    $gh.Height = [int](30 * $Scale); $gh.Width = (& $R.width); $gh.BackColor = $gd.tint
+    $gh.Margin = New-Object System.Windows.Forms.Padding(0, [int](10 * $Scale), 0, 0)
+    $gh.Add_Paint({ param($s, $e) $pen = New-Object System.Drawing.Pen($Line, [single]$Px)
+      $e.Graphics.DrawRectangle($pen, 0, 0, $s.Width - $Px, $s.Height - $Px); $pen.Dispose() })
+    $x = 10
+    if ($gd.all) {
+      $ca = New-Object System.Windows.Forms.CheckBox
+      $ca.Text = 'All'; $ca.AutoSize = $true; $ca.Location = (Pt 10 6); $ca.Font = $Small; $ca.ForeColor = $Muted; $ca.BackColor = $gd.tint
+      $ca.Tag = $g; $g.all = $ca
+      $ca.Add_Click({ $g = $this.Tag; $off = @($g.rows | Where-Object { $_.chk -and $_.chk.Enabled -and $_.f.action -ne 'remove' -and -not $_.chk.Checked }).Count; Set-GroupTicks $g ($off -gt 0) })
+      $gh.Controls.Add($ca); $x = 56
+    }
+    $pill = New-Label ($gd.title + '  ' + $mine.Count) (Pt $x 6) $null
+    $pill.AutoSize = $true; $pill.Font = New-Object System.Drawing.Font('Segoe UI', 8, [System.Drawing.FontStyle]::Bold)
+    $pill.BackColor = $gd.bg; $pill.ForeColor = $gd.fg; $pill.Padding = New-Object System.Windows.Forms.Padding([int](6 * $Scale), [int](1 * $Scale), [int](6 * $Scale), [int](2 * $Scale))
+    $gh.Controls.Add($pill)
+    $gt = New-Label $gd.text (Pt 0 8) $null; $gt.AutoSize = $true; $gt.Font = $Small; $gt.ForeColor = $Muted; $gt.BackColor = $gd.tint
+    $gh.Controls.Add($gt); $gt.Left = $pill.Left + $pill.PreferredWidth + [int](8 * $Scale)
+    $flow.Controls.Add($gh)
+    $R.groups[$gd.key] = $g
+    $n = 0
+    foreach ($f in $mine) {
+      $rs = New-ReviewRow $f $gd.key $g
+      $n++
+      if ($gd.key -eq 'ready' -and $n -gt 6) { $rs.row.Visible = $false; $rs.hiddenAtStart = $true }
+    }
+    if ($gd.key -eq 'ready' -and $mine.Count -gt 6) {
+      $more = New-Object System.Windows.Forms.Panel
+      $more.Height = [int](26 * $Scale); $more.Width = (& $R.width); $more.BackColor = [System.Drawing.Color]::White; $more.Margin = New-Object System.Windows.Forms.Padding(0)
+      $more.Add_Paint($Script:PaintRowEdge)
+      $ml = New-Link ('and ' + ($mine.Count - 6) + ' more: show all'); $ml.Location = (Pt 32 5); $ml.Tag = @{ g = $g; panel = $more }
+      $ml.Add_Click({ foreach ($r in $this.Tag.g.rows) { $r.row.Visible = $true }; $this.Tag.panel.Visible = $false })
+      $more.Controls.Add($ml); $flow.Controls.Add($more)
+    }
+  }
+  $flow.Add_Resize({ $w = & $Script:Review.width; foreach ($c in $this.Controls) { $c.Width = $w } })
+
+  # buttons, and closing with the window's X (same as Save all for later)
+  $btnAdd.Add_Click({
+    $R = $Script:Review
+    $add = @(); $later = @(); $done = @()
+    foreach ($rs in $R.rows) {
+      $f = $rs.f
+      if ($f.action -eq 'remove') { if ($f.waiting) { $done += $f }; continue }
+      if ($rs.group -eq 'skip') { continue }
+      if ($rs.chk -and $rs.chk.Checked -and @('add', 'attach') -contains $f.action) { $add += $f } else { $later += $f }
+    }
+    $R.result = @{ add = $add; later = $later; done = $done }; $R.dialog.Close()
   })
-  $d.TopMost = $true
-  [void]$d.ShowDialog($owner); $d.Dispose()
-  return $Script:Chose
+  $btnLater.Add_Click({ $Script:Review.dialog.Close() })
+  $d.Add_FormClosing({
+    $R = $Script:Review; $Script:FixTarget = $null
+    if ($R.result) { return }
+    $later = @(); $done = @()
+    foreach ($rs in $R.rows) {
+      if ($rs.f.action -eq 'remove') { if ($rs.f.waiting) { $done += $rs.f }; continue }
+      if ($rs.group -ne 'skip') { $later += $rs.f }
+    }
+    $R.result = @{ add = @(); later = $later; done = $done }
+  })
+  Update-ReviewCounts
+  [void]$d.ShowDialog($Form)
+  $res = $R.result; $d.Dispose(); $Script:Review = $null; $Script:FixTarget = $null
+  return $res
 }
 
-# The review list: what was found in each PDF, with a tick box for each. Returns the ticked findings.
-function Show-PdfReview($findings, [string]$heading) {
-  $d = New-Dialog 'RefSmith - PDFs' 800 440
-  $d.FormBorderStyle = 'Sizable'; $d.MaximizeBox = $true; $d.MinimumSize = (Sz 600 300); $d.TopMost = $true; $d.ShowInTaskbar = $true
-  $hd = New-Label $heading (Pt 14 12) (Sz 772 18); $hd.Font = $Bold; $d.Controls.Add($hd)
-  $lv = New-Object System.Windows.Forms.ListView
-  $lv.View = 'Details'; $lv.CheckBoxes = $true; $lv.FullRowSelect = $true; $lv.HideSelection = $false
-  $lv.Location = (Pt 14 38); $lv.Size = (Sz 772 342); $lv.Anchor = 'Top, Bottom, Left, Right'
-  [void]$lv.Columns.Add('PDF', [int](200 * $Scale)); [void]$lv.Columns.Add('Paper', [int](360 * $Scale)); [void]$lv.Columns.Add('What happens', [int](200 * $Scale))
-  foreach ($f in $findings) {
-    $it = New-Object System.Windows.Forms.ListViewItem($f.name)
-    [void]$it.SubItems.Add($(if ($f.label) { $f.label } else { '(' + $f.note + ')' })); [void]$it.SubItems.Add((Get-FindingText $f))
-    $it.Tag = $f; $it.Checked = @('attach', 'add') -contains $f.action
-    [void]$lv.Items.Add($it)
-  }
-  $d.Controls.Add($lv)
-  $choose = New-Btn 'Choose...' (Pt 14 394) 96 'normal'; $choose.Anchor = 'Bottom, Left'
-  $ok = New-Btn 'Add ticked' (Pt 600 394) 96 'gold'; $ok.Anchor = 'Bottom, Right'; $ok.DialogResult = 'OK'
-  $no = New-Btn 'Cancel' (Pt 702 394) 84 'normal'; $no.Anchor = 'Bottom, Right'; $no.DialogResult = 'Cancel'
-  foreach ($b in $choose, $ok, $no) { $d.Controls.Add($b) }
-  $d.CancelButton = $no
-  $pick = {
-    if (-not $lv.SelectedItems.Count) { return }
-    $it = $lv.SelectedItems[0]; $f = $it.Tag
-    if (@('choose', 'none', 'add') -notcontains $f.action) { return }
-    if (Show-PdfChoose $f $d) { $it.SubItems[1].Text = $f.label; $it.SubItems[2].Text = (Get-FindingText $f); $it.Checked = $true }
-  }
-  $choose.Add_Click($pick); $lv.Add_DoubleClick($pick)
-  $answer = $d.ShowDialog($Form)
-  $picked = @(); if ($answer -eq 'OK') { foreach ($it in $lv.Items) { if ($it.Checked -and @('attach', 'add', 'haspdf') -contains $it.Tag.action) { $picked += $it.Tag } } }
-  $d.Dispose()
-  return ,$picked
+function Get-ReviewGroup($f) {
+  switch ($f.action) { 'add' { 'ready' } 'attach' { 'ready' } 'choose' { 'need' } 'none' { 'need' } default { 'skip' } }
 }
 
-# Two PDFs in one batch for the same paper: the first is used, the others are shown unticked.
+# the thin edge round each row (the rows of a group read as one box)
+$Script:PaintRowEdge = { param($s, $e)
+  $pen = New-Object System.Drawing.Pen($Line, [single]$Px); $g = $e.Graphics
+  $g.DrawLine($pen, 0, 0, 0, $s.Height); $g.DrawLine($pen, $s.Width - $Px, 0, $s.Width - $Px, $s.Height)
+  $g.DrawLine($pen, 0, $s.Height - $Px, $s.Width, $s.Height - $Px); $pen.Dispose()
+}
+
+function New-ReviewRow($f, [string]$group, $g) {
+  $R = $Script:Review
+  $w = & $R.width
+  $row = New-Object System.Windows.Forms.Panel
+  $row.Width = $w; $row.Height = [int](46 * $Scale); $row.BackColor = [System.Drawing.Color]::White; $row.Margin = New-Object System.Windows.Forms.Padding(0)
+  $row.Add_Paint($Script:PaintRowEdge)
+  $rs = @{ f = $f; group = $group; g = $g; row = $row; fix = $null; chk = $null }
+  $row.Tag = $rs
+  if ($group -ne 'skip') {
+    $chk = New-Object System.Windows.Forms.CheckBox
+    $chk.Location = (Pt 10 6); $chk.Size = (Sz 16 18); $chk.Tag = $rs
+    $chk.Checked = ($group -eq 'ready'); $chk.Enabled = @('add', 'attach') -contains $f.action
+    $chk.Add_CheckedChanged({ if (-not $Script:Review.syncing) { Update-ReviewCounts } })
+    $row.Controls.Add($chk); $rs.chk = $chk
+  }
+  $title = New-Label '' (Pt 32 5) (Sz ($w / $Scale - 150) 18); $title.Anchor = 'Top, Left, Right'; $title.Tag = $rs
+  $row.Controls.Add($title); $rs.title = $title
+  $chip = New-Label '' (Pt ($w / $Scale - 114) 6) $null; $chip.AutoSize = $true; $chip.Anchor = 'Top, Right'
+  $chip.Font = New-Object System.Drawing.Font('Segoe UI', 7.5, [System.Drawing.FontStyle]::Bold)
+  $chip.Padding = New-Object System.Windows.Forms.Padding([int](5 * $Scale), [int](1 * $Scale), [int](5 * $Scale), [int](1 * $Scale))
+  $row.Controls.Add($chip); $rs.chip = $chip
+  $sub = New-Object System.Windows.Forms.FlowLayoutPanel
+  $sub.Location = (Pt 32 24); $sub.AutoSize = $true; $sub.WrapContents = $false; $sub.BackColor = [System.Drawing.Color]::White
+  $file = New-Object System.Windows.Forms.Label; $file.AutoSize = $true; $file.Font = $Small; $file.ForeColor = $Muted; $file.Margin = New-Object System.Windows.Forms.Padding(0)
+  $file.MaximumSize = New-Object System.Drawing.Size([int](300 * $Scale), 0); $file.AutoEllipsis = $true
+  $sub.Controls.Add($file); $rs.file = $file
+  $open = New-Link 'Open PDF'; $open.Tag = $rs
+  $open.Add_Click({ $p = $this.Tag.f.path; if (Test-Path -LiteralPath $p) { try { Start-Process -FilePath $p } catch { [void][System.Windows.Forms.MessageBox]::Show($Script:Review.dialog, 'Could not open it: ' + $_.Exception.Message, $AppName) } } })
+  $sub.Controls.Add($open)
+  if ($group -eq 'need') {
+    $sch = New-Link 'Search Google Scholar'; $sch.Tag = $rs
+    $sch.Add_Click({ Start-Process ('https://scholar.google.com/scholar?q=' + [Uri]::EscapeDataString((Get-ScholarQuery $this.Tag.f))) })
+    $sub.Controls.Add($sch)
+  }
+  if ($group -ne 'skip') {
+    $tg = New-Link $(if ($group -eq 'need') { 'Fix' } else { 'Change' }); $tg.Tag = $rs
+    $tg.Add_Click({ Switch-Fix $this.Tag })
+    $sub.Controls.Add($tg); $rs.toggle = $tg
+    foreach ($c in $row, $title) { $c.Cursor = $HandCursor; $c.Add_Click({ Switch-Fix $this.Tag }) }
+  }
+  $row.Controls.Add($sub)
+  Set-RowText $rs
+  $R.flow.Controls.Add($row)
+  $R.rows += $rs; $g.rows += $rs
+  return $rs
+}
+
+# What a row says: the paper (or why it needs you), the file, and what will happen.
+function Set-RowText($rs) {
+  $f = $rs.f
+  $fixed = @('add', 'attach') -contains $f.action
+  if ($fixed) { $rs.title.Text = $f.label; $rs.title.Font = $SemiBold; $rs.title.ForeColor = $Ink }
+  elseif ($rs.group -eq 'need') {
+    $why = switch ($f.action) { 'choose' { if (@($f.candidates).Count -gt 1) { (Get-Plural @($f.candidates).Count 'possible paper') } else { 'One possible paper: please check it' } } default { [string]$f.note } }
+    if (-not $why) { $why = 'Nothing found inside' }
+    $rs.title.Text = $why.Substring(0, 1).ToUpper() + $why.Substring(1); $rs.title.Font = $SemiBold; $rs.title.ForeColor = $WarnText
+  } else { $rs.title.Text = $(if ($f.label) { $f.label } else { $f.name }); $rs.title.Font = $SemiBold; $rs.title.ForeColor = $Muted }
+  $fileText = $f.name
+  if ($f.folders -and @($f.folders).Count) { $fileText += '   (' + (@($f.folders) -join ' > ') + ')' }
+  if ($rs.group -eq 'skip') { $fileText += '  -  ' + $f.note }
+  $rs.file.Text = $fileText
+  switch ($f.action) {
+    'add'    { Set-Chip $rs.chip 'new' $OkBg $OkText }
+    'attach' { Set-Chip $rs.chip 'attach to existing' $Slate $Navy }
+    default  { Set-Chip $rs.chip '' $Slate $Navy }
+  }
+  $rs.chip.Left = $rs.row.Width - $rs.chip.PreferredWidth - [int](12 * $Scale)
+  if ($rs.chk) { $rs.chk.Enabled = $fixed }
+}
+
+function Set-GroupTicks($g, [bool]$on) {
+  $R = $Script:Review; $R.syncing = $true
+  foreach ($rs in $g.rows) { if ($rs.chk -and $rs.chk.Enabled -and $rs.f.action -ne 'remove') { $rs.chk.Checked = $on } }
+  $R.syncing = $false; Update-ReviewCounts
+}
+
+function Update-ReviewCounts {
+  $R = $Script:Review; if (-not $R) { return }
+  $n = 0
+  foreach ($rs in $R.rows) { if ($rs.chk -and $rs.chk.Checked -and $rs.f.action -ne 'remove' -and @('add', 'attach') -contains $rs.f.action) { $n++ } }
+  $R.btnAdd.Text = $(if ($n) { 'Add ' + $n + ' ticked' } else { 'Add ticked' }); $R.btnAdd.Enabled = $n -gt 0
+  $R.syncing = $true
+  foreach ($g in $R.groups.Values) {
+    if (-not $g.all) { continue }
+    $can = @($g.rows | Where-Object { $_.chk -and $_.chk.Enabled -and $_.f.action -ne 'remove' })
+    $on = @($can | Where-Object { $_.chk.Checked }).Count
+    $g.all.Enabled = $can.Count -gt 0
+    $g.all.CheckState = $(if (-not $can.Count -or $on -eq 0) { 'Unchecked' } elseif ($on -eq $can.Count) { 'Checked' } else { 'Indeterminate' })
+  }
+  $R.syncing = $false
+}
+
+# ---- fixing one row
+function Switch-Fix($rs) {
+  if ($rs.fix -and $rs.fix.Visible) { Close-Fix $rs; return }
+  if ($Script:FixTarget -and $Script:FixTarget -ne $rs) { Close-Fix $Script:FixTarget }
+  if (-not $rs.fix) { New-FixPanel $rs }
+  Set-Candidates $rs
+  $rs.fix.Visible = $true; $Script:FixTarget = $rs
+  $rs.toggle.Text = 'Close'
+  Set-FixLayout $rs
+  $Script:Review.flow.ScrollControlIntoView($rs.row)
+}
+function Close-Fix($rs) {
+  if ($rs.fix) { $rs.fix.Visible = $false }
+  $rs.row.Height = [int](46 * $Scale)
+  if ($rs.toggle) { $rs.toggle.Text = $(if ($rs.group -eq 'need' -and @('add', 'attach') -notcontains $rs.f.action) { 'Fix' } else { 'Change' }) }
+  if ($Script:FixTarget -eq $rs) { $Script:FixTarget = $null }
+}
+
+function New-FixPanel($rs) {
+  $fw = [int]($rs.row.Width - 44 * $Scale)
+  $p = New-Object System.Windows.Forms.Panel
+  $p.Location = (Pt 32 46); $p.Width = $fw; $p.BackColor = $WarnBg; $p.Anchor = 'Top, Left, Right'
+  $p.Add_Paint({ param($s, $e) $pen = New-Object System.Drawing.Pen($WarnLine, [single]$Px); $e.Graphics.DrawRectangle($pen, 0, 0, $s.Width - $Px, $s.Height - $Px); $pen.Dispose() })
+  $mk = { param($t) $l = New-Label $t (Pt 10 0) (Sz ($fw / $Scale - 20) 16); $l.Font = New-Object System.Drawing.Font('Segoe UI', 7.8, [System.Drawing.FontStyle]::Bold); $l.ForeColor = $WarnDark; $l.Anchor = 'Top, Left, Right'; $l }
+  $rs.lblCands = & $mk 'Possible papers'
+  $rs.cands = New-Object System.Windows.Forms.Panel; $rs.cands.Location = (Pt 10 0); $rs.cands.Width = [int]($fw - 20 * $Scale); $rs.cands.Anchor = 'Top, Left, Right'; $rs.cands.BackColor = $WarnBg
+  $rs.lblSearch = & $mk 'Paste a DOI, PMID, link or title, or type author + year + a few words'
+  $rs.search = New-Object System.Windows.Forms.TextBox; $rs.search.Location = (Pt 10 0); $rs.search.Width = [int]($fw - 96 * $Scale); $rs.search.Anchor = 'Top, Left, Right'
+  $rs.btnFind = New-Btn 'Find' (Pt 0 0) 70 'normal'; $rs.btnFind.Height = [int](24 * $Scale); $rs.btnFind.Anchor = 'Top, Right'; $rs.btnFind.Left = [int]($fw - 80 * $Scale); $rs.btnFind.Tag = $rs
+  $rs.msg = New-Label '' (Pt 10 0) (Sz ($fw / $Scale - 20) 16); $rs.msg.Font = $Small; $rs.msg.ForeColor = $Muted; $rs.msg.Anchor = 'Top, Left, Right'
+  $rs.lblFile = & $mk 'Or use a citation file'
+  $rs.drop = New-Object System.Windows.Forms.Label
+  $rs.drop.Text = 'Drop a citation file here (.ris .nbib .bib .enw), or click to choose one.' + "`r`n" + 'A citation file you download from the journal page now is used here by itself.'
+  $rs.drop.TextAlign = 'MiddleCenter'; $rs.drop.Location = (Pt 10 0); $rs.drop.Size = New-Object System.Drawing.Size([int]($fw - 20 * $Scale), [int](36 * $Scale)); $rs.drop.Anchor = 'Top, Left, Right'
+  $rs.drop.BackColor = [System.Drawing.Color]::White; $rs.drop.ForeColor = $Muted; $rs.drop.Font = $Small; $rs.drop.Cursor = $HandCursor; $rs.drop.AllowDrop = $true; $rs.drop.Tag = $rs
+  $rs.drop.Add_Paint({ param($s, $e) $pen = New-Object System.Drawing.Pen($Line, [single]($Px * 1.5)); $pen.DashStyle = [System.Drawing.Drawing2D.DashStyle]::Dash
+    $e.Graphics.DrawRectangle($pen, [int]$Px, [int]$Px, $s.Width - 2 * $Px, $s.Height - 2 * $Px); $pen.Dispose() })
+  $rs.btnHand = New-Btn 'Type by hand...' (Pt 10 0) 112 'normal'; $rs.btnHand.Height = [int](26 * $Scale); $rs.btnHand.Tag = $rs
+  $rs.btnRemove = New-Btn 'Not a paper: remove' (Pt 128 0) 146 'danger'; $rs.btnRemove.Height = [int](26 * $Scale); $rs.btnRemove.Tag = $rs
+  $rs.btnUse = New-Btn 'Use this' (Pt 0 0) 88 'gold'; $rs.btnUse.Height = [int](26 * $Scale); $rs.btnUse.Anchor = 'Top, Right'; $rs.btnUse.Left = [int]($fw - 98 * $Scale); $rs.btnUse.Tag = $rs
+  foreach ($c in $rs.lblCands, $rs.cands, $rs.lblSearch, $rs.search, $rs.btnFind, $rs.msg, $rs.lblFile, $rs.drop, $rs.btnHand, $rs.btnRemove, $rs.btnUse) { $p.Controls.Add($c) }
+  $rs.fix = $p; $rs.row.Controls.Add($p)
+  if ($rs.f.clues -and $rs.f.clues.title -and $rs.group -eq 'need') { $rs.search.Text = [string]$rs.f.clues.title }
+
+  $rs.btnFind.Add_Click({ Find-ForRow $this.Tag })
+  $rs.search.Tag = $rs
+  $rs.search.Add_KeyDown({ param($s, $e) if ($e.KeyCode -eq 'Return') { $e.SuppressKeyPress = $true; Find-ForRow $s.Tag } })
+  $rs.drop.Add_Click({
+    $o = New-Object System.Windows.Forms.OpenFileDialog
+    $o.Title = 'Choose the citation file for this PDF'; $o.Filter = 'Citation files|*.nbib;*.ris;*.bib;*.enw;*.xml;*.txt|All files|*.*'; $o.InitialDirectory = $WatchFolder
+    if ($o.ShowDialog($Script:Review.dialog) -eq 'OK') { Use-CitationFileForRow $this.Tag $o.FileName }
+  })
+  $rs.drop.Add_DragEnter({ param($s, $e) if ($e.Data.GetDataPresent([System.Windows.Forms.DataFormats]::FileDrop)) { $e.Effect = [System.Windows.Forms.DragDropEffects]::Copy } })
+  $rs.drop.Add_DragDrop({ param($s, $e) $files = @($e.Data.GetData([System.Windows.Forms.DataFormats]::FileDrop)); if ($files.Count) { Use-CitationFileForRow $s.Tag ([string]$files[0]) } })
+  $rs.btnUse.Add_Click({
+    $rs = $this.Tag; $i = -1
+    for ($k = 0; $k -lt $rs.cands.Controls.Count; $k++) { if ($rs.cands.Controls[$k] -is [System.Windows.Forms.RadioButton] -and $rs.cands.Controls[$k].Checked) { $i = [int]$rs.cands.Controls[$k].Tag } }
+    if ($i -lt 0) { Set-FixMessage $rs 'Choose one of the possible papers first, or find it with the search box.' $WarnText; return }
+    $c = @($rs.f.candidates)[$i]
+    $rs.f.action = 'add'; $rs.f.itemJson = [string]$c.itemJson; $rs.f.label = [string]$c.label; $rs.f.id = ''
+    Complete-RowFix $rs
+  })
+  $rs.btnHand.Add_Click({
+    $rs = $this.Tag; $pre = @{}
+    if ($rs.f.clues) { $pre['title'] = $rs.f.clues.title; $pre['year'] = $rs.f.clues.year; $pre['DOI'] = $rs.f.clues.doi; $pre['authors'] = $rs.f.clues.author }
+    $newId = Show-HandForm 'article-journal' $pre $Script:Review.dialog
+    if ($newId) {
+      $rs.f.action = 'attach'; $rs.f.id = $newId; $rs.f.itemJson = ''
+      $rs.f.label = [string](ConvertFrom-Json (Invoke-Reader 'rsItemInfo' @((Read-TextFile (Get-CurrentLibrary)), $newId))).label
+      Complete-RowFix $rs
+    }
+  })
+  $rs.btnRemove.Add_Click({
+    $rs = $this.Tag; Close-Fix $rs
+    $rs.f.action = 'remove'; $rs.row.Visible = $false
+    if ($rs.chk) { $rs.chk.Checked = $false }
+    Update-ReviewCounts
+  })
+}
+
+# The possible papers as choices (the first is chosen).
+function Set-Candidates($rs) {
+  $rs.cands.Controls.Clear()
+  $list = @($rs.f.candidates | Where-Object { $_ })
+  $y = 0
+  if (-not $list.Count) {
+    $l = New-Label 'None found yet. Use one of the ways below.' (Pt 0 2) (Sz ($rs.cands.Width / $Scale) 18); $l.ForeColor = $Muted; $l.Font = $Small
+    $rs.cands.Controls.Add($l); $y = [int](22 * $Scale)
+  }
+  for ($i = 0; $i -lt [Math]::Min(6, $list.Count); $i++) {
+    $c = $list[$i]
+    $rb = New-Object System.Windows.Forms.RadioButton
+    $how = if ([double]$c.score -ge 0.9) { 'title matches' } elseif ([double]$c.score -ge 0.6) { 'close' } else { 'unlikely' }
+    $rb.Text = [string]$c.label + '   (' + $how + ')'; $rb.AutoSize = $false; $rb.AutoEllipsis = $true
+    $rb.Location = New-Object System.Drawing.Point(0, $y); $rb.Size = New-Object System.Drawing.Size($rs.cands.Width, [int](20 * $Scale)); $rb.Anchor = 'Top, Left, Right'
+    $rb.Tag = $i; $rb.Checked = ($i -eq 0); $rb.BackColor = $WarnBg
+    $rs.cands.Controls.Add($rb); $y += [int](21 * $Scale)
+  }
+  $rs.cands.Height = [Math]::Max([int](4 * $Scale), $y)
+  Set-FixLayout $rs
+}
+
+function Set-FixMessage($rs, [string]$text, $color) {
+  $rs.msg.Text = $text; $rs.msg.ForeColor = $(if ($color) { $color } else { $Muted })
+  Set-FixLayout $rs; [System.Windows.Forms.Application]::DoEvents()
+}
+
+# Stacks the parts of the fix panel and sizes the row to fit.
+function Set-FixLayout($rs) {
+  if (-not $rs.fix) { return }
+  $y = [int](8 * $Scale); $gap = [int](6 * $Scale)
+  foreach ($c in $rs.lblCands, $rs.cands, $rs.lblSearch) { $c.Top = $y; $y += $c.Height + $(if ($c -eq $rs.cands) { $gap } else { [int](2 * $Scale) }) }
+  $rs.search.Top = $y; $rs.btnFind.Top = $y - [int](1 * $Scale); $y += [int](26 * $Scale)
+  $rs.msg.Visible = [bool]$rs.msg.Text
+  if ($rs.msg.Visible) { $rs.msg.Top = $y; $y += $rs.msg.Height + [int](2 * $Scale) }
+  $y += $gap
+  $rs.lblFile.Top = $y; $y += $rs.lblFile.Height + [int](2 * $Scale)
+  $rs.drop.Top = $y; $y += $rs.drop.Height + [int](8 * $Scale)
+  foreach ($c in $rs.btnHand, $rs.btnRemove, $rs.btnUse) { $c.Top = $y }
+  $y += $rs.btnUse.Height + [int](8 * $Scale)
+  $rs.fix.Height = $y
+  if ($rs.fix.Visible) { $rs.row.Height = [int](46 * $Scale) + $y + [int](8 * $Scale) }
+}
+
+# The row is fixed: it is ticked and closes.
+function Complete-RowFix($rs) {
+  Close-Fix $rs
+  Set-RowText $rs
+  if ($rs.chk) { $rs.chk.Enabled = $true; $rs.chk.Checked = $true }
+  Update-ReviewCounts
+}
+
+# The search box: a DOI, a PMID, a link holding one of them, or words to search Crossref with.
+function Find-ForRow($rs) {
+  $q = $rs.search.Text.Trim()
+  if (-not $q) { Set-FixMessage $rs 'Type or paste something to find first.' $WarnText; return }
+  $old = $rs.fix.Cursor; $rs.fix.Cursor = 'WaitCursor'
+  try {
+    $found = @()
+    if ($q -match '(10\.\d{4,9}/[^\s"<>]+)') {
+      $doi = $Matches[1] -replace '[.,;)\]]+$', ''
+      Set-FixMessage $rs ('Looking up DOI ' + $doi + ' at Crossref...') $null
+      try { $j = Get-WebText ('https://api.crossref.org/works/' + (ConvertTo-UrlDoi $doi)) } catch { Set-FixMessage $rs ('Crossref does not know DOI ' + $doi + '.') $WarnText; return }
+      $c = ConvertFrom-Json (Invoke-Reader 'rsFromCrossrefChecked' @($j, $rs.f.cluesJson))
+      $found = @([pscustomobject]@{ label = [string]$c.label; itemJson = [string]$c.itemJson; score = 1.0 })
+    } elseif ($q -match '^(pmid:?\s*)?(\d{4,9})$' -or $q -match 'pubmed\.ncbi\.nlm\.nih\.gov/(\d{4,9})') {
+      $pmid = $(if ($Matches[2]) { $Matches[2] } else { $Matches[1] })
+      Set-FixMessage $rs ('Looking up PMID ' + $pmid + ' at PubMed...') $null
+      try { $txt = Get-WebText ('https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pubmed&rettype=medline&retmode=text&tool=refsmith&id=' + $pmid) } catch { Set-FixMessage $rs 'PubMed could not be reached.' $WarnText; return }
+      $p = ConvertFrom-Json (Invoke-Reader 'rsParse' @($txt))
+      if ([int]$p.count -lt 1) { Set-FixMessage $rs ('PubMed has no paper with PMID ' + $pmid + '.') $WarnText; return }
+      $found = @((ConvertFrom-Json (Invoke-Reader 'rsParsedCandidates' @())) | ForEach-Object { $_ })
+    } else {
+      Set-FixMessage $rs 'Searching Crossref...' $null
+      try { $j = Get-WebText ('https://api.crossref.org/works?rows=6&query.bibliographic=' + [Uri]::EscapeDataString($q)) } catch { Set-FixMessage $rs 'Crossref could not be reached.' $WarnText; return }
+      $c = ConvertFrom-Json (Invoke-Reader 'rsCrossrefCandidates' @($j, $rs.f.cluesJson))
+      $found = @($c.candidates | Where-Object { $_ })
+      if (-not $found.Count) { Set-FixMessage $rs 'Nothing found. Try other words, or the DOI.' $WarnText; return }
+    }
+    $rs.f.candidates = $found
+    Set-Candidates $rs
+    Set-FixMessage $rs ('Found ' + (Get-Plural $found.Count 'paper') + '. Check it is right, then press Use this.') $OkText
+  } catch { Set-FixMessage $rs ('Could not search: ' + $_.Exception.Message) $WarnText }
+  finally { $rs.fix.Cursor = $old }
+}
+
+# A citation file for this PDF: dropped, chosen, or just downloaded while the row is open.
+function Use-CitationFileForRow($rs, [string]$path) {
+  $name = Split-Path -Leaf $path
+  try {
+    $p = ConvertFrom-Json (Invoke-Reader 'rsParse' @((Read-TextFile $path)))
+    if ([int]$p.count -lt 1) { Set-FixMessage $rs ($name + ' is not a citation file RefSmith can read.') $WarnText; return }
+    $rs.f.candidates = @((ConvertFrom-Json (Invoke-Reader 'rsParsedCandidates' @())) | ForEach-Object { $_ })
+    Set-Candidates $rs
+    Set-FixMessage $rs ('From ' + $name + ': check it is right, then press Use this.') $OkText
+    try { $lib = Get-CurrentLibrary; if ($lib) { [void](Copy-NextToLibrary $path $lib $RecordsFolderName '') } } catch { }
+    Add-Log ('Citation file ' + $name + ' used for ' + $rs.f.name)
+  } catch { Set-FixMessage $rs ('Could not read ' + $name + ': ' + $_.Exception.Message) $WarnText }
+}
+
+# Two PDFs in one batch for the same paper: the first is used, the others are skipped.
 function Set-BatchDuplicates($found) {
   $taken = @{}
   foreach ($f in $found) {
@@ -1280,6 +1676,7 @@ function Set-BatchDuplicates($found) {
 
 # Lets the window redraw while a long PDF is read (otherwise Windows calls it "Not responding").
 $Script:PumpUi = { [System.Windows.Forms.Application]::DoEvents() }
+$Script:Reading = $false; $Script:StopReading = $false
 
 # PDFs from Add PDF, a drop, or the downloads folder (mode 'watch').
 function Process-Pdfs($paths, [string]$mode) {
@@ -1292,43 +1689,106 @@ function Process-Pdfs($paths, [string]$mode) {
   }
   if (-not $Script:ReaderChecked) { if ($mode -ne 'watch') { [void][System.Windows.Forms.MessageBox]::Show($Form, 'RefSmith is still starting. Try again in a moment.', $AppName) }; return }
   $wasBusy = $Script:Busy; $Script:Busy = $true; $old = $Form.Cursor; $Form.Cursor = 'WaitCursor'
-  $found = @()
+  $found = @(); $dropText = $Drop.Text
+  $Script:Reading = $true; $Script:StopReading = $false
   try {
     $libText = Read-TextFile $lib; $hashes = @{}
+    $waiting = @{}; foreach ($e in (Get-ToCheck $lib)) { $waiting[[string]$e.hash] = $true }
     for ($i = 0; $i -lt $paths.Count; $i++) {
-      $Status.Text = 'Reading PDF ' + ($i + 1) + ' of ' + $paths.Count + ': ' + (Split-Path -Leaf $paths[$i]); [System.Windows.Forms.Application]::DoEvents()
-      try { $found += Get-PdfFinding $paths[$i] $libText $hashes } catch { Add-Log ('Problem reading ' + (Split-Path -Leaf $paths[$i]) + ': ' + $_.Exception.Message) }
+      if ($Script:StopReading) { Add-Log ('Stopped after ' + (Get-Plural $i 'PDF') + ' of ' + $paths.Count); break }
+      $Status.Text = 'Reading PDF ' + ($i + 1) + ' of ' + $paths.Count + ': ' + (Split-Path -Leaf $paths[$i])
+      if ($mode -ne 'watch' -and $paths.Count -gt 1) { $Drop.Text = 'Reading PDF ' + ($i + 1) + ' of ' + $paths.Count + '  -  click here to stop and review what is read so far' }
+      [System.Windows.Forms.Application]::DoEvents()
+      try {
+        $f = Get-PdfFinding $paths[$i] $libText $hashes
+        if ($f.hash -and $waiting.ContainsKey($f.hash) -and $f.action -ne 'dupe') { $f.action = 'dupe'; $f.note = 'already waiting in To check' }
+        $found += $f
+      } catch { Add-Log ('Problem reading ' + (Split-Path -Leaf $paths[$i]) + ': ' + $_.Exception.Message) }
     }
-  } finally { $Form.Cursor = $old; $Script:Busy = $wasBusy; Update-Status }
+  } finally { $Form.Cursor = $old; $Script:Reading = $false; $Drop.Text = $dropText; Update-Status }
   Set-BatchDuplicates $found
-  $keep = $chkKeepPdf.Checked
+  try { Finish-Pdfs $found $mode $lib } finally { $Script:Busy = $wasBusy }
+}
+
+# The waiting PDFs ("Check now..."): the same review, with nothing read again.
+function Show-Waiting {
+  $lib = Get-CurrentLibrary; if (-not $lib) { return }
+  if ($Script:Review) { $Script:Review.dialog.Activate(); return }
+  $found = @(Get-ToCheck $lib | ForEach-Object { ConvertFrom-ToCheckEntry $_ $lib })
+  if (-not $found.Count) { Update-Waiting; return }
+  $gone = @($found | Where-Object { $_.action -eq 'gone' })
+  if ($gone.Count) { Update-ToCheck $lib @() $gone; foreach ($f in $gone) { Add-Log ('Taken off the list to check (' + $f.note + '): ' + $f.name) }; $found = @($found | Where-Object { $_.action -ne 'gone' }) }
+  if (-not $found.Count) { Update-Waiting; return }
+  $wasBusy = $Script:Busy; $Script:Busy = $true
+  try { Finish-Pdfs $found 'waiting' $lib } finally { $Script:Busy = $wasBusy }
+}
+
+function Finish-Pdfs($found, [string]$mode, [string]$lib) {
+  $found = @($found | Where-Object { $_ })
+  if (-not $found.Count) { return }
+  $keep = $chkKeepPdf.Checked; $libName = Get-LibraryName $lib
+  $todo = @(); $later = @(); $done = @()
   if ($mode -eq 'watch') {
-    foreach ($f in @($found | Where-Object { @('none', 'dupe') -contains $_.action })) { Add-Log ('Downloaded PDF left alone (' + $f.note + '): ' + $f.name) }
-    $found = @($found | Where-Object { @('none', 'dupe') -notcontains $_.action })
-    if (-not $found.Count) { return }
-    if ($rbAuto.Checked -and -not @($found | Where-Object { $_.action -eq 'choose' }).Count) { $todo = @($found | Where-Object { @('attach', 'add') -contains $_.action }) }
-    else {
-      Show-Notice 'RefSmith: PDF of a paper downloaded' ([string]$found[0].label)
-      [System.Media.SystemSounds]::Asterisk.Play()
-      $todo = Show-PdfReview $found ('A PDF you downloaded looks like a paper. Add it to "' + (Get-LibraryName $lib) + '"?')
+    # downloaded PDFs: confident ones are added (or asked about); unsure ones wait quietly in To check;
+    # PDFs with nothing that looks like a paper (receipts, forms) are left alone
+    foreach ($f in @($found | Where-Object { @('none', 'dupe', 'haspdf') -contains $_.action })) { Add-Log ('Downloaded PDF left alone (' + $f.note + '): ' + $f.name) }
+    $ready = @($found | Where-Object { @('attach', 'add') -contains $_.action })
+    $later = @($found | Where-Object { $_.action -eq 'choose' })
+    if ($ready.Count) {
+      if ($rbAuto.Checked) { $todo = $ready }
+      else {
+        Show-Notice 'RefSmith: PDF of a paper downloaded' ([string]$ready[0].label)
+        try { [System.Media.SystemSounds]::Asterisk.Play() } catch { }
+        $r = Show-PdfReview $ready ('PDF downloaded') ('add it to "' + $libName + '"?')
+        $todo = @($r.add); $later += @($r.later)
+      }
     }
+  } elseif ($mode -eq 'manual' -and $found.Count -eq 1 -and @('attach', 'add') -contains $found[0].action) {
+    $todo = $found
   } else {
-    if ($found.Count -eq 1 -and @('attach', 'add') -contains $found[0].action) { $todo = $found }
-    else { $todo = Show-PdfReview $found ('Found in ' + (Get-Plural $found.Count 'PDF') + ' - tick what to add to "' + (Get-LibraryName $lib) + '":') }
+    $head = if ($mode -eq 'waiting') { (Get-Plural $found.Count 'PDF') + ' to check' } else { (Get-Plural $found.Count 'PDF') + ' read' }
+    $r = Show-PdfReview $found $head ('for library "' + $libName + '"')
+    $todo = @($r.add); $later = @($r.later); $done = @($r.done)
   }
   # the same PDF in two folders: its reference gets both folder names
   $foldersOf = @{}
   foreach ($f in $found) { if ($f.hash) { if (-not $foldersOf.ContainsKey($f.hash)) { $foldersOf[$f.hash] = @() }; $foldersOf[$f.hash] = @($foldersOf[$f.hash] + $f.folders | Select-Object -Unique) } }
-  $done = 0
-  foreach ($f in @($todo)) {
-    try { Complete-PdfFinding $f $lib $keep $(if ($f.hash) { $foldersOf[$f.hash] } else { $f.folders }); $done++ } catch { Add-Log ('Problem with ' + $f.name + ': ' + $_.Exception.Message) }
+  $added = 0
+  foreach ($f in $todo) {
+    try { Complete-PdfFinding $f $lib $keep $(if ($f.hash) { $foldersOf[$f.hash] } else { $f.folders }); $added++; if ($f.waiting) { $done += $f } }
+    catch { Add-Log ('Problem with ' + $f.name + ': ' + $_.Exception.Message); if (-not $f.waiting) { $later += $f } }
   }
   # a PDF already kept, found again in a folder: its reference gets that folder's name
-  foreach ($f in @($found | Where-Object { $_.action -eq 'dupe' -and $_.id -and $_.folders.Count })) {
-    try { Add-FoldersToReference $lib $f.id $f.folders } catch { }
-  }
+  foreach ($f in @($found | Where-Object { $_.action -eq 'dupe' -and $_.id -and @($_.folders).Count })) { try { Add-FoldersToReference $lib $f.id $f.folders } catch { } }
+  foreach ($f in @($done | Where-Object { $_.action -eq 'remove' })) { Add-Log ('Taken off the list to check (not a paper): ' + $f.name) }
+  $newLater = @($later | Where-Object { -not $_.waiting }).Count
+  if ($later.Count -or $done.Count) { Update-ToCheck $lib $later $done }
+  if ($newLater) { Add-Log ((Get-Plural $newLater 'PDF') + ' kept to check later (in ' + $PapersFolderName + '\' + $ToCheckFolderName + ')') }
   Fill-LibraryBox
-  if ($done) { Show-Notice 'RefSmith' ((Get-Plural $done 'PDF') + ' added to "' + (Get-LibraryName $lib) + '"' + $(if ($keep) { ', kept in ' + $PapersFolderName } else { '' })) }
+  if ($added) { Show-Notice 'RefSmith' ((Get-Plural $added 'PDF') + ' added to "' + $libName + '"' + $(if ($keep) { ', kept in ' + $PapersFolderName } else { '' })) }
+  elseif ($mode -eq 'watch' -and $newLater) { Show-CheckNotice $newLater }
+}
+
+# "N PDFs need checking": clicking the notice opens the review.
+function Show-CheckNotice([int]$n) {
+  Show-Notice 'RefSmith' ((Get-Plural $n 'PDF') + ' need' + $(if ($n -eq 1) { 's' } else { '' }) + ' checking. Click to check now.')
+  $Script:BalloonAction = 'check'
+}
+
+# The line on the main window (step 4): "3 PDFs waiting to be checked" with Check now...
+$Script:WaitingCount = 0; $Script:WaitShown = $false
+function Update-Waiting {
+  $lib = Get-CurrentLibrary
+  $n = 0; if ($lib) { $n = @(Get-ToCheck $lib).Count }
+  $Script:WaitingCount = $n
+  $show = $n -gt 0; $grow = [int](36 * $Scale)
+  if ($show -ne $Script:WaitShown) {
+    $Script:WaitShown = $show
+    $sign = $(if ($show) { 1 } else { -1 })
+    $Card4.Height += $sign * $grow; $Card5.Top += $sign * $grow; $Card5.Height -= $sign * $grow
+    $WaitBox.Visible = $show
+  }
+  $lblWait.Text = (Get-Plural $n 'PDF') + ' waiting to be checked'
 }
 
 # -- step 3 and 4 buttons, and dropping
@@ -1360,6 +1820,8 @@ $btnAddPdf.Add_Click({
   })
   $m.Show($btnAddPdf, (New-Object System.Drawing.Point(0, $btnAddPdf.Height)))
 })
+$btnCheck.Add_Click({ if ($Script:Busy) { [void][System.Windows.Forms.MessageBox]::Show($Form, 'RefSmith is busy. Try again in a moment.', $AppName); return }; Show-Waiting })
+$Drop.Add_Click({ if ($Script:Reading) { $Script:StopReading = $true } })
 # Dropped files are handled just after the drop, so the File Explorer window is not held up.
 $Script:Dropped = @()
 $DropTimer = New-Object System.Windows.Forms.Timer
@@ -1522,6 +1984,18 @@ $Timer.Add_Tick({
     Fill-LibraryBox
     Add-Log 'Ready.'
   }
+  # a citation file downloaded while a PDF's row is open (fixing it) is used for that PDF
+  if ($Script:FixTarget -and $Script:Review -and -not $Script:Paused) {
+    foreach ($f in Get-CandidateFiles) {
+      $k = $f.FullName
+      if ($Seen.ContainsKey($k) -or $f.Extension -ieq '.pdf') { continue }
+      if ($f.Length -eq 0 -or -not (Test-Finished $k)) { continue }
+      $Seen[$k] = $true
+      $Script:Review.dialog.Activate()
+      Use-CitationFileForRow $Script:FixTarget $k
+      return
+    }
+  }
   if ($Script:Busy -or $Script:Paused) { return }
   $Script:Busy = $true
   try {
@@ -1568,6 +2042,7 @@ $Form.Add_Shown({
   Mark-ExistingAsSeen
   $rl = @(Get-RecentLibraries)
   Add-Log ('Started. ' + $(if ($rl.Count) { 'Library: "' + (Get-LibraryName $rl[0]) + '".' } else { 'You will be asked which library to use.' }))
+  if ($Script:WaitingCount) { Add-Log ((Get-Plural $Script:WaitingCount 'PDF') + ' waiting to be checked: click Check now... (step 4)') }
   $Timer.Start()
 })
 $Form.Add_FormClosed({

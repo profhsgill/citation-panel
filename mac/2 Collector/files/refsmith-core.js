@@ -54,6 +54,10 @@
   // Adds items (JSON array from rsParse) to a library (its text). Duplicates (same DOI, PMID,
   // or same title and year) are merged: the existing record only gains fields it lacked.
   // -> {library: new text, added, already, labelsAdded[], labelsAlready[], total}
+  // the items of the last file read, as choices for a PDF (label + item)
+  function rsParsedCandidates() {
+    return JSON.stringify((lastItems || []).map(function (it) { return { label: label(it), itemJson: JSON.stringify(it), score: 1 }; }));
+  }
   function rsAdd(libText, itemsJson) {
     var lib = readLibrary(libText);
     if (!lib) throw new Error("not a library");
@@ -393,9 +397,9 @@
   root.rsMakeItem = rsMakeItem; root.rsFromCrossref = rsFromCrossref; root.rsPdfClues = rsPdfClues;
   root.rsFindMatch = rsFindMatch; root.rsCrossrefCandidates = rsCrossrefCandidates; root.rsSetPdf = rsSetPdf;
   root.rsDoiVariants = rsDoiVariants; root.rsFindPdf = rsFindPdf; root.rsItemInfo = rsItemInfo; root.rsLabel = rsLabel; root.rsFromCrossrefChecked = rsFromCrossrefChecked;
-  root.rsDelete = rsDelete; root.rsAddFolders = rsAddFolders;
+  root.rsDelete = rsDelete; root.rsAddFolders = rsAddFolders; root.rsParsedCandidates = rsParsedCandidates;
   if (typeof module !== "undefined" && module.exports)
     module.exports = { rsParse: rsParse, rsAddParsed: rsAddParsed, rsLastLibrary: rsLastLibrary, rsSelfTest: rsSelfTest, rsCount: rsCount, rsNewLibrary: rsNewLibrary, rsAdd: rsAdd, rsList: rsList, rsDelete: rsDelete,
       rsMakeItem: rsMakeItem, rsFromCrossref: rsFromCrossref, rsPdfClues: rsPdfClues, rsFindMatch: rsFindMatch,
-      rsCrossrefCandidates: rsCrossrefCandidates, rsSetPdf: rsSetPdf, rsDoiVariants: rsDoiVariants, rsFindPdf: rsFindPdf, rsItemInfo: rsItemInfo, rsLabel: rsLabel, rsFromCrossrefChecked: rsFromCrossrefChecked, rsAddFolders: rsAddFolders };
+      rsCrossrefCandidates: rsCrossrefCandidates, rsSetPdf: rsSetPdf, rsDoiVariants: rsDoiVariants, rsFindPdf: rsFindPdf, rsItemInfo: rsItemInfo, rsLabel: rsLabel, rsFromCrossrefChecked: rsFromCrossrefChecked, rsAddFolders: rsAddFolders, rsParsedCandidates: rsParsedCandidates };
 })(typeof window !== "undefined" ? window : this);

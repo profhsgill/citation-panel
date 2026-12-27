@@ -62,9 +62,23 @@ THE WINDOW, STEP BY STEP
    RefSmith reads the DOI (or the title) inside each PDF, then:
      - if the paper is already in the library, it attaches the PDF to it;
      - if not, it fetches the reference from Crossref and adds it.
-   When there are several PDFs, or it is not sure, you see a list first:
-   tick what to add, double-click a row to choose the right paper or type it
-   in. The same PDF is never kept twice.
+   When there are several PDFs, or it is not sure, you see a review first:
+     Ready      found with confidence (ticked). "All" ticks or unticks them.
+     Needs you  not sure which paper. Click a row to fix it: pick a possible
+                paper, paste a DOI, PMID, link or title, drop a citation file,
+                or type it in. Tip: click "Open PDF", go to the journal page
+                and download its citation file - it fills in the open row.
+     Skipped    already in the library, or the same file twice.
+   "Add ticked" adds what is ticked. Anything not added waits in "To check",
+   so closing the window loses nothing. While many PDFs are read, click the
+   dashed box to stop and review what is read so far.
+
+   PDFs TO CHECK
+   Step 4 shows "N PDFs waiting to be checked" with "Check now...". They are
+   kept in Papers\To check, listed in "<library> - PDFs to check.json", and
+   nothing is read again. A downloaded PDF that RefSmith is not sure about
+   goes there quietly, with a notice you can click.
+   The same PDF is never kept twice.
    "Keep PDF in library" (ticked): a copy of each PDF goes into a folder named
    Papers next to the library, named like "Kong 2026 - Microneedle.pdf".
    Folders inside the folder you chose are kept: a PDF from "Asthma\Mouse
