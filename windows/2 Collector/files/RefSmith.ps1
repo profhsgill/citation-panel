@@ -908,7 +908,7 @@ function Show-LibraryList {
       if ($needle -and -not (($r.title + ' ' + $r.author + ' ' + $r.journal + ' ' + $r.year + ' ' + $r.folders).ToLower().Contains($needle))) { continue }
       $it = New-Object System.Windows.Forms.ListViewItem([string]$r.year)
       [void]$it.SubItems.Add([string]$r.author); [void]$it.SubItems.Add([string]$r.title); [void]$it.SubItems.Add([string]$r.journal)
-      [void]$it.SubItems.Add($(if ($r.pdf) { 'PDF' } else { '' }))
+      [void]$it.SubItems.Add($(if ($r.pdf) { 'PDF' } elseif ([int]$r.supp) { [string][char]0x2014 } else { '' }) + $(if ([int]$r.supp) { ' +' + $r.supp } else { '' }))
       [void]$it.SubItems.Add([string]$r.folders)
       $it.Tag = [string]$r.id; $it.ToolTipText = [string]$r.pdf
       [void]$lv.Items.Add($it); $shown++
@@ -1146,7 +1146,7 @@ function Get-PdfFolders([string]$path) { if ($Script:PdfSubfolders.ContainsKey($
 # haspdf (its reference already has a PDF), dupe (the same file is already kept), choose (not sure), none.
 function Get-PdfFinding([string]$path, [string]$libText, $hashesSeen) {
   $f = [pscustomobject]@{ path = $path; name = (Split-Path -Leaf $path); hash = ''; action = 'none'; id = ''; itemJson = ''; label = ''
-    candidates = @(); clues = $null; cluesJson = '{}'; note = ''; folders = @(Get-PdfFolders $path) }
+    candidates = @(); clues = $null; cluesJson = '{}'; note = ''; folders = @(Get-PdfFolders $path); supp = $false; paperPdf = $true }
   try { $f.hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLower() } catch { $f.note = 'it could not be read'; return $f }
   if ($hashesSeen.ContainsKey($f.hash)) { $f.action = 'dupe'; $f.note = 'same file as ' + $hashesSeen[$f.hash]; return $f }
   $hashesSeen[$f.hash] = $f.name
@@ -1155,13 +1155,18 @@ function Get-PdfFinding([string]$path, [string]$libText, $hashesSeen) {
   try { $inside = Read-PdfInside $path } catch { $f.note = 'it could not be read as a PDF'; return $f }
   $f.cluesJson = Invoke-Reader 'rsPdfClues' @([string]$inside.text, [string]$inside.meta)
   $f.clues = ConvertFrom-Json $f.cluesJson
-  # A supplement to a paper: not the paper itself (its paper is named, if a DOI says which)
+  # A supplement to a paper: it is kept with its paper's reference (made from the DOI if the library lacks it)
   if ($f.clues.supplement) {
-    $of = ''
-    foreach ($cd in @($f.clues.doiCandidates | Select-Object -First 2)) {
-      try { $j = Get-WebText ('https://api.crossref.org/works/' + (ConvertTo-UrlDoi ([string]$cd.doi))); $of = [string](ConvertFrom-Json (Invoke-Reader 'rsFromCrossrefChecked' @($j, '{}'))).label; break } catch { }
+    $f.supp = $true
+    foreach ($cd in @($f.clues.doiCandidates | Select-Object -First 3)) {
+      try { $j = Get-WebText ('https://api.crossref.org/works/' + (ConvertTo-UrlDoi ([string]$cd.doi))) } catch { continue }
+      $c = ConvertFrom-Json (Invoke-Reader 'rsFromCrossrefChecked' @($j, '{}'))
+      $f.action = 'add'; $f.itemJson = [string]$c.itemJson; $f.label = [string]$c.label
+      $have = ConvertFrom-Json (Invoke-Reader 'rsItemByDoi' @($libText, [string](ConvertFrom-Json $f.itemJson).DOI))
+      $f.paperPdf = [bool]$have.pdf
+      return $f
     }
-    $f.note = 'supplementary file' + $(if ($of) { ' of ' + $of } else { '' }) + ' - not the paper itself'
+    $f.note = 'supplementary file: which paper is it for?'
     return $f
   }
   $m = ConvertFrom-Json (Invoke-Reader 'rsFindMatch' @($libText, $f.cluesJson))
@@ -1234,8 +1239,24 @@ function Complete-PdfFinding($f, [string]$lib, [bool]$keep, $folders) {
   if (-not $id) { return }
   # the folder labels must be saved before the PDF is filed: if they cannot be, this PDF stops here (it stays in To check)
   try { Add-FoldersToReference $lib $id $folders } catch { throw ('its folder labels could not be saved (' + $_.Exception.Message + ')') }
-  if (-not $keep) { if ($f.action -ne 'add') { Add-Log ('PDF is of a paper already in the library: ' + $f.label + ' (PDF not kept)') }; return }
+  if (-not $keep) { if ($f.action -ne 'add' -or $f.supp) { Add-Log ($(if ($f.supp) { 'Supplement' } else { 'PDF' }) + ' not kept ("Keep PDF in library" is off): ' + $f.label) }; return }
   $info = ConvertFrom-Json (Invoke-Reader 'rsItemInfo' @((Read-TextFile $lib), [string]$id))
+  if ($f.supp) {
+    # next to the paper's PDF, named after it: "... - Supplement.pdf", "... - Supplement 2.pdf"
+    if ($info.pdf) {
+      $relDir = ([string]$info.pdf -replace '/[^/]*$', ''); $base = [IO.Path]::GetFileNameWithoutExtension(([string]$info.pdf -replace '/', '\'))
+    } else {
+      $who = (@($info.author, $info.year) | Where-Object { $_ }) -join ' '
+      $base = Get-SafeFileName ($(if ($who) { $who + ' - ' } else { '' }) + (([string]$info.title -split '[:.?]')[0]))
+      $relDir = (@($PapersFolderName) + @($f.folders | ForEach-Object { Get-SafeFileName ([string]$_) })) -join '/'
+    }
+    $n = [int]$info.supp + 1
+    $target = Copy-NextToLibrary $f.path $lib ($relDir -replace '/', [IO.Path]::DirectorySeparatorChar) ($base + ' - Supplement' + $(if ($n -gt 1) { " $n" } else { '' }) + '.pdf')
+    $rel = $relDir + '/' + (Split-Path -Leaf $target)
+    Write-Library $lib (Invoke-Reader 'rsAddSupp' @((Read-TextFile $lib), [string]$id, $rel, [string]$f.hash))
+    Add-Log ('Supplement kept: ' + $rel + '  (' + $info.label + ')')
+    return
+  }
   $who = (@($info.author, $info.year) | Where-Object { $_ }) -join ' '
   $short = ([string]$info.title -split '[:.?]')[0]
   $fileName = (Get-SafeFileName ($(if ($who) { $who + ' - ' } else { '' }) + $short)) + '.pdf'
@@ -1320,7 +1341,7 @@ function Update-ToCheck([string]$lib, $later, $finished) {
 # (dropped, chosen, or downloaded while the row is open), typing it in, or removing it from the list.
 # Returns @{ add = findings to add now; later = findings to keep in "To check"; done = waiting ones to take off the list }.
 $WarnBg = Rgb 255 251 235; $WarnLine = Rgb 253 230 138; $WarnText = Rgb 180 83 9; $WarnDark = Rgb 120 53 15
-$OkBg = Rgb 204 251 241; $OkText = Rgb 15 118 110; $Slate = Rgb 226 232 240
+$OkBg = Rgb 204 251 241; $OkText = Rgb 15 118 110; $Slate = Rgb 226 232 240; $SuppBg = Rgb 237 233 254; $SuppFg = Rgb 76 29 149
 $SemiBold = New-Object System.Drawing.Font('Segoe UI Semibold', 9.4)
 $LinkFont = New-Object System.Drawing.Font('Segoe UI Semibold', 8.25, [System.Drawing.FontStyle]::Underline)
 $Script:FixTarget = $null
@@ -1345,7 +1366,8 @@ function Show-PdfReview($findings, [string]$heading, [string]$subheading) {
   $d.FormBorderStyle = 'Sizable'; $d.MaximizeBox = $true; $d.MinimumSize = (Sz 560 360); $d.ShowInTaskbar = $true; $d.MinimizeBox = $true
   # in front when it opens, but not kept in front: an opened PDF must be able to sit beside or over it
   $d.TopMost = $true; $d.Add_Shown({ $this.Activate(); $this.TopMost = $false })
-  $R = @{ rows = @(); groups = @{}; result = $null; dialog = $d; syncing = $false }
+  $R = @{ rows = @(); groups = @{}; result = $null; dialog = $d; syncing = $false
+    lib = (Get-CurrentLibrary); keep = [bool]$chkKeepPdf.Checked; found = @($findings) }
   $Script:Review = $R
 
   # header, footer, and the scrolling list
@@ -1361,7 +1383,8 @@ function Show-PdfReview($findings, [string]$heading, [string]$subheading) {
   $ft.Add_Paint({ param($s, $e) $pen = New-Object System.Drawing.Pen($Line); $e.Graphics.DrawLine($pen, 0, 0, $s.Width, 0); $pen.Dispose() })
   $note = New-Label 'Anything not added waits in "To check". Closing this window loses nothing.' (Pt 14 10) (Sz 330 30)
   $note.Font = $Small; $note.ForeColor = $Muted; $note.AutoEllipsis = $false; $note.Anchor = 'Top, Left, Right'
-  $btnLater = New-Btn 'Save all for later' (Pt 408 10) 136 'normal'; $btnLater.Anchor = 'Top, Right'
+  $btnLater = New-Btn 'Close' (Pt 444 10) 100 'normal'; $btnLater.Anchor = 'Top, Right'
+  $Script:Tips.SetToolTip($btnLater, 'Close this window. Anything not added waits in "To check".')
   $btnAdd = New-Btn 'Add ticked' (Pt 552 10) 134 'gold'; $btnAdd.Anchor = 'Top, Right'
   foreach ($c in $note, $btnLater, $btnAdd) { $ft.Controls.Add($c) }
   $flow = $null; try { $flow = New-Object RefSmith.StayList } catch { }
@@ -1377,28 +1400,45 @@ function Show-PdfReview($findings, [string]$heading, [string]$subheading) {
     @{ key = 'ready'; title = 'Ready'; text = 'Found with confidence'; bg = $OkBg; fg = $OkText; tint = (Rgb 248 250 252); all = $true }
     @{ key = 'need'; title = 'Needs you'; text = 'Not sure which paper: click a row to fix it'; bg = (Rgb 254 243 199); fg = $WarnDark; tint = $WarnBg; all = $true }
     @{ key = 'skip'; title = 'Skipped'; text = 'Nothing to do'; bg = $Slate; fg = $Navy; tint = (Rgb 248 250 252); all = $false }
+    @{ key = 'added'; title = 'Added'; text = 'Filed in Papers, in their folders'; bg = $Slate; fg = $Navy; tint = (Rgb 248 250 252); all = $false }
   )
   foreach ($gd in $R.groupDefs) {
     $mine = @($findings | Where-Object { (Get-ReviewGroup $_) -eq $gd.key })
     if (-not $mine.Count) { continue }
+    if ($gd.key -eq 'ready') { $mine = Get-WithSupplements $mine }
     $g = New-GroupHeader $gd -1
     foreach ($f in $mine) { [void](New-ReviewRow $f $gd.key $g) }
     Set-GroupView $g
   }
   $flow.Add_Resize({ $w = & $Script:Review.width; foreach ($c in $this.Controls) { $c.Width = $w } })
 
-  # buttons, and closing with the window's X (same as Save all for later)
+  # Add ticked: added here and now; the window stays open (added rows move to "Added", problems stay with their reason)
   $btnAdd.Add_Click({
     $R = $Script:Review
     if ($R.checking) { $R.stopCheck = $true; return }   # finish checking again first
-    $add = @(); $later = @(); $done = @()
+    if ($Script:FixTarget) { Close-Fix $Script:FixTarget }
+    $todo = @()
     foreach ($rs in $R.rows) {
-      $f = $rs.f
-      if ($f.action -eq 'remove') { if ($f.waiting) { $done += $f }; continue }
-      if ($rs.group -eq 'skip') { continue }
-      if ($rs.chk -and $rs.chk.Checked -and @('add', 'attach') -contains $f.action) { $add += $f } else { $later += $f }
+      if (@('skip', 'added') -contains $rs.group -or $rs.f.action -eq 'remove') { continue }
+      if ($rs.chk -and $rs.chk.Checked -and @('add', 'attach') -contains $rs.f.action) { $todo += $rs.f }
     }
-    $R.result = @{ add = $add; later = $later; done = $done }; $R.dialog.Close()
+    if (-not $todo.Count) { return }
+    $old = $R.dialog.Cursor; $R.dialog.Cursor = 'WaitCursor'
+    try {
+      $res = Add-Findings $todo $R.found $R.lib $R.keep $R.dialog
+      $doneNow = @(@($res.added) | Where-Object { $_.waiting })
+      if ($doneNow.Count) { Update-ToCheck $R.lib @() $doneNow }
+      foreach ($rs in @($R.rows)) {
+        if (@($res.added) -contains $rs.f) { Move-RowToGroup $rs 'added' }
+        elseif ($res.failed.ContainsKey($rs.f)) {
+          $rs.title.Text = 'Could not be finished: ' + $res.failed[$rs.f]; $rs.title.ForeColor = Rgb 185 28 28
+          $Script:Tips.SetToolTip($rs.title, $rs.title.Text)
+        }
+      }
+      foreach ($g in @($R.groups.Values)) { Set-GroupView $g }
+    } finally { $R.dialog.Cursor = $old }
+    Fill-LibraryBox
+    Update-ReviewCounts
   })
   $btnLater.Add_Click({ $Script:Review.dialog.Close() })
   $d.Add_Activated({ try { [void](Use-DownloadForRow) } catch { } })
@@ -1411,7 +1451,7 @@ function Show-PdfReview($findings, [string]$heading, [string]$subheading) {
     $later = @(); $done = @()
     foreach ($rs in $R.rows) {
       if ($rs.f.action -eq 'remove') { if ($rs.f.waiting) { $done += $rs.f }; continue }
-      if ($rs.group -ne 'skip') { $later += $rs.f }
+      if (@('skip', 'added') -notcontains $rs.group) { $later += $rs.f }
     }
     $R.result = @{ add = @(); later = $later; done = $done }
   })
@@ -1523,6 +1563,29 @@ function Invoke-CheckAgain($g) {
   Add-Log ('Checked again: ' + $found + ' of ' + $todo.Count + ' PDFs that needed you are now found')
 }
 
+# Moves an added row into "Added" (made, collapsed, at the end when first needed).
+function Move-RowToGroup($rs, [string]$key) {
+  if ($key -ne 'added') { Move-RowToReady $rs; return }
+  $R = $Script:Review; $flow = $R.flow
+  $g = $R.groups['added']
+  if (-not $g) { $gd = @($R.groupDefs | Where-Object { $_.key -eq 'added' })[0]; $g = New-GroupHeader $gd -1; $g.collapsed = $true }
+  $flow.SuspendLayout()
+  try {
+    if ($Script:FixTarget -eq $rs) { Close-Fix $rs }
+    $rs.g.rows = @($rs.g.rows | Where-Object { $_ -ne $rs })
+    $g.rows = @($g.rows) + @($rs)
+    $rs.g = $g; $rs.group = 'added'
+    $flow.Controls.SetChildIndex($rs.row, $flow.Controls.Count - 1)
+    if ($rs.chk) { $R.syncing = $true; $rs.chk.Checked = $false; $R.syncing = $false; $rs.chk.Visible = $false }
+    if ($rs.toggle) { $rs.toggle.Visible = $false }
+    if ($rs.scholar) { $rs.scholar.Visible = $false }
+    $rs.title.ForeColor = $Muted
+    foreach ($c in $rs.row, $rs.title) { $c.Cursor = [System.Windows.Forms.Cursors]::Default }
+    Set-Chip $rs.chip 'added' $OkBg $OkText
+    $rs.chip.Left = $rs.row.Width - $rs.chip.PreferredWidth - [int](12 * $Scale)
+  } finally { $flow.ResumeLayout($true) }
+}
+
 # Moves a row (now found) from Needs you to the top of Ready, ticked and marked "found now".
 function Move-RowToReady($rs) {
   $R = $Script:Review; $flow = $R.flow
@@ -1540,12 +1603,31 @@ function Move-RowToReady($rs) {
     if ($rs.scholar) { $rs.scholar.Visible = $false }
     $rs.row.Visible = $true
     Set-RowText $rs
-    Set-Chip $rs.chip 'found now' $OkBg $OkText
+    if (-not $rs.f.supp) { Set-Chip $rs.chip 'found now' $OkBg $OkText }
     $rs.chip.Left = $rs.row.Width - $rs.chip.PreferredWidth - [int](12 * $Scale)
     if ($rs.toggle) { $rs.toggle.Text = 'Change' }
     if ($rs.chk) { $rs.chk.Enabled = $true; $R.syncing = $true; $rs.chk.Checked = $true; $R.syncing = $false }
     if (@($ready.rows).Count -gt 6 -and -not $ready.more) { New-MorePanel $ready }
   } finally { $flow.ResumeLayout($true) }
+}
+
+# Ready: each supplement right under its paper (same DOI); supplements whose paper is not here at the end.
+function Get-WithSupplements($list) {
+  $doiOf = { param($x) try { ([string](ConvertFrom-Json ([string]$x.itemJson)).DOI).ToLower() } catch { '' } }
+  $papers = @($list | Where-Object { -not $_.supp }); $supps = @($list | Where-Object { $_.supp })
+  if (-not $supps.Count) { return ,@($list) }
+  $out = @(); $used = @{}
+  foreach ($p in $papers) {
+    $out += $p; $d = & $doiOf $p
+    if (-not $d) { continue }
+    foreach ($s in $supps) {
+      if ($used.ContainsKey($s) -or (& $doiOf $s) -ne $d) { continue }
+      $s | Add-Member -NotePropertyName under -NotePropertyValue $true -Force
+      $s.paperPdf = $true; $used[$s] = $true; $out += $s
+    }
+  }
+  foreach ($s in $supps) { if (-not $used.ContainsKey($s)) { $out += $s } }
+  return ,$out
 }
 
 # Which rows of a group show: none when collapsed; else the first 6 unless "show all".
@@ -1636,7 +1718,8 @@ function New-ReviewRow($f, [string]$group, $g) {
 function Set-RowText($rs) {
   $f = $rs.f
   $fixed = @('add', 'attach') -contains $f.action
-  if ($fixed) { $rs.title.Text = $f.label; $rs.title.Font = $SemiBold; $rs.title.ForeColor = $Ink }
+  if ($fixed -and $f.supp) { $rs.title.Text = $(if ($f.under) { [char]0x21B3 + ' ' } else { '' }) + 'Supplement of ' + $f.label; $rs.title.Font = $SemiBold; $rs.title.ForeColor = $Ink }
+  elseif ($fixed) { $rs.title.Text = $f.label; $rs.title.Font = $SemiBold; $rs.title.ForeColor = $Ink }
   elseif ($rs.group -eq 'need') {
     $why = switch ($f.action) { 'choose' { if (@($f.candidates).Count -gt 1) { (Get-Plural @($f.candidates).Count 'possible paper') } else { 'One possible paper: please check it' } } default { [string]$f.note } }
     if (-not $why) { $why = 'Nothing found inside' }
@@ -1648,11 +1731,12 @@ function Set-RowText($rs) {
   $rs.file.Text = $fileText
   $rs.file.Width = [Math]::Min($rs.file.PreferredWidth + [int](2 * $Scale), [int]($rs.row.Width * 0.55))
   $Script:Tips.SetToolTip($rs.file, $fileText)
-  switch ($f.action) {
+  if ($fixed -and $f.supp) { Set-Chip $rs.chip $(if ($f.paperPdf) { 'supplement' } else { 'supplement  -  no paper PDF' }) $SuppBg $SuppFg }
+  else { switch ($f.action) {
     'add'    { Set-Chip $rs.chip 'new' $OkBg $OkText }
     'attach' { Set-Chip $rs.chip 'attach to existing' $Slate $Navy }
     default  { Set-Chip $rs.chip '' $Slate $Navy }
-  }
+  } }
   $rs.chip.Left = $rs.row.Width - $rs.chip.PreferredWidth - [int](12 * $Scale)
   if ($rs.chk) { $rs.chk.Enabled = $fixed }
 }
@@ -1681,6 +1765,7 @@ function Update-ReviewCounts {
 
 # ---- fixing one row
 function Switch-Fix($rs) {
+  if ($rs.group -eq 'added') { return }
   if ($rs.fix -and $rs.fix.Visible) { Close-Fix $rs; return }
   if ($Script:FixTarget -and $Script:FixTarget -ne $rs) { Close-Fix $Script:FixTarget }
   if (-not $rs.fix) { New-FixPanel $rs }
@@ -1713,6 +1798,15 @@ function New-FixPanel($rs) {
   $p.Location = (Pt 32 46); $p.Width = $fw; $p.BackColor = $WarnBg; $p.Anchor = 'Top, Left, Right'
   $p.Add_Paint({ param($s, $e) $pen = New-Object System.Drawing.Pen($WarnLine, [single]$Px); $e.Graphics.DrawRectangle($pen, 0, 0, $s.Width - $Px, $s.Height - $Px); $pen.Dispose() })
   $mk = { param($t) $l = New-Label $t (Pt 10 0) (Sz ($fw / $Scale - 20) 16); $l.Font = New-Object System.Drawing.Font('Segoe UI', 7.8, [System.Drawing.FontStyle]::Bold); $l.ForeColor = $WarnDark; $l.Anchor = 'Top, Left, Right'; $l }
+  $rs.lblKind = & $mk 'This PDF is'
+  $rs.kind = New-Object System.Windows.Forms.Panel; $rs.kind.Location = (Pt 10 0); $rs.kind.Size = New-Object System.Drawing.Size([int]($fw - 20 * $Scale), [int](22 * $Scale)); $rs.kind.Anchor = 'Top, Left, Right'; $rs.kind.BackColor = $WarnBg
+  $rs.kindPaper = New-Object System.Windows.Forms.RadioButton; $rs.kindPaper.Text = 'the paper itself'; $rs.kindPaper.AutoSize = $true; $rs.kindPaper.Location = (Pt 0 1); $rs.kindPaper.BackColor = $WarnBg
+  $rs.kindSupp = New-Object System.Windows.Forms.RadioButton; $rs.kindSupp.Text = 'a supplement to a paper'; $rs.kindSupp.AutoSize = $true; $rs.kindSupp.Location = (Pt 150 1); $rs.kindSupp.BackColor = $WarnBg
+  $rs.kind.Controls.Add($rs.kindPaper); $rs.kind.Controls.Add($rs.kindSupp)
+  $rs.asSupp = [bool]$rs.f.supp
+  if ($rs.asSupp) { $rs.kindSupp.Checked = $true } else { $rs.kindPaper.Checked = $true }
+  $rs.kindSupp.Tag = $rs
+  $rs.kindSupp.Add_CheckedChanged({ $rs = $this.Tag; $rs.asSupp = $this.Checked; Set-KindWords $rs; if ($rs.det.Visible) { Show-Details $rs ([int]$rs.detIndex) } })
   $rs.lblCands = & $mk 'Possible papers'
   $rs.cands = New-Object System.Windows.Forms.Panel; $rs.cands.Location = (Pt 10 0); $rs.cands.Width = [int]($fw - 20 * $Scale); $rs.cands.Anchor = 'Top, Left, Right'; $rs.cands.BackColor = $WarnBg
   $rs.lblSearch = & $mk 'Paste a DOI, PMID, link or title, or type author + year + a few words'
@@ -1741,11 +1835,12 @@ function New-FixPanel($rs) {
   $rs.lnkPm = New-Link ('PubMed ' + [char]0x2197); $rs.lnkPm.Margin = New-Object System.Windows.Forms.Padding(0, [int](4 * $Scale), 0, 0)
   $rs.lnkDoi.Add_Click({ if ($this.Tag) { Start-Process ([string]$this.Tag) } }); $rs.lnkPm.Add_Click({ if ($this.Tag) { Start-Process ([string]$this.Tag) } })
   $rs.detLinks.Controls.Add($rs.lnkDoi); $rs.detLinks.Controls.Add($rs.lnkPm)
-  $rs.btnConfirm = New-Btn 'Confirm' (Pt 0 0) 90 'gold'; $rs.btnConfirm.Height = [int](26 * $Scale); $rs.btnConfirm.Anchor = 'Top, Right'; $rs.btnConfirm.Left = [int]($dw - 100 * $Scale); $rs.btnConfirm.Tag.rs = $rs
-  $rs.btnCancel = New-Btn 'Cancel' (Pt 0 0) 80 'normal'; $rs.btnCancel.Height = [int](26 * $Scale); $rs.btnCancel.Anchor = 'Top, Right'; $rs.btnCancel.Left = [int]($dw - 186 * $Scale); $rs.btnCancel.Tag.rs = $rs
+  $rs.btnConfirm = New-Btn 'Confirm' (Pt 0 0) 160 'gold'; $rs.btnConfirm.Height = [int](26 * $Scale); $rs.btnConfirm.Anchor = 'Top, Right'; $rs.btnConfirm.Left = [int]($dw - 170 * $Scale); $rs.btnConfirm.Tag.rs = $rs
+  $rs.btnCancel = New-Btn 'Cancel' (Pt 0 0) 80 'normal'; $rs.btnCancel.Height = [int](26 * $Scale); $rs.btnCancel.Anchor = 'Top, Right'; $rs.btnCancel.Left = [int]($dw - 256 * $Scale); $rs.btnCancel.Tag.rs = $rs
   foreach ($c in $rs.detText, $rs.detLinks, $rs.btnConfirm, $rs.btnCancel) { $rs.det.Controls.Add($c) }
-  foreach ($c in $rs.lblCands, $rs.cands, $rs.det, $rs.lblSearch, $rs.search, $rs.btnFind, $rs.msg, $rs.lblFile, $rs.drop, $rs.btnHand, $rs.btnRemove) { $p.Controls.Add($c) }
+  foreach ($c in $rs.lblKind, $rs.kind, $rs.lblCands, $rs.cands, $rs.det, $rs.lblSearch, $rs.search, $rs.btnFind, $rs.msg, $rs.lblFile, $rs.drop, $rs.btnHand, $rs.btnRemove) { $p.Controls.Add($c) }
   $rs.fix = $p; $rs.row.Controls.Add($p)
+  Set-KindWords $rs
   if ($rs.f.clues -and $rs.f.clues.title -and $rs.group -eq 'need') { $rs.search.Text = [string]$rs.f.clues.title }
 
   $rs.btnFind.Add_Click({ Find-ForRow $this.Tag.rs })
@@ -1763,6 +1858,7 @@ function New-FixPanel($rs) {
     $c = @($rs.f.candidates)[$i]
     if (-not $c) { return }
     $rs.f.action = 'add'; $rs.f.itemJson = [string]$c.itemJson; $rs.f.label = [string]$c.label; $rs.f.id = ''
+    Set-RowSupp $rs
     $rs.msg.Text = ''
     Complete-RowFix $rs
   })
@@ -1783,6 +1879,8 @@ function New-FixPanel($rs) {
     $newId = Show-HandForm 'article-journal' $pre $Script:Review.dialog
     if ($newId) {
       $rs.f.action = 'attach'; $rs.f.id = $newId; $rs.f.itemJson = ''
+      $rs.f.supp = [bool]$rs.asSupp
+      if ($rs.f.supp) { $rs.f.paperPdf = [bool](ConvertFrom-Json (Invoke-Reader 'rsItemInfo' @((Read-TextFile (Get-CurrentLibrary)), $newId))).pdf }
       $rs.f.label = [string](ConvertFrom-Json (Invoke-Reader 'rsItemInfo' @((Read-TextFile (Get-CurrentLibrary)), $newId))).label
       Complete-RowFix $rs
     }
@@ -1849,13 +1947,38 @@ function Format-ItemDetails([string]$json) {
   return ($lines -join "`r`n")
 }
 
+# The words that follow the choice "the paper itself / a supplement to a paper"
+function Set-KindWords($rs) {
+  $rs.btnConfirm.Text = $(if ($rs.asSupp) { 'Confirm as supplement' } else { 'Confirm' })
+  $rs.lblCands.Text = $(if ($rs.asSupp) { 'Which paper is it a supplement of? Possible papers' } else { 'Possible papers' })
+}
+# Confirmed: a supplement (or not), and whether its paper already has its PDF
+function Set-RowSupp($rs) {
+  $rs.f.supp = [bool]$rs.asSupp
+  if (-not $rs.f.supp) { return }
+  $rs.f.paperPdf = $false
+  try {
+    $d = [string](ConvertFrom-Json $rs.f.itemJson).DOI
+    if ($d) { $rs.f.paperPdf = [bool](ConvertFrom-Json (Invoke-Reader 'rsItemByDoi' @((Read-TextFile (Get-CurrentLibrary)), $d))).pdf }
+    if (-not $rs.f.paperPdf) { foreach ($o in $Script:Review.rows) { if ($o -ne $rs -and -not $o.f.supp -and $o.f.itemJson -and ([string](ConvertFrom-Json $o.f.itemJson).DOI) -eq $d) { $rs.f.paperPdf = $true } } }
+  } catch { }
+}
+
 function Show-Details($rs, [int]$i) {
   $c = @($rs.f.candidates | Where-Object { $_ })[$i]
   if (-not $c) { $rs.det.Visible = $false; Set-FixLayout $rs; return }
   $rs.detIndex = $i
-  $rs.detText.Text = Format-ItemDetails ([string]$c.itemJson)
   $doi = ''; $pmid = ''
   try { $it = ConvertFrom-Json ([string]$c.itemJson); $doi = [string]$it.DOI; $pmid = [string]$it.PMID } catch { }
+  $txt = Format-ItemDetails ([string]$c.itemJson)
+  # already in the library? (then it is attached to that reference, not added again)
+  try {
+    if ($doi) {
+      $have = ConvertFrom-Json (Invoke-Reader 'rsItemByDoi' @((Read-TextFile (Get-CurrentLibrary)), $doi))
+      if ($have.id) { $txt += "`r`n" + 'Already in your library' + $(if ($rs.asSupp) { ': the supplement is attached to it' } else { ': the PDF is attached to it' }) }
+    }
+  } catch { }
+  $rs.detText.Text = $txt
   $rs.lnkDoi.Visible = [bool]$doi; $rs.lnkDoi.Tag = $(if ($doi) { 'https://doi.org/' + $doi } else { '' })
   $rs.lnkPm.Visible = [bool]$pmid; $rs.lnkPm.Tag = $(if ($pmid) { 'https://pubmed.ncbi.nlm.nih.gov/' + $pmid + '/' } else { '' })
   $rs.det.Visible = $true
@@ -1871,6 +1994,8 @@ function Set-FixMessage($rs, [string]$text, $color) {
 function Set-FixLayout($rs) {
   if (-not $rs.fix) { return }
   $y = [int](8 * $Scale); $gap = [int](6 * $Scale)
+  $rs.lblKind.Top = $y; $y += $rs.lblKind.Height + [int](1 * $Scale)
+  $rs.kind.Top = $y; $y += $rs.kind.Height + $gap
   $rs.lblCands.Top = $y; $y += $rs.lblCands.Height + [int](2 * $Scale)
   $rs.cands.Top = $y; $y += $rs.cands.Height + $gap
   if ($rs.det.Visible) {
@@ -1973,7 +2098,7 @@ function Use-CitationFileForRow($rs, [string]$path) {
 function Set-BatchDuplicates($found) {
   $taken = @{}
   foreach ($f in $found) {
-    if (@('attach', 'add', 'haspdf') -notcontains $f.action) { continue }
+    if (@('attach', 'add', 'haspdf') -notcontains $f.action -or $f.supp) { continue }
     $key = ''
     if ($f.id) { $key = 'id:' + $f.id }
     elseif ($f.itemJson) { try { $it = ConvertFrom-Json $f.itemJson; if ($it.DOI) { $key = 'doi:' + ([string]$it.DOI).ToLower() } } catch { } }
@@ -2038,6 +2163,25 @@ function Show-Waiting {
 }
 
 
+# Adds findings to the library and files their PDFs. Problems are shown (owner: the window in front).
+function Add-Findings($todo, $found, [string]$lib, [bool]$keep, $owner) {
+  $foldersOf = @{}
+  foreach ($f in @($found)) { if ($f.hash) { if (-not $foldersOf.ContainsKey($f.hash)) { $foldersOf[$f.hash] = @() }; $foldersOf[$f.hash] = @($foldersOf[$f.hash] + $f.folders | Select-Object -Unique) } }
+  $added = @(); $failed = @{}; $problems = @()
+  foreach ($f in @($todo)) {
+    try { Complete-PdfFinding $f $lib $keep $(if ($f.hash) { $foldersOf[$f.hash] } else { $f.folders }); $added += $f }
+    catch { Add-Log ('Problem with ' + $f.name + ': ' + $_.Exception.Message); $problems += ($f.name + ': ' + $_.Exception.Message); $failed[$f] = $_.Exception.Message }
+  }
+  if ($problems.Count) {
+    $list = (@($problems | Select-Object -First 5) -join "`r`n")
+    if ($problems.Count -gt 5) { $list += "`r`n... and " + ($problems.Count - 5) + ' more (see Full log)' }
+    [void][System.Windows.Forms.MessageBox]::Show($owner, ((Get-Plural $problems.Count 'PDF') + ' could not be finished and stay in "To check":' + "`r`n`r`n" + $list + "`r`n`r`n" +
+      (Get-Plural $added.Count 'PDF') + ' were added.'), $AppName, 'OK', 'Warning')
+  }
+  if ($added.Count) { Show-Notice 'RefSmith' ((Get-Plural $added.Count 'PDF') + ' added to "' + (Get-LibraryName $lib) + '"' + $(if ($keep) { ', kept in ' + $PapersFolderName } else { '' })) }
+  return @{ added = $added; failed = $failed }
+}
+
 function Finish-Pdfs($found, [string]$mode, [string]$lib) {
   $found = @($found | Where-Object { $_ })
   if (-not $found.Count) { return }
@@ -2065,13 +2209,13 @@ function Finish-Pdfs($found, [string]$mode, [string]$lib) {
     $r = Show-PdfReview $found $head ('for library "' + $libName + '"')
     $todo = @($r.add); $later = @($r.later); $done = @($r.done)
   }
-  # the same PDF in two folders: its reference gets both folder names
-  $foldersOf = @{}
-  foreach ($f in $found) { if ($f.hash) { if (-not $foldersOf.ContainsKey($f.hash)) { $foldersOf[$f.hash] = @() }; $foldersOf[$f.hash] = @($foldersOf[$f.hash] + $f.folders | Select-Object -Unique) } }
-  $added = 0; $problems = @()
-  foreach ($f in $todo) {
-    try { Complete-PdfFinding $f $lib $keep $(if ($f.hash) { $foldersOf[$f.hash] } else { $f.folders }); $added++; if ($f.waiting) { $done += $f } }
-    catch { Add-Log ('Problem with ' + $f.name + ': ' + $_.Exception.Message); $problems += ($f.name + ': ' + $_.Exception.Message); if (-not $f.waiting) { $later += $f } }
+  # (in the review window, adding is done there: the window stays open)
+  $added = 0
+  if (@($todo).Count) {
+    $res = Add-Findings $todo $found $lib $keep $Form
+    $added = @($res.added).Count
+    foreach ($f in @($res.added)) { if ($f.waiting) { $done += $f } }
+    foreach ($f in @($todo)) { if ($res.failed.ContainsKey($f) -and -not $f.waiting) { $later += $f } }
   }
   # a PDF already kept, found again in a folder: its reference gets that folder's name
   foreach ($f in @($found | Where-Object { $_.action -eq 'dupe' -and $_.id -and @($_.folders).Count })) { try { Add-FoldersToReference $lib $f.id $f.folders } catch { } }
@@ -2080,15 +2224,7 @@ function Finish-Pdfs($found, [string]$mode, [string]$lib) {
   if ($later.Count -or $done.Count) { Update-ToCheck $lib $later $done }
   if ($newLater) { Add-Log ((Get-Plural $newLater 'PDF') + ' kept to check later (in ' + $PapersFolderName + '\' + $ToCheckFolderName + ')') }
   Fill-LibraryBox
-  # problems are shown, not only logged
-  if ($problems.Count) {
-    $list = (@($problems | Select-Object -First 5) -join "`r`n")
-    if ($problems.Count -gt 5) { $list += "`r`n... and " + ($problems.Count - 5) + ' more (see Full log)' }
-    [void][System.Windows.Forms.MessageBox]::Show($Form, ((Get-Plural $problems.Count 'PDF') + ' could not be finished and stay in "To check":' + "`r`n`r`n" + $list + "`r`n`r`n" +
-      (Get-Plural $added 'PDF') + ' were added.'), $AppName, 'OK', 'Warning')
-  }
-  if ($added) { Show-Notice 'RefSmith' ((Get-Plural $added 'PDF') + ' added to "' + $libName + '"' + $(if ($keep) { ', kept in ' + $PapersFolderName } else { '' })) }
-  elseif ($mode -eq 'watch' -and $newLater) { Show-CheckNotice $newLater }
+  if (-not $added -and $mode -eq 'watch' -and $newLater) { Show-CheckNotice $newLater }
 }
 
 # "N PDFs need checking": clicking the notice opens the review.

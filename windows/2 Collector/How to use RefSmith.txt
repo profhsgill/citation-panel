@@ -72,8 +72,19 @@ THE WINDOW, STEP BY STEP
                 download its citation file - it fills in the open row.
                 "Check again" in its heading reads these PDFs again.
      Skipped    already in the library, or the same file twice.
-   "Add ticked" adds what is ticked. Anything not added waits in "To check",
-   so closing the window loses nothing. While many PDFs are read, click the
+   "Add ticked" adds what is ticked; the window stays open and the added ones
+   move to "Added" at the bottom. Anything not added waits in "To check",
+   so closing the window loses nothing.
+
+   SUPPLEMENTS
+   A supplement ("Supplementary Information") is kept with its paper's
+   reference, next to the paper's PDF: "Kong 2026 - Microneedle - Supplement.pdf"
+   (then "Supplement 2", ...). When RefSmith finds the paper's DOI it goes to
+   Ready under its paper (chip "supplement"; "no paper PDF" if the paper's own
+   PDF is not kept yet - add it later and it joins the same reference).
+   Otherwise fix it: choose "a supplement to a paper", find the paper, and
+   "Confirm as supplement". Show references shows "PDF +1"; Word shows
+   "+1 supplement" on the card, and searching "supplement" lists them. While many PDFs are read, click the
    dashed box to stop and review what is read so far.
 
    PDFs TO CHECK

@@ -803,6 +803,14 @@
         (on ? "Show all references" : "Show the papers from this folder") + '">' + FOLDER_ICON + esc(f) + "</span>";
     }).join("");
   }
+  // supplements kept with the reference by the collector (their files are opened from the collector)
+  var CLIP_ICON = '<svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true"><path d="M10.5 4.5 5.8 9.2a1.4 1.4 0 0 0 2 2l5-5a2.8 2.8 0 0 0-4-4l-5.2 5.2a4.2 4.2 0 0 0 6 6l4-4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>';
+  function suppBadge(it) {
+    var n = (it.cpSupp && it.cpSupp.length) || 0;
+    if (!n) return "";
+    return '<span class="badge supp" title="Supplementary files kept with this reference (open them from the RefSmith collector)">' +
+      CLIP_ICON + "+" + n + " supplement" + (n === 1 ? "" : "s") + "</span>";
+  }
   function moreMenu(it) {
     var src = it.PMID ? "from PubMed" : it.DOI ? "from Crossref" : "";
     return '<div class="add-menu card-menu">' +
@@ -935,6 +943,7 @@
   function matches(it, q) {
     if (!q) return true;
     var hay = [it.title, it["container-title"], it["container-title-short"], it.DOI, it.PMID, it.cpNote, (it.cpFolders || []).join(" "),
+      (it.cpSupp && it.cpSupp.length ? "supplement supplemental supplementary" : ""),
       ((it.issued || {})["date-parts"] || [[""]])[0][0]].concat((it.author || []).map(function (a) {
         return (a.family || "") + " " + (a.given || "") + " " + (a.literal || "");
       })).join(" ").toLowerCase();
@@ -960,7 +969,7 @@
         '<div class="ref-meta">' + esc(p.meta) + "</div>" +
         '<div class="badges">' + (S.cited[id] ? '<span class="badge cite-go" data-act="goto" title="Go to where it is cited in the document">cited' + (S.numeric ? " [" + S.cited[id] + "]" : "") + " \u2193</span>" : "") +
         (JOURNAL_TYPES.test(it.type) && !it["container-title-short"] ? '<span class="badge gold" title="No journal abbreviation yet">no abbreviation</span>' : "") +
-        folderBadges(it) + "</div>" +
+        folderBadges(it) + suppBadge(it) + "</div>" +
         (it.cpNote && S.noteEdit !== id ? '<div class="ref-note" title="Your note">' + esc(it.cpNote) + "</div>" : "") +
         (S.noteEdit === id ? noteBox(it) : "") +
         '<div class="row"><button data-act="cite" title="Insert this reference at the cursor">Cite</button>' +

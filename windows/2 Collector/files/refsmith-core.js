@@ -122,7 +122,7 @@
       if (who && (it.author || []).length > 1) who += " et al.";
       return { id: id, year: str((((it.issued || {})["date-parts"] || [[""]])[0] || [""])[0]), author: who,
         title: str(it.title), journal: str(it["container-title-short"] || it["container-title"] || it.publisher), pdf: str(it.cpPdf),
-        folders: (it.cpFolders || []).join(", ") };
+        folders: (it.cpFolders || []).join(", "), supp: suppList(it).length };
     }));
   }
 
@@ -459,14 +459,41 @@
     if (have.length) it.cpFolders = have;
     return JSON.stringify(lib, null, 1);
   }
+  // ---- supplements kept with a reference: [{file, hash}] (the paper's own PDF stays in cpPdf)
+  function suppList(it) { return Object.prototype.toString.call(it.cpSupp) === "[object Array]" ? it.cpSupp : []; }
+  function rsAddSupp(libText, id, relPath, hash) {
+    var lib = readLibrary(libText);
+    if (!lib || !lib.items[id]) throw new Error("reference not found");
+    var list = suppList(lib.items[id]);
+    list.push({ file: str(relPath).replace(/\\/g, "/"), hash: str(hash).toLowerCase() });
+    lib.items[id].cpSupp = list;
+    lib.exported = new Date().toISOString();
+    return JSON.stringify(lib, null, 1);
+  }
+  // the reference with this DOI, if the library has it: {id, label, pdf, supp}
+  function rsItemByDoi(libText, doi) {
+    var lib = readLibrary(libText), d = str(doi).toLowerCase();
+    if (lib && d) {
+      var ids = Object.keys(lib.items);
+      for (var i = 0; i < ids.length; i++) {
+        var it = lib.items[ids[i]];
+        if (str(it.DOI).toLowerCase() === d) return JSON.stringify({ id: ids[i], label: label(it), pdf: str(it.cpPdf), supp: suppList(it).length });
+      }
+    }
+    return JSON.stringify({ id: "" });
+  }
   function rsFindPdf(libText, hash) {
-    var lib = readLibrary(libText), h = str(hash).toLowerCase(), found = "";
-    if (lib && h) Object.keys(lib.items).forEach(function (id) { if (str(lib.items[id].cpPdfHash) === h) found = id; });
-    return found ? JSON.stringify({ id: found, label: label(lib.items[found]), pdf: str(lib.items[found].cpPdf) }) : JSON.stringify({ id: "" });
+    var lib = readLibrary(libText), h = str(hash).toLowerCase(), found = "", asSupp = false;
+    if (lib && h) Object.keys(lib.items).forEach(function (id) {
+      var it = lib.items[id];
+      if (str(it.cpPdfHash) === h) found = id;
+      suppList(it).forEach(function (s) { if (str(s.hash) === h) { found = id; asSupp = true; } });
+    });
+    return found ? JSON.stringify({ id: found, label: label(lib.items[found]), pdf: str(lib.items[found].cpPdf), supp: asSupp }) : JSON.stringify({ id: "" });
   }
   function rsItemInfo(libText, id) {
     var lib = readLibrary(libText), it = lib && lib.items[id];
-    return it ? JSON.stringify({ id: id, label: label(it), pdf: str(it.cpPdf), year: yearOf(it), author: (((it.author || [])[0] || {}).family || ((it.author || [])[0] || {}).literal || ""), title: str(it.title) }) : JSON.stringify({ id: "" });
+    return it ? JSON.stringify({ id: id, label: label(it), pdf: str(it.cpPdf), supp: suppList(it).length, year: yearOf(it), author: (((it.author || [])[0] || {}).family || ((it.author || [])[0] || {}).literal || ""), title: str(it.title) }) : JSON.stringify({ id: "" });
   }
   function rsLabel(itemJson) { return label(JSON.parse(itemJson)); }
 
@@ -487,9 +514,9 @@
   root.rsMakeItem = rsMakeItem; root.rsFromCrossref = rsFromCrossref; root.rsPdfClues = rsPdfClues;
   root.rsFindMatch = rsFindMatch; root.rsCrossrefCandidates = rsCrossrefCandidates; root.rsSetPdf = rsSetPdf;
   root.rsDoiVariants = rsDoiVariants; root.rsFindPdf = rsFindPdf; root.rsItemInfo = rsItemInfo; root.rsLabel = rsLabel; root.rsFromCrossrefChecked = rsFromCrossrefChecked;
-  root.rsDelete = rsDelete; root.rsAddFolders = rsAddFolders; root.rsParsedCandidates = rsParsedCandidates;
+  root.rsDelete = rsDelete; root.rsAddFolders = rsAddFolders; root.rsParsedCandidates = rsParsedCandidates; root.rsAddSupp = rsAddSupp; root.rsItemByDoi = rsItemByDoi;
   if (typeof module !== "undefined" && module.exports)
     module.exports = { rsParse: rsParse, rsAddParsed: rsAddParsed, rsLastLibrary: rsLastLibrary, rsSelfTest: rsSelfTest, rsCount: rsCount, rsNewLibrary: rsNewLibrary, rsAdd: rsAdd, rsList: rsList, rsDelete: rsDelete,
       rsMakeItem: rsMakeItem, rsFromCrossref: rsFromCrossref, rsPdfClues: rsPdfClues, rsFindMatch: rsFindMatch,
-      rsCrossrefCandidates: rsCrossrefCandidates, rsSetPdf: rsSetPdf, rsDoiVariants: rsDoiVariants, rsFindPdf: rsFindPdf, rsItemInfo: rsItemInfo, rsLabel: rsLabel, rsFromCrossrefChecked: rsFromCrossrefChecked, rsAddFolders: rsAddFolders, rsParsedCandidates: rsParsedCandidates };
+      rsCrossrefCandidates: rsCrossrefCandidates, rsSetPdf: rsSetPdf, rsDoiVariants: rsDoiVariants, rsFindPdf: rsFindPdf, rsItemInfo: rsItemInfo, rsLabel: rsLabel, rsFromCrossrefChecked: rsFromCrossrefChecked, rsAddFolders: rsAddFolders, rsParsedCandidates: rsParsedCandidates, rsAddSupp: rsAddSupp, rsItemByDoi: rsItemByDoi };
 })(typeof window !== "undefined" ? window : this);
