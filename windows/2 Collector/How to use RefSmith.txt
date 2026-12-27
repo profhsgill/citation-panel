@@ -66,8 +66,10 @@ THE WINDOW, STEP BY STEP
      Ready      found with confidence (ticked). "All" ticks or unticks them.
      Needs you  not sure which paper. Click a row to fix it: pick a possible
                 paper, paste a DOI, PMID, link or title, drop a citation file,
-                or type it in. Tip: click "Open PDF", go to the journal page
-                and download its citation file - it fills in the open row.
+                or type it in. The chosen paper's details show in full (with
+                "Open at DOI"): read them, then Confirm (ticks the row) or
+                Cancel. Tip: click "Open PDF", go to the journal page and
+                download its citation file - it fills in the open row.
      Skipped    already in the library, or the same file twice.
    "Add ticked" adds what is ticked. Anything not added waits in "To check",
    so closing the window loses nothing. While many PDFs are read, click the

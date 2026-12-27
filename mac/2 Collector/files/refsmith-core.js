@@ -233,7 +233,8 @@
     if ((t.match(/\d/g) || []).length > t.length * 0.3) return "";
     if (/\S{32,}/.test(t)) return "";                              // words run together: unreadable
     if (words(t).length < 3) return "";
-    return t.replace(/^(chapter|ch\.)\s*\d+\s*[:.\-\u2013]?\s*/i, "");          // "Chapter 10: ..." -> the title itself
+    return t.replace(/^(chapter|ch\.)\s*\d+\s*[:.\-\u2013]?\s*/i, "")            // "Chapter 10: ..." -> the title itself
+            .replace(/^\d{1,3}(?=[A-Z][a-z])/, "");                                // "19New Techniques" (chapter number run in) -> "New Techniques"
   }
   function rsPdfClues(text, metaJson) {
     var meta = {}; try { meta = JSON.parse(metaJson || "{}") || {}; } catch (e) { }

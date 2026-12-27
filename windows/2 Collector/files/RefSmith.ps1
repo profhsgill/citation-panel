@@ -1380,6 +1380,7 @@ function Show-PdfReview($findings, [string]$heading, [string]$subheading) {
     $R.result = @{ add = $add; later = $later; done = $done }; $R.dialog.Close()
   })
   $btnLater.Add_Click({ $Script:Review.dialog.Close() })
+  $d.Add_Activated({ try { [void](Use-DownloadForRow) } catch { } })
   $d.Add_FormClosing({
     $R = $Script:Review; $Script:FixTarget = $null
     if ($R.result) { return }
@@ -1398,6 +1399,10 @@ function Show-PdfReview($findings, [string]$heading, [string]$subheading) {
 
 # Which rows of a group show: none when collapsed; else the first 6 unless "show all".
 function Set-GroupView($g) {
+  $fl = $null; if ($Script:Review) { $fl = $Script:Review.flow; $fl.SuspendLayout() }   # one re-arrangement, not one per row
+  try { Set-GroupRows $g } finally { if ($fl) { $fl.ResumeLayout($true) } }
+}
+function Set-GroupRows($g) {
   $i = 0; $left = 0
   foreach ($rs in $g.rows) {
     if ($rs.f.action -eq 'remove') { $rs.row.Visible = $false; continue }
@@ -1448,7 +1453,8 @@ function New-ReviewRow($f, [string]$group, $g) {
   $chip.Padding = New-Object System.Windows.Forms.Padding([int](5 * $Scale), [int](1 * $Scale), [int](5 * $Scale), [int](1 * $Scale))
   $row.Controls.Add($chip); $rs.chip = $chip
   $sub = New-Object System.Windows.Forms.FlowLayoutPanel
-  $sub.Location = (Pt 32 24); $sub.AutoSize = $true; $sub.WrapContents = $false; $sub.BackColor = [System.Drawing.Color]::White
+  $sub.Location = (Pt 32 24); $sub.AutoSize = $false; $sub.Size = New-Object System.Drawing.Size([int]($w - 44 * $Scale), [int](18 * $Scale))
+  $sub.Anchor = 'Top, Left, Right'; $sub.WrapContents = $false; $sub.BackColor = [System.Drawing.Color]::White
   $file = New-Object System.Windows.Forms.Label; $file.AutoSize = $true; $file.Font = $Small; $file.ForeColor = $Muted; $file.Margin = New-Object System.Windows.Forms.Padding(0)
   $file.AutoSize = $false; $file.AutoEllipsis = $true; $file.Height = [int](16 * $Scale)
   $sub.Controls.Add($file); $rs.file = $file
@@ -1525,6 +1531,13 @@ function Switch-Fix($rs) {
   if ($rs.fix -and $rs.fix.Visible) { Close-Fix $rs; return }
   if ($Script:FixTarget -and $Script:FixTarget -ne $rs) { Close-Fix $Script:FixTarget }
   if (-not $rs.fix) { New-FixPanel $rs }
+  # a Ready row: the paper it found is shown first, so it can be read before adding
+  if (-not $rs.addedCurrent -and $rs.f.action -eq 'add' -and $rs.f.itemJson) {
+    $rs.addedCurrent = $true
+    if (-not @(@($rs.f.candidates) | Where-Object { $_ -and $_.itemJson -eq $rs.f.itemJson }).Count) {
+      $rs.f.candidates = @([pscustomobject]@{ label = $rs.f.label; itemJson = $rs.f.itemJson; score = 1.0 }) + @(@($rs.f.candidates) | Where-Object { $_ })
+    }
+  }
   Set-Candidates $rs
   $rs.fix.Visible = $true; $Script:FixTarget = $rs
   $rs.toggle.Text = 'Close'
@@ -1562,8 +1575,23 @@ function New-FixPanel($rs) {
     $e.Graphics.DrawRectangle($pen, [int]$Px, [int]$Px, $s.Width - 2 * $Px, $s.Height - 2 * $Px); $pen.Dispose() })
   $rs.btnHand = New-Btn 'Type by hand...' (Pt 10 0) 112 'normal'; $rs.btnHand.Height = [int](26 * $Scale); $rs.btnHand.Tag.rs = $rs
   $rs.btnRemove = New-Btn 'Not a paper: remove' (Pt 128 0) 146 'danger'; $rs.btnRemove.Height = [int](26 * $Scale); $rs.btnRemove.Tag.rs = $rs
-  $rs.btnUse = New-Btn 'Use this' (Pt 0 0) 88 'gold'; $rs.btnUse.Height = [int](26 * $Scale); $rs.btnUse.Anchor = 'Top, Right'; $rs.btnUse.Left = [int]($fw - 98 * $Scale); $rs.btnUse.Tag.rs = $rs
-  foreach ($c in $rs.lblCands, $rs.cands, $rs.lblSearch, $rs.search, $rs.btnFind, $rs.msg, $rs.lblFile, $rs.drop, $rs.btnHand, $rs.btnRemove, $rs.btnUse) { $p.Controls.Add($c) }
+  # the chosen paper, in full: read it (and open it at its DOI) before confirming
+  $dw = [int]($fw - 20 * $Scale)
+  $rs.det = New-Object System.Windows.Forms.Panel; $rs.det.Location = (Pt 10 0); $rs.det.Width = $dw; $rs.det.Anchor = 'Top, Left, Right'
+  $rs.det.BackColor = [System.Drawing.Color]::White; $rs.det.Visible = $false
+  $rs.det.Add_Paint({ param($s, $e) $pen = New-Object System.Drawing.Pen($WarnLine, [single]$Px); $e.Graphics.DrawRectangle($pen, 0, 0, $s.Width - $Px, $s.Height - $Px); $pen.Dispose() })
+  $rs.detText = New-Object System.Windows.Forms.Label; $rs.detText.AutoSize = $false; $rs.detText.Location = (Pt 10 8); $rs.detText.Width = [int]($dw - 20 * $Scale)
+  $rs.detText.Anchor = 'Top, Left, Right'; $rs.detText.ForeColor = $Ink; $rs.detText.BackColor = [System.Drawing.Color]::White; $rs.detText.UseMnemonic = $false
+  $rs.detLinks = New-Object System.Windows.Forms.FlowLayoutPanel; $rs.detLinks.Location = (Pt 10 0); $rs.detLinks.Size = New-Object System.Drawing.Size([int]($dw - 220 * $Scale), [int](20 * $Scale))
+  $rs.detLinks.WrapContents = $false; $rs.detLinks.BackColor = [System.Drawing.Color]::White; $rs.detLinks.Anchor = 'Top, Left, Right'
+  $rs.lnkDoi = New-Link ('Open at DOI ' + [char]0x2197); $rs.lnkDoi.Margin = New-Object System.Windows.Forms.Padding(0, [int](4 * $Scale), [int](10 * $Scale), 0)
+  $rs.lnkPm = New-Link ('PubMed ' + [char]0x2197); $rs.lnkPm.Margin = New-Object System.Windows.Forms.Padding(0, [int](4 * $Scale), 0, 0)
+  $rs.lnkDoi.Add_Click({ if ($this.Tag) { Start-Process ([string]$this.Tag) } }); $rs.lnkPm.Add_Click({ if ($this.Tag) { Start-Process ([string]$this.Tag) } })
+  $rs.detLinks.Controls.Add($rs.lnkDoi); $rs.detLinks.Controls.Add($rs.lnkPm)
+  $rs.btnConfirm = New-Btn 'Confirm' (Pt 0 0) 90 'gold'; $rs.btnConfirm.Height = [int](26 * $Scale); $rs.btnConfirm.Anchor = 'Top, Right'; $rs.btnConfirm.Left = [int]($dw - 100 * $Scale); $rs.btnConfirm.Tag.rs = $rs
+  $rs.btnCancel = New-Btn 'Cancel' (Pt 0 0) 80 'normal'; $rs.btnCancel.Height = [int](26 * $Scale); $rs.btnCancel.Anchor = 'Top, Right'; $rs.btnCancel.Left = [int]($dw - 186 * $Scale); $rs.btnCancel.Tag.rs = $rs
+  foreach ($c in $rs.detText, $rs.detLinks, $rs.btnConfirm, $rs.btnCancel) { $rs.det.Controls.Add($c) }
+  foreach ($c in $rs.lblCands, $rs.cands, $rs.det, $rs.lblSearch, $rs.search, $rs.btnFind, $rs.msg, $rs.lblFile, $rs.drop, $rs.btnHand, $rs.btnRemove) { $p.Controls.Add($c) }
   $rs.fix = $p; $rs.row.Controls.Add($p)
   if ($rs.f.clues -and $rs.f.clues.title -and $rs.group -eq 'need') { $rs.search.Text = [string]$rs.f.clues.title }
 
@@ -1577,13 +1605,24 @@ function New-FixPanel($rs) {
   })
   $rs.drop.Add_DragEnter({ param($s, $e) if ($e.Data.GetDataPresent([System.Windows.Forms.DataFormats]::FileDrop)) { $e.Effect = [System.Windows.Forms.DragDropEffects]::Copy } })
   $rs.drop.Add_DragDrop({ param($s, $e) $files = @($e.Data.GetData([System.Windows.Forms.DataFormats]::FileDrop)); if ($files.Count) { Use-CitationFileForRow $s.Tag ([string]$files[0]) } })
-  $rs.btnUse.Add_Click({
-    $rs = $this.Tag.rs; $i = -1
-    for ($k = 0; $k -lt $rs.cands.Controls.Count; $k++) { if ($rs.cands.Controls[$k] -is [System.Windows.Forms.RadioButton] -and $rs.cands.Controls[$k].Checked) { $i = [int]$rs.cands.Controls[$k].Tag } }
-    if ($i -lt 0) { Set-FixMessage $rs 'Choose one of the possible papers first, or find it with the search box.' $WarnText; return }
+  $rs.btnConfirm.Add_Click({
+    $rs = $this.Tag.rs; $i = [int]$rs.detIndex
     $c = @($rs.f.candidates)[$i]
+    if (-not $c) { return }
     $rs.f.action = 'add'; $rs.f.itemJson = [string]$c.itemJson; $rs.f.label = [string]$c.label; $rs.f.id = ''
+    $rs.msg.Text = ''
     Complete-RowFix $rs
+  })
+  # Cancel: this paper is not it. It leaves the list; a list from a file or search that is then empty
+  # gives back the papers there were before.
+  $rs.btnCancel.Add_Click({
+    $rs = $this.Tag.rs; $i = [int]$rs.detIndex
+    $list = @($rs.f.candidates | Where-Object { $_ }); $keep = @()
+    for ($k = 0; $k -lt $list.Count; $k++) { if ($k -ne $i) { $keep += $list[$k] } }
+    if (-not $keep.Count -and $rs.prevCands) { $keep = @($rs.prevCands); $rs.prevCands = $null }
+    $rs.f.candidates = $keep
+    $rs.msg.Text = ''
+    Set-Candidates $rs $true
   })
   $rs.btnHand.Add_Click({
     $rs = $this.Tag.rs; $pre = @{}
@@ -1605,8 +1644,8 @@ function New-FixPanel($rs) {
 }
 
 # The possible papers as choices (the first is chosen).
-function Set-Candidates($rs) {
-  $rs.cands.Controls.Clear()
+function Set-Candidates($rs, [bool]$noneChosen = $false) {
+  $rs.cands.Controls.Clear(); $rs.det.Visible = $false
   $list = @($rs.f.candidates | Where-Object { $_ })
   $y = 0
   if (-not $list.Count) {
@@ -1619,10 +1658,54 @@ function Set-Candidates($rs) {
     $how = if ([double]$c.score -ge 0.9) { 'title matches' } elseif ([double]$c.score -ge 0.6) { 'close' } else { 'unlikely' }
     $rb.Text = [string]$c.label + '   (' + $how + ')'; $rb.AutoSize = $false; $rb.AutoEllipsis = $true
     $rb.Location = New-Object System.Drawing.Point(0, $y); $rb.Size = New-Object System.Drawing.Size($rs.cands.Width, [int](20 * $Scale)); $rb.Anchor = 'Top, Left, Right'
-    $rb.Tag = $i; $rb.Checked = ($i -eq 0); $rb.BackColor = $WarnBg
+    $rb.Tag = @{ i = $i; rs = $rs }; $rb.BackColor = $WarnBg
+    $rb.Add_CheckedChanged({ if ($this.Checked) { Show-Details $this.Tag.rs $this.Tag.i } })
     $rs.cands.Controls.Add($rb); $y += [int](21 * $Scale)
   }
   $rs.cands.Height = [Math]::Max([int](4 * $Scale), $y)
+  if ($list.Count -and -not $noneChosen) { $rs.cands.Controls[0].Checked = $true }   # shows its details
+  Set-FixLayout $rs
+}
+
+# The fields of one possible paper, to read before confirming.
+function Format-ItemDetails([string]$json) {
+  try { $it = ConvertFrom-Json $json } catch { return '' }
+  $names = { param($list) @(@($list) | Where-Object { $_ } | ForEach-Object { if ($_.literal) { [string]$_.literal } else { (@([string]$_.family, [string]$_.given) | Where-Object { $_ }) -join ', ' } }) }
+  $first = { param($v) $x = @($v | Where-Object { $_ }); if ($x.Count) { [string]$x[0] } else { '' } }
+  $types = @{ 'article-journal' = 'Journal article'; 'chapter' = 'Book chapter'; 'book' = 'Book'; 'report' = 'Report'; 'webpage' = 'Web page'
+    'paper-conference' = 'Conference paper'; 'thesis' = 'Thesis'; 'posted-content' = 'Preprint'; 'dataset' = 'Dataset'; 'review' = 'Review' }
+  $t = [string]$it.type; $kind = if ($types[$t]) { $types[$t] } elseif ($t) { $t } else { 'Reference' }
+  $lines = @()
+  $title = & $first $it.title; if ($title) { $lines += $title }
+  $a = @(& $names $it.author)
+  if ($a.Count) { $lines += 'Authors: ' + $(if ($a.Count -gt 12) { ($a[0..9] -join '; ') + '; and ' + ($a.Count - 10) + ' more' } else { $a -join '; ' }) }
+  $ed = @(& $names $it.editor); if ($ed.Count) { $lines += 'Editors: ' + ($ed -join '; ') }
+  $in = & $first $it.'container-title'
+  $lines += $kind + $(if ($in) { ' in: ' + $in } else { '' })
+  $year = ''; try { $dp = $it.issued.'date-parts'; if ($dp) { $year = [string]$dp[0][0] } } catch { }
+  if (-not $year -and $it.issued.raw) { $year = [string]$it.issued.raw }
+  $where = @()
+  if ($year) { $where += $year }
+  if ($it.volume) { $where += 'volume ' + $it.volume + $(if ($it.issue) { ' (' + $it.issue + ')' } else { '' }) }
+  if ($it.page) { $where += 'pages ' + $it.page }
+  $pub = (@([string]$it.publisher, [string]$it.'publisher-place') | Where-Object { $_ }) -join ', '
+  if ($pub) { $where += $pub }
+  if ($where.Count) { $lines += ($where -join '  -  ') }
+  $ids = @(); if ($it.DOI) { $ids += 'DOI ' + $it.DOI }; if ($it.PMID) { $ids += 'PMID ' + $it.PMID }
+  if ($ids.Count) { $lines += ($ids -join '  -  ') }
+  return ($lines -join "`r`n")
+}
+
+function Show-Details($rs, [int]$i) {
+  $c = @($rs.f.candidates | Where-Object { $_ })[$i]
+  if (-not $c) { $rs.det.Visible = $false; Set-FixLayout $rs; return }
+  $rs.detIndex = $i
+  $rs.detText.Text = Format-ItemDetails ([string]$c.itemJson)
+  $doi = ''; $pmid = ''
+  try { $it = ConvertFrom-Json ([string]$c.itemJson); $doi = [string]$it.DOI; $pmid = [string]$it.PMID } catch { }
+  $rs.lnkDoi.Visible = [bool]$doi; $rs.lnkDoi.Tag = $(if ($doi) { 'https://doi.org/' + $doi } else { '' })
+  $rs.lnkPm.Visible = [bool]$pmid; $rs.lnkPm.Tag = $(if ($pmid) { 'https://pubmed.ncbi.nlm.nih.gov/' + $pmid + '/' } else { '' })
+  $rs.det.Visible = $true
   Set-FixLayout $rs
 }
 
@@ -1635,15 +1718,26 @@ function Set-FixMessage($rs, [string]$text, $color) {
 function Set-FixLayout($rs) {
   if (-not $rs.fix) { return }
   $y = [int](8 * $Scale); $gap = [int](6 * $Scale)
-  foreach ($c in $rs.lblCands, $rs.cands, $rs.lblSearch) { $c.Top = $y; $y += $c.Height + $(if ($c -eq $rs.cands) { $gap } else { [int](2 * $Scale) }) }
+  $rs.lblCands.Top = $y; $y += $rs.lblCands.Height + [int](2 * $Scale)
+  $rs.cands.Top = $y; $y += $rs.cands.Height + $gap
+  if ($rs.det.Visible) {
+    $flags = [System.Windows.Forms.TextFormatFlags]'WordBreak, NoPrefix'
+    $th = [System.Windows.Forms.TextRenderer]::MeasureText($rs.detText.Text, $rs.detText.Font, (New-Object System.Drawing.Size($rs.detText.Width, 0)), $flags).Height
+    $rs.detText.Height = $th + [int](2 * $Scale)
+    $ly = $rs.detText.Top + $rs.detText.Height + [int](6 * $Scale)
+    $rs.detLinks.Top = $ly + [int](2 * $Scale); $rs.btnConfirm.Top = $ly; $rs.btnCancel.Top = $ly
+    $rs.det.Height = $ly + $rs.btnConfirm.Height + [int](8 * $Scale)
+    $rs.det.Top = $y; $y += $rs.det.Height + $gap
+  }
+  $rs.lblSearch.Top = $y; $y += $rs.lblSearch.Height + [int](2 * $Scale)
   $rs.search.Top = $y; $rs.btnFind.Top = $y - [int](1 * $Scale); $y += [int](26 * $Scale)
   $rs.msg.Visible = [bool]$rs.msg.Text
   if ($rs.msg.Visible) { $rs.msg.Top = $y; $y += $rs.msg.Height + [int](2 * $Scale) }
   $y += $gap
   $rs.lblFile.Top = $y; $y += $rs.lblFile.Height + [int](2 * $Scale)
   $rs.drop.Top = $y; $y += $rs.drop.Height + [int](8 * $Scale)
-  foreach ($c in $rs.btnHand, $rs.btnRemove, $rs.btnUse) { $c.Top = $y }
-  $y += $rs.btnUse.Height + [int](8 * $Scale)
+  foreach ($c in $rs.btnHand, $rs.btnRemove) { $c.Top = $y }
+  $y += $rs.btnHand.Height + [int](8 * $Scale)
   $rs.fix.Height = $y
   if ($rs.fix.Visible) { $rs.row.Height = [int](46 * $Scale) + $y + [int](8 * $Scale) }
 }
@@ -1683,11 +1777,28 @@ function Find-ForRow($rs) {
       $found = @($c.candidates | Where-Object { $_ })
       if (-not $found.Count) { Set-FixMessage $rs 'Nothing found. Try other words, or the DOI.' $WarnText; return }
     }
+    $rs.prevCands = @($rs.f.candidates | Where-Object { $_ })
     $rs.f.candidates = $found
     Set-Candidates $rs
-    Set-FixMessage $rs ('Found ' + (Get-Plural $found.Count 'paper') + '. Check it is right, then press Use this.') $OkText
+    Set-FixMessage $rs ('Found ' + (Get-Plural $found.Count 'paper') + '. Check it below, then Confirm or Cancel.') $OkText
   } catch { Set-FixMessage $rs ('Could not search: ' + $_.Exception.Message) $WarnText }
   finally { $rs.fix.Cursor = $old }
+}
+
+# A citation file that has arrived in the downloads folder while a row is open is used for that row.
+function Use-DownloadForRow {
+  if (-not $Script:FixTarget -or -not $Script:Review -or $Script:Paused) { return $false }
+  foreach ($df in Get-CandidateFiles) {
+    $k = $df.FullName
+    if ($Seen.ContainsKey($k) -or $df.Extension -ieq '.pdf') { continue }
+    if ($df.Length -eq 0 -or -not (Test-Finished $k)) { continue }
+    $Seen[$k] = $true
+    Add-Log ('Citation file downloaded while fixing ' + $Script:FixTarget.f.name + ': ' + $df.Name)
+    try { $Script:Review.dialog.Activate() } catch { }
+    Use-CitationFileForRow $Script:FixTarget $k
+    return $true
+  }
+  return $false
 }
 
 # A citation file for this PDF: dropped, chosen, or just downloaded while the row is open.
@@ -1696,9 +1807,10 @@ function Use-CitationFileForRow($rs, [string]$path) {
   try {
     $p = ConvertFrom-Json (Invoke-Reader 'rsParse' @((Read-TextFile $path)))
     if ([int]$p.count -lt 1) { Set-FixMessage $rs ($name + ' is not a citation file RefSmith can read.') $WarnText; return }
+    $rs.prevCands = @($rs.f.candidates | Where-Object { $_ })
     $rs.f.candidates = @((ConvertFrom-Json (Invoke-Reader 'rsParsedCandidates' @())) | ForEach-Object { $_ })
     Set-Candidates $rs
-    Set-FixMessage $rs ('From ' + $name + ': check it is right, then press Use this.') $OkText
+    Set-FixMessage $rs ('Read from ' + $name + $(if (@($rs.f.candidates).Count -gt 1) { ' (' + @($rs.f.candidates).Count + ' references: choose one)' } else { '' }) + '. Check it below, then Confirm or Cancel.') $OkText
     try { $lib = Get-CurrentLibrary; if ($lib) { [void](Copy-NextToLibrary $path $lib $RecordsFolderName '') } } catch { }
     Add-Log ('Citation file ' + $name + ' used for ' + $rs.f.name)
   } catch { Set-FixMessage $rs ('Could not read ' + $name + ': ' + $_.Exception.Message) $WarnText }
@@ -2029,17 +2141,7 @@ $Timer.Add_Tick({
     Add-Log 'Ready.'
   }
   # a citation file downloaded while a PDF's row is open (fixing it) is used for that PDF
-  if ($Script:FixTarget -and $Script:Review -and -not $Script:Paused) {
-    foreach ($f in Get-CandidateFiles) {
-      $k = $f.FullName
-      if ($Seen.ContainsKey($k) -or $f.Extension -ieq '.pdf') { continue }
-      if ($f.Length -eq 0 -or -not (Test-Finished $k)) { continue }
-      $Seen[$k] = $true
-      $Script:Review.dialog.Activate()
-      Use-CitationFileForRow $Script:FixTarget $k
-      return
-    }
-  }
+  if (Use-DownloadForRow) { return }
   if ($Script:Busy -or $Script:Paused) { return }
   $Script:Busy = $true
   try {
