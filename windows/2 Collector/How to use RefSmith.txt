@@ -18,7 +18,8 @@ START IT
 Double-click "Start RefSmith.cmd" (or the desktop icon).
 
 A small window opens, and a RefSmith icon appears next to the clock. While the
-window is open, it watches your Downloads folder. To stop, click Close (or
+window is open, it monitors your Downloads folder (step 1 in the window; click
+"Change folder..." if your browser saves downloads somewhere else). To stop, click Close (or
 right-click the icon next to the clock -> Close RefSmith). Nothing keeps running
 after that.
 
@@ -35,11 +36,11 @@ COLLECTING
    - "Create a new library..." to choose a folder and a name for a new one.
 3. Click Add. Click "Don't add" to leave the file where it is.
 
-To skip the question: choose the library in the RefSmith window and tick
-"Add new citation files to this library without asking". A notice next to the
+To skip the question: in step 3 of the RefSmith window choose
+"Add it to ... without asking". A notice next to the
 clock then tells you what was added.
 
-To stop collecting for a while, tick "Pause". Files downloaded while paused are
+To stop collecting for a while, click "Pause" (the top of the window then says Paused). Files downloaded while paused are
 left alone.
 
 After adding, the downloaded file is moved into a "Citation records" folder next
@@ -50,20 +51,20 @@ If a paper is already in the library (same DOI, PubMed ID, or same title and
 year), it is not added twice; any missing details are filled in.
 
 Files that were in Downloads before you started are left alone. To add them,
-use "Add files..." in the RefSmith window.
+use "Add existing files..." in the RefSmith window.
 
 THE LIBRARY
 -----------
-"Show list..." lists the references in the library. Type in Search to find one.
+"Show references..." lists the references in the library. Type in Search to find one.
 Select references and click "Delete selected" (or press Delete) to remove them.
 
 THE ACTIVITY LOG
 ----------------
-The window lists what RefSmith did. "Open the full log" opens the complete
+The window lists what RefSmith did. "Full log" opens the complete
 record (it is kept in %APPDATA%\RefSmith\activity.log), useful if something
 went wrong.
 
-If your browser saves downloads somewhere else, click "Change..." next to the
+If your browser saves downloads somewhere else, click "Change folder..." next to the
 folder name.
 
 

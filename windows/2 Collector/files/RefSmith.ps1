@@ -207,82 +207,155 @@ $ChooseOther = 'Choose another library...'
 $CreateNew = 'Create a new library...'
 
 # ---------------------------------------------------------------- main window
+# Colours and look of the RefSmith panel in Word: navy header with a gold line, white cards.
+function Rgb([int]$r, [int]$g, [int]$b) { [System.Drawing.Color]::FromArgb($r, $g, $b) }
+$Gold = Rgb 229 190 89; $Page = Rgb 244 246 250; $Line = Rgb 215 223 236; $Ink = Rgb 15 23 42
 $Font = New-Object System.Drawing.Font('Segoe UI', 9)
 $Bold = New-Object System.Drawing.Font('Segoe UI', 9, [System.Drawing.FontStyle]::Bold)
+$Small = New-Object System.Drawing.Font('Segoe UI', 8.25)
 $Form = New-Object System.Windows.Forms.Form
 $Form.Text = $AppName
 $Form.AutoScaleMode = 'None'     # sizes are already scaled by Pt/Sz
-$Form.Font = $Font
-$Form.ClientSize = (Sz 540 470)
-$Form.MinimumSize = (Sz 460 420)
+$Form.Font = $Font; $Form.BackColor = $Page; $Form.ForeColor = $Ink
+$Form.ClientSize = (Sz 520 600)
+$Form.MinimumSize = (Sz 480 560)
 $Form.StartPosition = 'CenterScreen'
 $IconPath = Join-Path $Here 'refsmith.ico'
 try { $Form.Icon = New-Object System.Drawing.Icon($IconPath, (Sz 32 32)) } catch { }
 $Form.Controls.Add($Reader)
 
-# -- watching
-$Form.Controls.Add((New-Label 'Watching for downloaded citation files in:' (Pt 12 12) $null))
-$lblFolder = New-Label $WatchFolder (Pt 12 31) (Sz 440 18)
-$lblFolder.Anchor = 'Top, Left, Right'; $lblFolder.Font = $Bold
-$Form.Controls.Add($lblFolder)
-$lnkFolder = New-Object System.Windows.Forms.LinkLabel
-$lnkFolder.Text = 'Change...'; $lnkFolder.AutoSize = $true
-$lnkFolder.Location = (Pt 470 31); $lnkFolder.Anchor = 'Top, Right'
-$Form.Controls.Add($lnkFolder)
+function New-Btn([string]$text, $pt, [int]$w, [bool]$gold) {
+  $b = New-Object System.Windows.Forms.Button
+  $b.Text = $text; $b.Location = $pt; $b.Size = (Sz $w 28)
+  $b.FlatStyle = 'Flat'; $b.FlatAppearance.BorderColor = $Line; $b.Cursor = 'Hand'
+  if ($gold) { $b.BackColor = $Gold; $b.ForeColor = $Navy; $b.FlatAppearance.BorderColor = $Gold; $b.Font = $Bold
+    $b.FlatAppearance.MouseOverBackColor = Rgb 236 201 111; $b.FlatAppearance.MouseDownBackColor = Rgb 217 173 69 }
+  else { $b.BackColor = [System.Drawing.Color]::White; $b.ForeColor = $Ink
+    $b.FlatAppearance.MouseOverBackColor = Rgb 238 241 246; $b.FlatAppearance.MouseDownBackColor = Rgb 226 232 240 }
+  return $b
+}
+function New-Card([int]$y, [int]$h) {
+  $p = New-Object System.Windows.Forms.Panel
+  $p.Location = (Pt 12 $y); $p.Size = (Sz 496 $h); $p.BackColor = [System.Drawing.Color]::White
+  $p.Anchor = 'Top, Left, Right'
+  $p.Add_Paint({ param($s, $e)
+    $pen = New-Object System.Drawing.Pen($Line); $e.Graphics.DrawRectangle($pen, 0, 0, $s.Width - 1, $s.Height - 1); $pen.Dispose()
+    if ($s.Tag -eq 'accent') { $br = New-Object System.Drawing.SolidBrush($Gold); $e.Graphics.FillRectangle($br, 0, 0, [int](3 * $Scale), $s.Height); $br.Dispose() }
+  })
+  $Form.Controls.Add($p)
+  return $p
+}
+function New-Step([string]$text, $card, [int]$h) {
+  $l = New-Label $text (Pt 10 8) (Sz 476 $h)
+  $l.Font = $Small; $l.ForeColor = $Muted; $l.AutoEllipsis = $false
+  $card.Controls.Add($l)
+  return $l
+}
 
-# -- library
-$Form.Controls.Add((New-Label 'Library:' (Pt 12 66) $null))
-$cboLib = New-Object System.Windows.Forms.ComboBox
-$cboLib.DropDownStyle = 'DropDownList'
-$cboLib.Location = (Pt 70 62); $cboLib.Size = (Sz 352 24); $cboLib.Anchor = 'Top, Left, Right'
-$Form.Controls.Add($cboLib)
-$btnList = New-Button 'Show list...' (Pt 430 61) 98
-$btnList.Anchor = 'Top, Right'
-$Form.Controls.Add($btnList)
-$lblLibInfo = New-Label '' (Pt 70 90) (Sz 458 18)
-$lblLibInfo.ForeColor = $Muted; $lblLibInfo.Anchor = 'Top, Left, Right'
-$Form.Controls.Add($lblLibInfo)
+# -- header
+$Head = New-Object System.Windows.Forms.Panel
+$Head.Location = (Pt 0 0); $Head.Size = (Sz 520 56); $Head.BackColor = $Navy; $Head.Anchor = 'Top, Left, Right'
+$Form.Controls.Add($Head)
+$GoldLine = New-Object System.Windows.Forms.Panel
+$GoldLine.Location = (Pt 0 56); $GoldLine.Size = (Sz 520 2); $GoldLine.BackColor = $Gold; $GoldLine.Anchor = 'Top, Left, Right'
+$Form.Controls.Add($GoldLine)
+$Logo = New-Object System.Windows.Forms.PictureBox
+$Logo.Location = (Pt 12 10); $Logo.Size = (Sz 36 36); $Logo.SizeMode = 'Zoom'
+try { $Logo.Image = (New-Object System.Drawing.Icon($IconPath, (Sz 48 48))).ToBitmap() } catch { }
+$Head.Controls.Add($Logo)
+$lblTitle = New-Label 'RefSmith' (Pt 56 9) $null
+$lblTitle.Font = New-Object System.Drawing.Font('Segoe UI', 12, [System.Drawing.FontStyle]::Bold); $lblTitle.ForeColor = [System.Drawing.Color]::White
+$Head.Controls.Add($lblTitle)
+$lblSub = New-Label 'Citation collector' (Pt 57 31) $null
+$lblSub.Font = $Small; $lblSub.ForeColor = Rgb 219 234 254
+$Head.Controls.Add($lblSub)
+$Pill = New-Label 'Monitoring' (Pt 400 17) (Sz 104 22)
+$Pill.TextAlign = 'MiddleCenter'; $Pill.Font = $Bold; $Pill.Anchor = 'Top, Right'; $Pill.AutoEllipsis = $false
+$Head.Controls.Add($Pill)
+function Set-Pill([bool]$paused) {
+  if ($paused) { $Pill.Text = 'Paused'; $Pill.BackColor = Rgb 255 251 235; $Pill.ForeColor = Rgb 180 83 9 }
+  else { $Pill.Text = 'Monitoring'; $Pill.BackColor = Rgb 204 251 241; $Pill.ForeColor = Rgb 15 118 110 }
+  $path = New-Object System.Drawing.Drawing2D.GraphicsPath
+  $w = $Pill.Width; $h = $Pill.Height; $d = $h
+  $path.AddArc(0, 0, $d, $d, 90, 180); $path.AddArc($w - $d - 1, 0, $d, $d, 270, 180); $path.CloseFigure()
+  $Pill.Region = New-Object System.Drawing.Region($path)
+}
 
-# -- options
-$chkAuto = New-Object System.Windows.Forms.CheckBox
-$chkAuto.Text = 'Add new citation files to this library without asking'
-$chkAuto.Location = (Pt 12 116); $chkAuto.AutoSize = $true
-$chkAuto.Checked = [bool]$Settings.auto
-$Form.Controls.Add($chkAuto)
-$chkPause = New-Object System.Windows.Forms.CheckBox
-$chkPause.Text = 'Pause (ignore new downloads for now)'
-$chkPause.Location = (Pt 12 140); $chkPause.AutoSize = $true
-$Form.Controls.Add($chkPause)
+# -- 1: folder
+$Card1 = New-Card 70 92
+[void](New-Step '1  -  Folder to monitor for citation files (typically your browser''s download folder)' $Card1 16)
+$lblFolder = New-Label $WatchFolder (Pt 10 28) (Sz 476 18)
+$lblFolder.Font = $Bold
+$Card1.Controls.Add($lblFolder)
+$btnFolder = New-Btn 'Change folder...' (Pt 10 54) 120 $false
+$Card1.Controls.Add($btnFolder)
+
+# -- 2: library
+$Card2 = New-Card 170 104
+[void](New-Step '2  -  Library to collect into' $Card2 16)
+$lblLibName = New-Label '' (Pt 10 28) (Sz 476 18)
+$lblLibName.Font = $Bold
+$Card2.Controls.Add($lblLibName)
+$lblLibInfo = New-Label '' (Pt 10 46) (Sz 476 18)
+$lblLibInfo.ForeColor = $Muted
+$Card2.Controls.Add($lblLibInfo)
+$lblNoLib = New-Label 'No library yet. Make one for your project, or open one you already have.' (Pt 10 28) (Sz 476 34)
+$lblNoLib.ForeColor = $Muted; $lblNoLib.AutoEllipsis = $false
+$Card2.Controls.Add($lblNoLib)
+$btnNewLib = New-Btn 'New library...' (Pt 10 68) 112 $true
+$btnOpenLib = New-Btn 'Open library...' (Pt 128 68) 112 $false
+$btnList = New-Btn 'Show references...' (Pt 10 68) 130 $false
+$btnSwitch = New-Btn ('Switch ' + [char]0x25BE) (Pt 146 68) 86 $false
+$btnNewLib2 = New-Btn 'New...' (Pt 238 68) 70 $false
+foreach ($b in $btnNewLib, $btnOpenLib, $btnList, $btnSwitch, $btnNewLib2) { $Card2.Controls.Add($b) }
+
+# -- 3: when a file arrives
+$Card3 = New-Card 282 74
+[void](New-Step '3  -  When a citation file arrives' $Card3 16)
+$rbAsk = New-Object System.Windows.Forms.RadioButton
+$rbAsk.Text = 'Ask me which library'; $rbAsk.Location = (Pt 10 26); $rbAsk.AutoSize = $true
+$rbAuto = New-Object System.Windows.Forms.RadioButton
+$rbAuto.Location = (Pt 10 48); $rbAuto.AutoSize = $true
+$Card3.Controls.Add($rbAsk); $Card3.Controls.Add($rbAuto)
+if ($Settings.auto) { $rbAuto.Checked = $true } else { $rbAsk.Checked = $true }
 
 # -- activity
-$lblAct = New-Label 'Activity' (Pt 12 172) $null
-$lblAct.Font = $Bold; $lblAct.ForeColor = $Navy
-$Form.Controls.Add($lblAct)
+$Card4 = New-Card 364 160
+$Card4.Anchor = 'Top, Bottom, Left, Right'
+[void](New-Step 'Activity' $Card4 16)
 $lnkLog = New-Object System.Windows.Forms.LinkLabel
-$lnkLog.Text = 'Open the full log'; $lnkLog.AutoSize = $true
-$lnkLog.Location = (Pt 425 172); $lnkLog.Anchor = 'Top, Right'
-$Form.Controls.Add($lnkLog)
+$lnkLog.Text = 'Full log'; $lnkLog.AutoSize = $true; $lnkLog.Font = $Small
+$lnkLog.Location = (Pt 440 8); $lnkLog.Anchor = 'Top, Right'; $lnkLog.LinkColor = Rgb 29 50 87
+$Card4.Controls.Add($lnkLog); $lnkLog.BringToFront()
 $Log = New-Object System.Windows.Forms.ListBox
-$Log.Location = (Pt 12 192); $Log.Size = (Sz 516 230)
+$Log.Location = (Pt 10 28); $Log.Size = (Sz 476 124); $Log.BorderStyle = 'None'
 $Log.Anchor = 'Top, Bottom, Left, Right'; $Log.HorizontalScrollbar = $true; $Log.IntegralHeight = $false
-$Form.Controls.Add($Log)
+$Card4.Controls.Add($Log)
 
-# -- bottom
-$btnAddFiles = New-Button 'Add files...' (Pt 12 432) 100
-$btnAddFiles.Anchor = 'Bottom, Left'
-$Form.Controls.Add($btnAddFiles)
-$btnClose = New-Button 'Close' (Pt 438 432) 90
-$btnClose.Anchor = 'Bottom, Right'
+# -- bottom bar and status line
+$Foot = New-Object System.Windows.Forms.Panel
+$Foot.Dock = 'Bottom'; $Foot.Height = [int](46 * $Scale); $Foot.BackColor = [System.Drawing.Color]::White
+$Foot.Add_Paint({ param($s, $e) $pen = New-Object System.Drawing.Pen($Line); $e.Graphics.DrawLine($pen, 0, 0, $s.Width, 0); $pen.Dispose() })
+$Status = New-Object System.Windows.Forms.Label
+$Status.Dock = 'Bottom'; $Status.Height = [int](24 * $Scale); $Status.BackColor = $Navy; $Status.ForeColor = Rgb 248 250 252
+$Status.Font = $Small; $Status.TextAlign = 'MiddleLeft'; $Status.Padding = New-Object System.Windows.Forms.Padding([int](12 * $Scale), 0, 0, 0)
+$Form.Controls.Add($Foot); $Form.Controls.Add($Status)
+$btnAddFiles = New-Btn 'Add existing files...' (Pt 12 9) 140 $false
+$btnPause = New-Btn 'Pause' (Pt 158 9) 80 $false
+$btnClose = New-Btn 'Close' (Pt 418 9) 90 $false
+$btnClose.Anchor = 'Top, Right'
 $btnClose.Add_Click({ $Form.Close() })
-$Form.Controls.Add($btnClose)
+foreach ($b in $btnAddFiles, $btnPause, $btnClose) { $Foot.Controls.Add($b) }
 $tip = New-Object System.Windows.Forms.ToolTip
-$tip.SetToolTip($btnAddFiles, 'Add citation files that were already on your computer')
-$tip.SetToolTip($btnClose, 'Stop watching and close RefSmith')
+$tip.SetToolTip($btnAddFiles, 'Add citation files that are already on your computer, for example ones downloaded before RefSmith was started')
+$tip.SetToolTip($btnPause, 'Stop noticing new downloads for now')
+$tip.SetToolTip($btnClose, 'Stop monitoring and close RefSmith')
+$tip.SetToolTip($btnSwitch, 'Collect into another library')
 
 # -- icon next to the clock: shows notices, and brings the window back
 $Tray = New-Object System.Windows.Forms.NotifyIcon
 try { $Tray.Icon = New-Object System.Drawing.Icon($IconPath, [System.Windows.Forms.SystemInformation]::SmallIconSize) } catch { $Tray.Icon = [System.Drawing.SystemIcons]::Application }
-$Tray.Text = 'RefSmith - watching for citation files'
+$Tray.Text = 'RefSmith - monitoring for citation files'
 $TrayMenu = New-Object System.Windows.Forms.ContextMenuStrip
 $miShow = $TrayMenu.Items.Add('Show RefSmith')
 $miPause = $TrayMenu.Items.Add('Pause')
@@ -297,7 +370,6 @@ function Show-Main {
 $Tray.Add_MouseDoubleClick({ Show-Main })
 $Tray.Add_BalloonTipClicked({ Show-Main })
 $miShow.Add_Click({ Show-Main })
-$miPause.Add_Click({ $chkPause.Checked = -not $chkPause.Checked })
 $miClose.Add_Click({ $Form.Close() })
 
 function Show-Notice([string]$title, [string]$msg) {
@@ -321,47 +393,72 @@ $lnkLog.Add_LinkClicked({
   else { [void][System.Windows.Forms.MessageBox]::Show($Form, 'Nothing has been logged yet.', $AppName) }
 })
 
-# ---------------------------------------------------------------- library list in the main window
-$Script:Filling = $false
-function Fill-LibraryBox {
-  $Script:Filling = $true
-  try {
-    $cboLib.Items.Clear()
-    $recent = @(Get-RecentLibraries)
-    foreach ($p in $recent) { [void]$cboLib.Items.Add((Get-LibraryName $p)) }
-    [void]$cboLib.Items.Add($ChooseOther); [void]$cboLib.Items.Add($CreateNew)
-    $cboLib.SelectedIndex = if ($recent.Count) { 0 } else { -1 }
-    $btnList.Enabled = $recent.Count -gt 0
-    if ($recent.Count) {
-      $n = -1; try { $n = [int](Invoke-Reader 'rsCount' @((Read-TextFile $recent[0]))) } catch { }
-      $count = if ($n -ge 0) { "$n reference" + $(if ($n -eq 1) { '' } else { 's' }) + ' - ' } else { '' }
-      $lblLibInfo.Text = $count + (Split-Path -Parent $recent[0])
-    } else { $lblLibInfo.Text = 'No library yet: choose one, or create a new one.' }
-  } finally { $Script:Filling = $false }
+# ---------------------------------------------------------------- what the window shows
+$Script:Paused = $false
+function Update-Status {
+  $folder = Split-Path -Leaf $WatchFolder
+  $recent = @(Get-RecentLibraries)
+  $Status.Text = if ($Script:Paused) { 'Paused  -  new downloads are left alone' }
+    elseif (-not $recent.Count) { "Monitoring $folder  -  choose a library to start collecting" }
+    elseif ($rbAuto.Checked) { "Monitoring $folder  -  adds to " + (Get-LibraryName $recent[0]) }
+    else { "Monitoring $folder  -  asks before adding" }
+  $Tray.Text = if ($Script:Paused) { 'RefSmith - paused' } else { 'RefSmith - monitoring for citation files' }
 }
 
-$cboLib.Add_SelectedIndexChanged({
-  if ($Script:Filling) { return }
+function Fill-LibraryBox {
   $recent = @(Get-RecentLibraries)
-  $i = $cboLib.SelectedIndex
-  $path = $null
-  if ($i -ge 0 -and $i -lt $recent.Count) { $path = $recent[$i] }
-  elseif ($cboLib.SelectedItem -eq $ChooseOther) { $path = Choose-ExistingLibrary $Form }
-  elseif ($cboLib.SelectedItem -eq $CreateNew) { $path = Create-NewLibrary $Form }
-  if ($path) { Set-RecentLibrary $path }
-  Fill-LibraryBox
+  $has = $recent.Count -gt 0
+  foreach ($c in $lblLibName, $lblLibInfo, $btnList, $btnSwitch, $btnNewLib2) { $c.Visible = $has }
+  foreach ($c in $lblNoLib, $btnNewLib, $btnOpenLib) { $c.Visible = -not $has }
+  $Card2.Tag = if ($has) { '' } else { 'accent' }; $Card2.Invalidate()
+  if ($has) {
+    $name = Get-LibraryName $recent[0]
+    $lblLibName.Text = $name
+    $n = -1; try { $n = [int](Invoke-Reader 'rsCount' @((Read-TextFile $recent[0]))) } catch { }
+    $count = if ($n -ge 0) { "$n reference" + $(if ($n -eq 1) { '' } else { 's' }) + '  -  ' } else { '' }
+    $lblLibInfo.Text = $count + (Split-Path -Parent $recent[0])
+    $rbAuto.Text = "Add it to $name without asking"
+  } else { $rbAuto.Text = 'Add it to the library without asking' }
+  Update-Status
+}
+
+function Use-Library($path) { if ($path) { Set-RecentLibrary $path }; Fill-LibraryBox }
+$btnNewLib.Add_Click({ Use-Library (Create-NewLibrary $Form) })
+$btnNewLib2.Add_Click({ Use-Library (Create-NewLibrary $Form) })
+$btnOpenLib.Add_Click({ Use-Library (Choose-ExistingLibrary $Form) })
+$btnSwitch.Add_Click({
+  $m = New-Object System.Windows.Forms.ContextMenuStrip
+  $recent = @(Get-RecentLibraries)
+  for ($i = 0; $i -lt $recent.Count; $i++) {
+    $mi = $m.Items.Add((Get-LibraryName $recent[$i]))
+    $mi.Tag = $recent[$i]; $mi.ToolTipText = Split-Path -Parent $recent[$i]
+    if ($i -eq 0) { $mi.Checked = $true }
+    $mi.Add_Click({ param($s, $e) if ($s.Tag -ne @(Get-RecentLibraries)[0]) { Add-Log ('Library: "' + (Get-LibraryName $s.Tag) + '"') }; Use-Library ([string]$s.Tag) })
+  }
+  [void]$m.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
+  $mo = $m.Items.Add('Open another library...')
+  $mo.Add_Click({ Use-Library (Choose-ExistingLibrary $Form) })
+  $m.Show($btnSwitch, (New-Object System.Drawing.Point(0, $btnSwitch.Height)))
 })
 
-$chkAuto.Add_CheckedChanged({
-  $Settings.auto = $chkAuto.Checked; Save-Settings
-  Add-Log $(if ($chkAuto.Checked) { 'New citation files are now added without asking.' } else { 'RefSmith will ask before adding.' })
+$rbAuto.Add_CheckedChanged({
+  $Settings.auto = $rbAuto.Checked; Save-Settings
+  Add-Log $(if ($rbAuto.Checked) { 'New citation files are now added without asking.' } else { 'RefSmith will ask before adding.' })
+  Update-Status
 })
-$chkPause.Add_CheckedChanged({
-  $miPause.Text = if ($chkPause.Checked) { 'Resume' } else { 'Pause' }
-  $Tray.Text = if ($chkPause.Checked) { 'RefSmith - paused' } else { 'RefSmith - watching for citation files' }
-  if ($chkPause.Checked) { Add-Log 'Paused. New downloads are left alone.' }
-  else { Mark-ExistingAsSeen; Add-Log 'Watching again (files downloaded while paused are left alone).' }
-})
+
+function Set-Paused([bool]$p) {
+  $Script:Paused = $p
+  $btnPause.Text = if ($p) { 'Resume' } else { 'Pause' }
+  $miPause.Text = $btnPause.Text
+  Set-Pill $p
+  if ($p) { Add-Log 'Paused. New downloads are left alone.' }
+  else { Mark-ExistingAsSeen; Add-Log 'Monitoring again (files downloaded while paused are left alone).' }
+  Update-Status
+}
+$btnPause.Add_Click({ Set-Paused (-not $Script:Paused) })
+$miPause.Add_Click({ Set-Paused (-not $Script:Paused) })
+Set-Pill $false
 
 # ---------------------------------------------------------------- the library's references (search, delete)
 function Show-LibraryList {
@@ -537,7 +634,7 @@ function Handle-File([string]$path, [bool]$manual) {
   }
   $recent = @(Get-RecentLibraries)
   $asked = $true
-  if ($chkAuto.Checked -and $recent.Count) { $lib = $recent[0]; $asked = $false }
+  if ($rbAuto.Checked -and $recent.Count) { $lib = $recent[0]; $asked = $false }
   else {
     $lib = Ask-Library $name @($p.labels) ([int]$p.count)
     if (-not $lib) { Add-Log ("Not added: " + $name); return }
@@ -597,7 +694,7 @@ $Timer.Add_Tick({
     Fill-LibraryBox
     Add-Log 'Ready.'
   }
-  if ($Script:Busy -or $chkPause.Checked) { return }
+  if ($Script:Busy -or $Script:Paused) { return }
   $Script:Busy = $true
   try {
     foreach ($f in Get-CandidateFiles) {
@@ -623,7 +720,7 @@ $btnAddFiles.Add_Click({
   try { foreach ($p in $o.FileNames) { $Seen[$p] = $true; Safe-Handle $p $true } } finally { $Script:Busy = $false }
 })
 
-$lnkFolder.Add_LinkClicked({
+$btnFolder.Add_Click({
   $b = New-Object System.Windows.Forms.FolderBrowserDialog
   $b.Description = 'Choose the folder your browser saves downloads to'
   $b.SelectedPath = $WatchFolder
@@ -631,12 +728,12 @@ $lnkFolder.Add_LinkClicked({
   $Script:WatchFolder = $b.SelectedPath; $lblFolder.Text = $b.SelectedPath
   $Settings.watch = $b.SelectedPath; Save-Settings
   Mark-ExistingAsSeen
-  Add-Log ('Now watching ' + $b.SelectedPath)
+  Add-Log ('Now monitoring ' + $b.SelectedPath); Update-Status
 })
 
 $Form.Add_Load({ $Reader.DocumentText = $ReaderPage })
 $Form.Add_Shown({
-  $Tray.Visible = $true
+  $Tray.Visible = $true; Set-Pill $false; Fill-LibraryBox
   Mark-ExistingAsSeen
   $rl = @(Get-RecentLibraries)
   Add-Log ('Started. ' + $(if ($rl.Count) { 'Library: "' + (Get-LibraryName $rl[0]) + '".' } else { 'You will be asked which library to use.' }))
