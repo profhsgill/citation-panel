@@ -57,7 +57,7 @@
   function rsAdd(libText, itemsJson) {
     var lib = readLibrary(libText);
     if (!lib) throw new Error("not a library");
-    var items = JSON.parse(itemsJson), idx = {}, out = { added: 0, already: 0, labelsAdded: [], labelsAlready: [] };
+    var items = JSON.parse(itemsJson), idx = {}, out = { added: 0, already: 0, labelsAdded: [], labelsAlready: [], ids: [] };
     var maxId = 0;
     Object.keys(lib.items).forEach(function (id) {
       P.keysOf(lib.items[id]).forEach(function (k) { idx[k] = id; });
@@ -71,7 +71,7 @@
         P.mergeInto(lib.items[hit], it);
         // keep PubMed's journal abbreviation if this copy has one and the stored one does not
         if (it._abbrNLM && !lib.items[hit]._abbrNLM) lib.items[hit]._abbrNLM = it._abbrNLM;
-        out.already++; out.labelsAlready.push(label(it));
+        out.already++; out.labelsAlready.push(label(it)); out.ids.push(hit);
       } else {
         var id = "r" + (next++), rec = {};
         // _abbrNLM (PubMed's official journal abbreviation) is kept: the panel reads it on import.
@@ -80,7 +80,7 @@
         rec._collected = new Date().toISOString();
         lib.items[id] = rec;
         keys.forEach(function (k) { idx[k] = id; });
-        out.added++; out.labelsAdded.push(label(it));
+        out.added++; out.labelsAdded.push(label(it)); out.ids.push(id);
       }
     });
     lib.nextId = next;
@@ -117,7 +117,7 @@
       var who = a.family || a.literal || "";
       if (who && (it.author || []).length > 1) who += " et al.";
       return { id: id, year: str((((it.issued || {})["date-parts"] || [[""]])[0] || [""])[0]), author: who,
-        title: str(it.title), journal: str(it["container-title-short"] || it["container-title"] || it.publisher) };
+        title: str(it.title), journal: str(it["container-title-short"] || it["container-title"] || it.publisher), pdf: str(it.cpPdf) };
     }));
   }
 
@@ -142,6 +142,170 @@
     }
   }
 
+
+  // ================================================================ adding by hand, by DOI, from PDFs
+  function trim(s) { return str(s).replace(/^\s+|\s+$/g, ""); }
+
+  // A reference typed into the form -> [item] (JSON). Authors and editors: one per line, "Family, Given".
+  function rsMakeItem(fieldsJson) {
+    var f = JSON.parse(fieldsJson), it = { type: f.type || "article-journal" };
+    function names(text) {
+      var out = [];
+      str(text).split(/\r?\n|;/).forEach(function (l) { var n = P.parseName(l); if (n) out.push(n); });
+      return out;
+    }
+    var a = names(f.authors), e = names(f.editors);
+    if (a.length) it.author = a;
+    if (e.length) it.editor = e;
+    ["title", "container-title", "volume", "issue", "publisher", "publisher-place", "edition", "URL", "PMID", "ISBN"].forEach(function (k) {
+      if (trim(f[k])) it[k] = trim(f[k]);
+    });
+    if (trim(f.page)) it.page = P.expandPages(trim(f.page));
+    if (trim(f.DOI)) it.DOI = P.cleanDOI(f.DOI) || trim(f.DOI);
+    if (trim(f.year)) { var d = P.parseDate(trim(f.year)); if (d) it.issued = d; }
+    if (trim(f.accessed)) { var ad = P.parseDate(trim(f.accessed)); if (ad) it.accessed = ad; }
+    if (!it.title) throw new Error("a title is needed");
+    return JSON.stringify([it]);
+  }
+
+  // A Crossref record (the whole answer for one DOI) -> [item] (JSON)
+  function rsFromCrossref(jsonText) {
+    var j = JSON.parse(jsonText);
+    return JSON.stringify([P.fromCrossref(j.message || j)]);
+  }
+
+  // ---- telling papers apart: titles compared word by word
+  function words(t) {
+    return str(t).toLowerCase().replace(/<[^>]+>/g, " ").replace(/[^a-z0-9\u00c0-\u024f]+/g, " ").split(" ")
+      .filter(function (w) { return w.length > 2; });
+  }
+  function titleLikeness(a, b) {
+    var A = words(a), B = words(b);
+    if (!A.length || !B.length) return 0;
+    var seen = {}, common = 0;
+    A.forEach(function (w) { seen[w] = (seen[w] || 0) + 1; });
+    B.forEach(function (w) { if (seen[w]) { seen[w]--; common++; } });
+    return 2 * common / (A.length + B.length);
+  }
+  function yearOf(it) { return str((((it.issued || {})["date-parts"] || [[""]])[0] || [""])[0]); }
+  function familyOf(it) { var a = (it.author || [])[0] || {}; return str(a.family || a.literal).toLowerCase(); }
+
+  // ---- what a PDF says about itself.
+  // text: the PDF's text, or as much of its inside as could be read; meta: {title, author, subject, keywords, doi}
+  // -> {doi, title, year, author}
+  var DOI_RE = /\b(10\.\d{4,9}\/[^\s"<>\]\[{}]+)/;
+  function cleanFoundDoi(d) {
+    d = str(d).replace(/%2F/gi, "/").replace(/[.,;:)\]}>'"]+$/, "");
+    if ((d.match(/\(/g) || []).length < (d.match(/\)/g) || []).length) d = d.replace(/\)+$/, "");
+    return d;
+  }
+  function plausibleTitle(t) {
+    t = trim(t).replace(/\s+/g, " ");
+    if (t.length < 12 || t.length > 300) return "";
+    if (/^(microsoft word|untitled|document|title|pdf|slide|powerpoint)\b/i.test(t)) return "";
+    if (/\.(docx?|pdf|tex|indd|qxd|dvi)$/i.test(t) || /^[\w\-]+$/.test(t) || /^[\w\-. ]+_[\w\-. ]+$/.test(t)) return "";
+    if (words(t).length < 3) return "";
+    return t;
+  }
+  function rsPdfClues(text, metaJson) {
+    var meta = {}; try { meta = JSON.parse(metaJson || "{}") || {}; } catch (e) { }
+    text = str(text);
+    var out = { doi: "", title: "", year: "", author: "" };
+    // DOI: the PDF's own details first, then the text (the paper's own DOI comes before those in its references)
+    function firstDoi(x) {
+      var m = DOI_RE.exec(str(x).replace(/https?:\/\/(dx\.)?doi\.org\//gi, " ").replace(/doi:\s*/gi, " ").replace(/%2F/gi, "/"));
+      return m ? cleanFoundDoi(m[1]) : "";
+    }
+    out.doi = firstDoi(meta.doi) || firstDoi(meta.markDoi) || firstDoi(meta.subject) || firstDoi(meta.keywords);
+    if (!out.doi && meta.dois && meta.dois.length) {
+      // every DOI seen inside the file: the paper's own usually appears several times (links, footer, details)
+      var count = {}, order = [];
+      meta.dois.forEach(function (d) { d = cleanFoundDoi(d).toLowerCase(); if (!count[d]) { count[d] = 0; order.push(d); } count[d]++; });
+      var top = order[0];
+      order.forEach(function (d) { if (count[d] > count[top]) top = d; });
+      if (count[top] >= 2) out.doi = top;
+    }
+    if (!out.doi) out.doi = firstDoi(text.slice(0, 60000));
+    if (!out.doi && meta.dois && meta.dois.length) out.doi = cleanFoundDoi(meta.dois[0]);
+    out.title = plausibleTitle(meta.title);
+    if (!out.title) {
+      // the first long line near the top that reads like a title
+      var lines = text.slice(0, 6000).split(/\r?\n/).map(function (l) { return trim(l).replace(/\s+/g, " "); });
+      for (var k = 0; k < Math.min(lines.length, 60) && !out.title; k++) {
+        var l = lines[k];
+        if (l.length < 25 || l.length > 250) continue;
+        if (/doi|http|www\.|journal|volume|vol\.|issn|copyright|\u00a9|received|accepted|published|elsevier|springer|wiley|abstract|keywords|university|department|@|contents lists|available (online|at)|sciencedirect|check for updates|open access|research article|original (article|research)|review article|article info|citation:|licen[cs]e|creative commons|downloaded from|preprint|manuscript|correspond/i.test(l)) continue;
+        if ((l.match(/[a-z]/gi) || []).length < l.length * 0.7) continue;
+        if (words(l).length >= 4) out.title = l;
+      }
+    }
+    var ym = /\b(19[5-9]\d|20[0-4]\d)\b/.exec(text.slice(0, 4000));
+    if (ym) out.year = ym[1];
+    var au = trim(str(meta.author).split(/[;,]| and /)[0]);
+    if (au && au.split(" ").length <= 5) out.author = au.split(" ").pop();
+    return JSON.stringify(out);
+  }
+
+  // ---- is it already in the library? -> {id, how} or {id: ""}
+  function rsFindMatch(libText, cluesJson) {
+    var lib = readLibrary(libText), c = JSON.parse(cluesJson);
+    if (!lib) return JSON.stringify({ id: "" });
+    var ids = Object.keys(lib.items), best = "", bestScore = 0;
+    var doi = str(c.doi).toLowerCase();
+    for (var i = 0; i < ids.length; i++) {
+      var it = lib.items[ids[i]];
+      if (doi && str(it.DOI).toLowerCase() === doi) return JSON.stringify({ id: ids[i], how: "doi" });
+    }
+    if (c.title) ids.forEach(function (id) {
+      var it = lib.items[id], sc = titleLikeness(c.title, it.title);
+      if (c.year && yearOf(it) && yearOf(it) !== str(c.year)) sc -= 0.15;
+      if (sc > bestScore) { bestScore = sc; best = id; }
+    });
+    return JSON.stringify(bestScore >= 0.85 ? { id: best, how: "title" } : { id: "" });
+  }
+
+  // ---- Crossref's answers to a title search -> [{item, score, label}] best first, and whether the best is clear
+  function rsCrossrefCandidates(jsonText, cluesJson) {
+    var j = JSON.parse(jsonText), c = JSON.parse(cluesJson);
+    var list = (((j.message || {}).items) || []).map(function (m) {
+      var it = P.fromCrossref(m), sc = titleLikeness(c.title, it.title);
+      if (c.year && yearOf(it) === str(c.year)) sc += 0.05;
+      if (c.author && familyOf(it) && familyOf(it) === str(c.author).toLowerCase()) sc += 0.05;
+      return { item: it, itemJson: JSON.stringify(it), score: Math.round(Math.min(sc, 1) * 100) / 100, label: label(it) };
+    });
+    list.sort(function (a, b) { return b.score - a.score; });
+    var sure = list.length > 0 && list[0].score >= 0.9 && (list.length < 2 || list[0].score - list[1].score >= 0.1);
+    return JSON.stringify({ candidates: list.slice(0, 5), sure: sure });
+  }
+
+  // ---- one Crossref record (looked up by the DOI found in a PDF), checked against the PDF's title
+  // -> {itemJson, label, score}: score 1 when the PDF gave no title to compare
+  function rsFromCrossrefChecked(jsonText, cluesJson) {
+    var j = JSON.parse(jsonText), c = JSON.parse(cluesJson), it = P.fromCrossref(j.message || j);
+    var sc = c.title ? titleLikeness(c.title, it.title) : 1;
+    return JSON.stringify({ itemJson: JSON.stringify(it), label: label(it), score: Math.round(sc * 100) / 100 });
+  }
+
+  // ---- PDFs kept with the library: path relative to the library's folder, and a fingerprint to spot copies
+  function rsSetPdf(libText, id, relPath, hash) {
+    var lib = readLibrary(libText);
+    if (!lib || !lib.items[id]) throw new Error("reference not found");
+    lib.items[id].cpPdf = str(relPath).replace(/\\/g, "/");
+    if (hash) lib.items[id].cpPdfHash = str(hash).toLowerCase();
+    lib.exported = new Date().toISOString();
+    return JSON.stringify(lib, null, 1);
+  }
+  function rsFindPdf(libText, hash) {
+    var lib = readLibrary(libText), h = str(hash).toLowerCase(), found = "";
+    if (lib && h) Object.keys(lib.items).forEach(function (id) { if (str(lib.items[id].cpPdfHash) === h) found = id; });
+    return found ? JSON.stringify({ id: found, label: label(lib.items[found]), pdf: str(lib.items[found].cpPdf) }) : JSON.stringify({ id: "" });
+  }
+  function rsItemInfo(libText, id) {
+    var lib = readLibrary(libText), it = lib && lib.items[id];
+    return it ? JSON.stringify({ id: id, label: label(it), pdf: str(it.cpPdf), year: yearOf(it), author: (((it.author || [])[0] || {}).family || ((it.author || [])[0] || {}).literal || ""), title: str(it.title) }) : JSON.stringify({ id: "" });
+  }
+  function rsLabel(itemJson) { return label(JSON.parse(itemJson)); }
+
   // Quick self-check for the Windows script: "ok" when this engine can run the reader.
   function rsSelfTest() {
     var r = JSON.parse(rsParse("TY  - JOUR\nTI  - A test title for the self check\nPY  - 2020\nER  - \n"));
@@ -156,7 +320,12 @@
   root.rsNewLibrary = rsNewLibrary;
   root.rsAdd = rsAdd;
   root.rsList = rsList;
+  root.rsMakeItem = rsMakeItem; root.rsFromCrossref = rsFromCrossref; root.rsPdfClues = rsPdfClues;
+  root.rsFindMatch = rsFindMatch; root.rsCrossrefCandidates = rsCrossrefCandidates; root.rsSetPdf = rsSetPdf;
+  root.rsFindPdf = rsFindPdf; root.rsItemInfo = rsItemInfo; root.rsLabel = rsLabel; root.rsFromCrossrefChecked = rsFromCrossrefChecked;
   root.rsDelete = rsDelete;
   if (typeof module !== "undefined" && module.exports)
-    module.exports = { rsParse: rsParse, rsAddParsed: rsAddParsed, rsLastLibrary: rsLastLibrary, rsSelfTest: rsSelfTest, rsCount: rsCount, rsNewLibrary: rsNewLibrary, rsAdd: rsAdd, rsList: rsList, rsDelete: rsDelete };
+    module.exports = { rsParse: rsParse, rsAddParsed: rsAddParsed, rsLastLibrary: rsLastLibrary, rsSelfTest: rsSelfTest, rsCount: rsCount, rsNewLibrary: rsNewLibrary, rsAdd: rsAdd, rsList: rsList, rsDelete: rsDelete,
+      rsMakeItem: rsMakeItem, rsFromCrossref: rsFromCrossref, rsPdfClues: rsPdfClues, rsFindMatch: rsFindMatch,
+      rsCrossrefCandidates: rsCrossrefCandidates, rsSetPdf: rsSetPdf, rsFindPdf: rsFindPdf, rsItemInfo: rsItemInfo, rsLabel: rsLabel, rsFromCrossrefChecked: rsFromCrossrefChecked };
 })(typeof window !== "undefined" ? window : this);

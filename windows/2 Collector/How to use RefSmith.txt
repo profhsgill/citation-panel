@@ -1,9 +1,9 @@
 REFSMITH (Windows)
 ==================
 
-Collects the citation files you download (PubMed .nbib, publisher .ris, .bib, .enw,
-EndNote .xml) into a citation library for your project. Later, in Word, the
-Citation Panel brings that library into your document.
+Collects the citations you download (PubMed .nbib, publisher .ris, .bib, .enw,
+EndNote .xml) and the PDFs of papers into a citation library for your project.
+Later, in Word, the RefSmith panel brings that library into your document.
 
 Nothing to install. Keep this whole folder together (for example in Documents).
 
@@ -13,75 +13,96 @@ SET IT UP (optional, once)
 Double-click "Set up RefSmith.cmd": it puts a RefSmith icon on your desktop.
 (If you move this folder later, run it again.)
 
-START IT
---------
-Double-click "Start RefSmith.cmd" (or the desktop icon).
 
-A small window opens, and a RefSmith icon appears next to the clock. While the
-window is open, it monitors your Downloads folder (step 1 in the window; click
-"Change folder..." if your browser saves downloads somewhere else). To stop, click Close (or
-right-click the icon next to the clock -> Close RefSmith). Nothing keeps running
-after that.
+START AND STOP
+--------------
+Double-click "Start RefSmith.cmd" (or the desktop icon). A window opens, and a
+RefSmith icon appears next to the clock. While the window is open, RefSmith
+monitors your downloads folder.
+
+To stop, click Close (or right-click the icon next to the clock -> Close
+RefSmith). Nothing keeps running after that. "Pause" (bottom left) stops
+noticing new downloads for a while; the top of the window then says Paused.
 
 The first time, Windows may warn that the file came from the internet.
 Choose "More info" -> "Run anyway".
 
 
-COLLECTING
-----------
-1. Download a citation file from PubMed or a publisher, as usual.
-2. RefSmith asks: "Add this to a citation library?"
-   - Pick a library from the list (the last one you used is already picked), or
-   - "Choose another library..." to pick an existing library file, or
-   - "Create a new library..." to choose a folder and a name for a new one.
-3. Click Add. Click "Don't add" to leave the file where it is.
+THE WINDOW, STEP BY STEP
+------------------------
+1  Folder to monitor
+   Normally your Downloads folder. "Change folder..." if your browser saves
+   downloads somewhere else.
 
-To skip the question: in step 3 of the RefSmith window choose
-"Add it to ... without asking". A notice next to the
-clock then tells you what was added.
+2  Library to use
+   Left: the library RefSmith collects into, with Open..., Switch (your recent
+   libraries) and New....
+   Right: what happens when a citation file arrives:
+     - "Ask me which library" (RefSmith asks each time), or
+     - "Add without asking" (it goes straight into the library; a notice next
+       to the clock says what was added).
+   "Also look up downloaded PDFs": when you download the PDF of a paper,
+   RefSmith finds its reference too. PDFs that are not papers (forms, receipts)
+   are left alone.
 
-To stop collecting for a while, click "Pause" (the top of the window then says Paused). Files downloaded while paused are
-left alone.
+3  Edit library
+   Show references...         the library's references: search; select and
+                              "Delete selected"; "Attach PDF..." to give a
+                              reference its PDF; double-click (or "Open PDF")
+                              to open a reference's PDF.
+   Add from citation file...  citation files already on your computer.
+   Add by hand                type in a journal article, book, book chapter,
+                              web page, report or other reference.
+                              Authors and editors: one per line, "Family, Given".
+   PMID / DOI...              fetch references from PubMed or Crossref.
 
-After adding, the downloaded file is moved into a "Citation records" folder next
-to the library, so Downloads stays clean. These are the original files from
-PubMed or the publisher; the library itself is the .json file.
+4  Find citation from a PDF
+   "Add PDF" -> choose PDF files, or a whole folder (folders inside it are
+   included). Or drop PDF files or folders on the dashed box.
+   RefSmith reads the DOI (or the title) inside each PDF, then:
+     - if the paper is already in the library, it attaches the PDF to it;
+     - if not, it fetches the reference from Crossref and adds it.
+   When there are several PDFs, or it is not sure, you see a list first:
+   tick what to add, double-click a row to choose the right paper or type it
+   in. The same PDF is never kept twice.
+   "Keep PDF in library" (ticked): a copy of each PDF goes into a folder named
+   Papers next to the library, named like "Kong 2026 - Microneedle.pdf".
+
+
+WHERE THINGS GO
+---------------
+Next to each library (.json) RefSmith keeps two folders:
+  CitationFiles   copies of the citation files you added
+  Papers          copies of the PDFs
+The originals stay where they were (for example in Downloads). Keep the library
+and its two folders together: you can move or zip the whole project folder.
 
 If a paper is already in the library (same DOI, PubMed ID, or same title and
 year), it is not added twice; any missing details are filled in.
 
-Files that were in Downloads before you started are left alone. To add them,
-use "Add existing files..." in the RefSmith window.
+Files that were in Downloads before RefSmith started are left alone. To add
+them, use "Add from citation file..." or "Add PDF".
 
-THE LIBRARY
------------
-"Show references..." lists the references in the library. Type in Search to find one.
-Select references and click "Delete selected" (or press Delete) to remove them.
 
 THE ACTIVITY LOG
 ----------------
-The window lists what RefSmith did. "Full log" opens the complete
-record (it is kept in %APPDATA%\RefSmith\activity.log), useful if something
-went wrong.
-
-If your browser saves downloads somewhere else, click "Change folder..." next to the
-folder name.
+The window lists what RefSmith did. "Full log" opens the complete record (kept
+in %APPDATA%\RefSmith\activity.log), useful if something went wrong.
 
 
 IN WORD
 -------
-In Word, in the RefSmith panel: click "+ Add to library", then "From a library"
-and choose the library (.json).
-You can import the same library again later: only the new papers are added.
+In the RefSmith panel: click "+ Add to library", then "From a library" and choose
+the library (.json). You can import the same library again later: only the new
+papers are added.
 
 
 FILES IN THIS FOLDER
 --------------------
-Start RefSmith.cmd      starts RefSmith
-Set up RefSmith.cmd     puts a RefSmith icon on your desktop
-files\                       the program (RefSmith.ps1), the file reader
-                             shared with the Citation Panel (parsers.js,
-                             refsmith-core.js) and the icon
-How to use RefSmith.txt this file
-Settings (recent libraries, the without-asking choice) and the activity log are
-kept in %APPDATA%\RefSmith.
+Start RefSmith.cmd       starts RefSmith
+Set up RefSmith.cmd      puts a RefSmith icon on your desktop
+files\                   the program (RefSmith.ps1), the file reader shared with
+                         the Word panel (parsers.js, refsmith-core.js) and icons
+How to use RefSmith.txt  this file
+Settings (recent libraries and choices) and the activity log are kept in
+%APPDATA%\RefSmith.
