@@ -1303,13 +1303,15 @@ function Show-PdfReview($findings, [string]$heading, [string]$subheading) {
   $Script:Review = $R
 
   # header, footer, and the scrolling list
-  $hd = New-Object System.Windows.Forms.Panel; $hd.Dock = 'Top'; $hd.Height = [int](40 * $Scale); $hd.BackColor = $Navy
+  $hd = New-Object System.Windows.Forms.Panel; $hd.Dock = 'Top'; $hd.Size = New-Object System.Drawing.Size($d.ClientSize.Width, [int](40 * $Scale)); $hd.BackColor = $Navy
   $ht = New-Label $heading (Pt 14 10) $null; $ht.AutoSize = $true; $ht.Font = New-Object System.Drawing.Font('Segoe UI', 10.5, [System.Drawing.FontStyle]::Bold); $ht.ForeColor = [System.Drawing.Color]::White
   $hd.Controls.Add($ht)
   $hs = New-Label $subheading (Pt 0 14) $null; $hs.AutoSize = $true; $hs.Font = $Small; $hs.ForeColor = Rgb 219 234 254
   $hd.Controls.Add($hs); $hs.Left = $ht.Left + $ht.PreferredWidth + [int](8 * $Scale)
   $hl = New-Object System.Windows.Forms.Panel; $hl.Dock = 'Top'; $hl.Height = [int](2 * $Scale); $hl.BackColor = $Gold
-  $ft = New-Object System.Windows.Forms.Panel; $ft.Dock = 'Bottom'; $ft.Height = [int](50 * $Scale); $ft.BackColor = [System.Drawing.Color]::White
+  $ft = New-Object System.Windows.Forms.Panel; $ft.Dock = 'Bottom'; $ft.BackColor = [System.Drawing.Color]::White
+  # full width before its buttons are placed: buttons kept to the right edge are measured from the width it has now
+  $ft.Size = New-Object System.Drawing.Size($d.ClientSize.Width, [int](50 * $Scale))
   $ft.Add_Paint({ param($s, $e) $pen = New-Object System.Drawing.Pen($Line); $e.Graphics.DrawLine($pen, 0, 0, $s.Width, 0); $pen.Dispose() })
   $note = New-Label 'Anything not added waits in "To check". Closing this window loses nothing.' (Pt 14 10) (Sz 330 30)
   $note.Font = $Small; $note.ForeColor = $Muted; $note.AutoEllipsis = $false; $note.Anchor = 'Top, Left, Right'
