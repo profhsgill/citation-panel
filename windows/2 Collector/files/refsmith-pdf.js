@@ -2585,7 +2585,21 @@ function rsPdfWatcherClues(id, file, year) {
     supplement: r.Kind === "supplement", nameTitle: "", file: String(file || "") });
 }
 function rsPdfFree(id) { delete RS_OPEN[id]; return "1"; }
-root.rsPdfOpen = rsPdfOpen; root.rsPdfOnPages = rsPdfOnPages; root.rsPdfLikeness = rsPdfLikeness; root.rsPdfAuthorsInText = rsPdfAuthorsInText;
-root.rsPdfNameOnPages = rsPdfNameOnPages; root.rsPdfNameInText = rsPdfNameInText; root.rsPdfDoiOnPages = rsPdfDoiOnPages; root.rsPdfFamily = rsPdfFamily; root.rsPdfFree = rsPdfFree; root.rsPdfWatcherClues = rsPdfWatcherClues;
+// every function the host calls reports its own error as text, so the host can show it: a script error inside
+// Internet Explorer would otherwise reach the host only as "no answer"
+function rsGuard(name, fn) {
+  return function () {
+    try { return fn.apply(null, arguments); }
+    catch (e) {
+      var m = e && (e.message || e.description) ? (e.message || e.description) : String(e);
+      return "RSPDF-ERROR: " + name + ": " + m + (e && typeof e.number === "number" ? " (error " + (e.number & 0xFFFF) + ")" : "") +
+        (e && e.stack ? " | " + String(e.stack).replace(/\s+/g, " ").slice(0, 400) : "");
+    }
+  };
+}
+root.rsPdfOpen = rsGuard("rsPdfOpen", rsPdfOpen); root.rsPdfOnPages = rsGuard("rsPdfOnPages", rsPdfOnPages); root.rsPdfLikeness = rsGuard("rsPdfLikeness", rsPdfLikeness);
+root.rsPdfAuthorsInText = rsGuard("rsPdfAuthorsInText", rsPdfAuthorsInText); root.rsPdfNameOnPages = rsGuard("rsPdfNameOnPages", rsPdfNameOnPages);
+root.rsPdfNameInText = rsGuard("rsPdfNameInText", rsPdfNameInText); root.rsPdfDoiOnPages = rsGuard("rsPdfDoiOnPages", rsPdfDoiOnPages);
+root.rsPdfFamily = rsGuard("rsPdfFamily", rsPdfFamily); root.rsPdfFree = rsGuard("rsPdfFree", rsPdfFree); root.rsPdfWatcherClues = rsGuard("rsPdfWatcherClues", rsPdfWatcherClues);
 
 })(typeof window !== "undefined" ? window : this);

@@ -17,13 +17,14 @@
 </nav>
 </div>
 
-<main id="scroll">
+<main id="scroll" class="lib">
   <!-- LIBRARY -->
   <section id="tab-library" class="panel active">
+    <!-- the band: stays in place while the references below it scroll -->
     <div class="list-head">
       <div class="lh-row">
-        <div class="lh-title"><b>This document&rsquo;s library</b><span id="libCount" class="sub"></span></div>
-        <button id="btnAdd" class="add-btn" title="Add references to this document's library">+ Add to library &#9662;</button>
+        <div class="lh-title" title="This document's library"><b id="libCount"></b><span id="libCited" class="sub"></span></div>
+        <button id="btnAdd" class="add-btn" title="Add references to this document's library">+ Add &#9662;</button>
       </div>
       <div id="addMenu" class="add-menu" hidden>
         <button id="btnLib" title="A citation library, for example one collected with the RefSmith collector">From a library<small>.json</small></button>
@@ -54,8 +55,10 @@
         </select>
       </div>
     </div>
-    <div id="drop" class="drop">Drop .ris .nbib .bib .enw or EndNote .xml files here</div>
-    <div id="list"></div>
+    <div id="libList" class="lib-list">
+      <div id="drop" class="drop">Drop .ris .nbib .bib .enw or EndNote .xml files here</div>
+      <div id="list"></div>
+    </div>
   </section>
 
   <!-- IN TEXT -->

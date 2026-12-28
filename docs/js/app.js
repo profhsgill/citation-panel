@@ -608,7 +608,8 @@
     setStatus(n + " reference" + (n === 1 ? "" : "s") + " in the library \u00B7 " +
       S.citationCount + " citation" + (S.citationCount === 1 ? "" : "s") + " in the text");
     var cited = Object.keys(S.cited).length;
-    $("libCount").textContent = n + " in library \u00B7 " + cited + " cited";
+    $("libCount").textContent = n + (n === 1 ? " reference" : " references");
+    $("libCited").textContent = "\u00B7 " + cited + " cited";
     $("statusBar").title = "This document's library holds " + n + " reference" + (n === 1 ? "" : "s") + "; the text has " +
       S.citationCount + " citation" + (S.citationCount === 1 ? "" : "s") + ".";
   }
@@ -1339,8 +1340,10 @@
 
   // ---------------------------------------------------------------- tabs
   function switchTab(name) {
-    var se = document.scrollingElement || document.documentElement;
-    if (S.tab) S.scrollPos[S.tab] = se.scrollTop;
+    // the part that scrolls: on the Library tab its list under the fixed band, on the others everything under the tabs
+    function scroller(t) { return t === "library" ? $("libList") : $("scroll"); }
+    if (S.tab) S.scrollPos[S.tab] = scroller(S.tab).scrollTop;
+    $("scroll").classList.toggle("lib", name === "library");
     S.tab = name;
     Array.prototype.forEach.call(document.querySelectorAll("#tabs button"), function (b) {
       b.classList.toggle("active", b.getAttribute("data-tab") === name);
@@ -1349,7 +1352,7 @@
     if (name === "style") { openFormat(); renderJournals(); }
     else if (name === "review") renderAudit();
     else if (name === "text") renderCiteList();
-    se.scrollTop = S.scrollPos[name] || 0;
+    scroller(name).scrollTop = S.scrollPos[name] || 0;
   }
 
   // All citations in the text, in document order.

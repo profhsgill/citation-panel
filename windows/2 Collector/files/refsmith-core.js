@@ -173,6 +173,92 @@
     return JSON.stringify([it]);
   }
 
+  // ================================================================ editing a reference
+  // The form's fields for a reference (authors and editors one per line "Family, Given"; the date as 2005 or 2005-03-15),
+  // and the form's fields put back: only a field whose text was changed is changed; every other field of the
+  // reference (its PDF, supplements, folders, note, and fields the form does not show) stays as it was.
+  function isArr(v) { return Object.prototype.toString.call(v) === "[object Array]"; }
+  function nameLines(list) {
+    var out = [];
+    (isArr(list) ? list : []).forEach(function (a) {
+      if (!a) return;
+      var t = a.literal ? str(a.literal) : [str(a.family), str(a.given)].filter(function (x) { return x; }).join(", ");
+      if (t) out.push(t);
+    });
+    return out.join("\r\n");
+  }
+  function dateText(d) {
+    if (!d) return "";
+    var p = (isArr(d["date-parts"]) && isArr(d["date-parts"][0])) ? d["date-parts"][0] : [], out = [];
+    for (var i = 0; i < p.length; i++) {
+      if (p[i] === null || p[i] === undefined || p[i] === "") break;
+      var n = +p[i]; out.push(i && n < 10 ? "0" + n : String(n));
+    }
+    return out.length ? out.join("-") : str(d.raw || d.literal);
+  }
+  var EDIT_TEXT = ["title", "container-title", "volume", "issue", "page", "publisher", "publisher-place", "edition", "URL", "PMID", "ISBN", "DOI"];
+  function fieldsOf(it) {
+    var f = { type: str(it.type) || "article-journal", authors: nameLines(it.author), editors: nameLines(it.editor),
+      year: dateText(it.issued), accessed: dateText(it.accessed) };
+    EDIT_TEXT.forEach(function (k) { var v = it[k]; if (isArr(v)) v = v[0]; f[k] = str(v); });
+    return f;
+  }
+  function nameList(text) {
+    var out = [];
+    str(text).split(/\r?\n|;/).forEach(function (l) { var n = P.parseName(l); if (n) out.push(n); });
+    return out;
+  }
+  function applyFields(old, f) {
+    var it = JSON.parse(JSON.stringify(old)), was = fieldsOf(old);
+    function changed(k) { return f.hasOwnProperty(k) && trim(f[k]) !== trim(was[k]); }
+    if (trim(f.type) && trim(f.type) !== str(old.type)) it.type = trim(f.type);
+    if (changed("authors")) { var a = nameList(f.authors); if (a.length) it.author = a; else delete it.author; }
+    if (changed("editors")) { var e = nameList(f.editors); if (e.length) it.editor = e; else delete it.editor; }
+    if (changed("year")) { var d = trim(f.year) ? P.parseDate(trim(f.year)) : null; if (d) it.issued = d; else delete it.issued; }
+    if (changed("accessed")) { var ad = trim(f.accessed) ? P.parseDate(trim(f.accessed)) : null; if (ad) it.accessed = ad; else delete it.accessed; }
+    EDIT_TEXT.forEach(function (k) {
+      if (!changed(k)) return;
+      var v = trim(f[k]);
+      if (k === "page" && v) v = P.expandPages(v);
+      if (k === "DOI" && v) v = P.cleanDOI(v) || v;
+      if (v) it[k] = v; else delete it[k];
+      // a journal's abbreviation belongs to the old journal
+      if (k === "container-title") { delete it._abbrNLM; delete it["container-title-short"]; delete it.journalAbbreviation; }
+    });
+    if (!trim(isArr(it.title) ? it.title[0] : it.title)) throw new Error("a title is needed");
+    return it;
+  }
+  // a reference of the library -> its form fields (JSON)
+  function asError(e) { return JSON.stringify({ error: e && e.message ? e.message : String(e) }); }
+  function rsItemFields(libText, id) {
+    try {
+      var lib = readLibrary(libText);
+      if (!lib || !lib.items[id]) throw new Error("reference not found");
+      return JSON.stringify(fieldsOf(lib.items[id]));
+    } catch (e) { return asError(e); }
+  }
+  // a reference not yet in the library (a possible paper for a PDF) -> its form fields (JSON)
+  function rsFieldsOfItem(itemJson) { try { return JSON.stringify(fieldsOf(JSON.parse(itemJson))); } catch (e) { return asError(e); } }
+  // the form's fields put into a reference of the library -> {library, label}
+  function rsUpdateItem(libText, id, fieldsJson) {
+    try {
+      var lib = readLibrary(libText);
+      if (!lib || !lib.items[id]) throw new Error("reference not found");
+      var it = applyFields(lib.items[id], JSON.parse(fieldsJson));
+      it.id = id;
+      lib.items[id] = it;
+      lib.exported = new Date().toISOString();
+      return JSON.stringify({ library: JSON.stringify(lib, null, 1), label: label(it) });
+    } catch (e) { return asError(e); }
+  }
+  // the form's fields put into a possible paper -> {itemJson, label}
+  function rsEditItem(itemJson, fieldsJson) {
+    try {
+      var it = applyFields(JSON.parse(itemJson), JSON.parse(fieldsJson));
+      return JSON.stringify({ itemJson: JSON.stringify(it), label: label(it) });
+    } catch (e) { return asError(e); }
+  }
+
   // A Crossref record (the whole answer for one DOI) -> [item] (JSON)
   function rsFromCrossref(jsonText) {
     var j = JSON.parse(jsonText);
@@ -515,8 +601,10 @@
   root.rsFindMatch = rsFindMatch; root.rsCrossrefCandidates = rsCrossrefCandidates; root.rsSetPdf = rsSetPdf;
   root.rsDoiVariants = rsDoiVariants; root.rsFindPdf = rsFindPdf; root.rsItemInfo = rsItemInfo; root.rsLabel = rsLabel; root.rsFromCrossrefChecked = rsFromCrossrefChecked;
   root.rsDelete = rsDelete; root.rsAddFolders = rsAddFolders; root.rsParsedCandidates = rsParsedCandidates; root.rsAddSupp = rsAddSupp; root.rsItemByDoi = rsItemByDoi;
+  root.rsItemFields = rsItemFields; root.rsFieldsOfItem = rsFieldsOfItem; root.rsUpdateItem = rsUpdateItem; root.rsEditItem = rsEditItem;
   if (typeof module !== "undefined" && module.exports)
     module.exports = { rsParse: rsParse, rsAddParsed: rsAddParsed, rsLastLibrary: rsLastLibrary, rsSelfTest: rsSelfTest, rsCount: rsCount, rsNewLibrary: rsNewLibrary, rsAdd: rsAdd, rsList: rsList, rsDelete: rsDelete,
       rsMakeItem: rsMakeItem, rsFromCrossref: rsFromCrossref, rsPdfClues: rsPdfClues, rsFindMatch: rsFindMatch,
-      rsCrossrefCandidates: rsCrossrefCandidates, rsSetPdf: rsSetPdf, rsDoiVariants: rsDoiVariants, rsFindPdf: rsFindPdf, rsItemInfo: rsItemInfo, rsLabel: rsLabel, rsFromCrossrefChecked: rsFromCrossrefChecked, rsAddFolders: rsAddFolders, rsParsedCandidates: rsParsedCandidates, rsAddSupp: rsAddSupp, rsItemByDoi: rsItemByDoi };
+      rsCrossrefCandidates: rsCrossrefCandidates, rsSetPdf: rsSetPdf, rsDoiVariants: rsDoiVariants, rsFindPdf: rsFindPdf, rsItemInfo: rsItemInfo, rsLabel: rsLabel, rsFromCrossrefChecked: rsFromCrossrefChecked, rsAddFolders: rsAddFolders, rsParsedCandidates: rsParsedCandidates, rsAddSupp: rsAddSupp, rsItemByDoi: rsItemByDoi,
+      rsItemFields: rsItemFields, rsFieldsOfItem: rsFieldsOfItem, rsUpdateItem: rsUpdateItem, rsEditItem: rsEditItem };
 })(typeof window !== "undefined" ? window : this);
