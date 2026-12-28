@@ -137,6 +137,23 @@ try {
   Set-ItemProperty -Path $fe -Name $exe -Value 11001 -Type DWord
 } catch { }
 
+# Reading a long PDF runs more script than Internet Explorer's "a script is running slowly" limit allows: the limit
+# (MaxScriptStatements, for this Windows user) is raised while RefSmith runs and put back when it closes.
+$Script:StylesKey = 'HKCU:\Software\Microsoft\Internet Explorer\Styles'
+$Script:OldMax = $null; $Script:HadMax = $false
+try {
+  if (-not (Test-Path $Script:StylesKey)) { New-Item -Path $Script:StylesKey -Force | Out-Null }
+  $p = Get-ItemProperty -Path $Script:StylesKey -Name MaxScriptStatements -ErrorAction SilentlyContinue
+  if ($p) { $Script:HadMax = $true; $Script:OldMax = $p.MaxScriptStatements }
+  Set-ItemProperty -Path $Script:StylesKey -Name MaxScriptStatements -Value ([int]-1) -Type DWord
+} catch { }
+function Restore-ScriptLimit {
+  try {
+    if ($Script:HadMax) { Set-ItemProperty -Path $Script:StylesKey -Name MaxScriptStatements -Value $Script:OldMax -Type DWord }
+    else { Remove-ItemProperty -Path $Script:StylesKey -Name MaxScriptStatements -ErrorAction SilentlyContinue }
+  } catch { }
+}
+
 $Script:ReaderReady = $false
 $Reader = New-Object System.Windows.Forms.WebBrowser
 $Reader.ScriptErrorsSuppressed = $true
@@ -145,9 +162,10 @@ $Reader.Location = New-Object System.Drawing.Point(-10, -10)
 $Reader.TabStop = $false
 $Reader.Add_DocumentCompleted({ $Script:ReaderReady = $true })
 try {
-  $js = [IO.File]::ReadAllText((Join-Path $Here 'parsers.js')) + "`n" + [IO.File]::ReadAllText((Join-Path $Here 'refsmith-core.js'))
+  $js = [IO.File]::ReadAllText((Join-Path $Here 'parsers.js')) + "`n;`n" + [IO.File]::ReadAllText((Join-Path $Here 'refsmith-core.js')) +
+    "`n;`n" + [IO.File]::ReadAllText((Join-Path $Here 'refsmith-pdf.js'))
 } catch {
-  Show-Error "Some of RefSmith's files are missing (parsers.js, refsmith-core.js). Unzip the whole folder again."
+  Show-Error "Some of RefSmith's files are missing (parsers.js, refsmith-core.js, refsmith-pdf.js). Unzip the whole folder again."
   return
 }
 $ReaderPage = "<!DOCTYPE html><html><head><meta http-equiv=""X-UA-Compatible"" content=""IE=edge""><meta charset=""utf-8""><script>" + $js + "</script></head><body></body></html>"
@@ -1142,9 +1160,214 @@ function Get-PdfPaths($items) {
 }
 function Get-PdfFolders([string]$path) { if ($Script:PdfSubfolders.ContainsKey($path)) { return @($Script:PdfSubfolders[$path]) } else { return @() } }
 
+# ---------------------------------------------------------------- PDFs: reading and deciding (as PdfTest-11 / PdfTest-JS-11)
+# The PDF is read by refsmith-pdf.js (the DOI, title, authors, ISBN, PII); Crossref is asked about the DOIs found
+# (then the PII, the ISBN, the title) and a record counts as this paper only if its title and authors are printed in it.
+function Read-PdfJs([string]$path) {
+  $bytes = [IO.File]::ReadAllBytes($path)
+  return (ConvertFrom-Json (Invoke-Reader 'rsPdfOpen' @([Convert]::ToBase64String($bytes), $path)))
+}
+# Crossref, as PdfTest-11 asks it: the record; $null when Crossref does not know it (404); 'FAILED' when it could not
+# be reached after 5 tries. The waits use Wait-Briefly so the window stays responsive.
+$Script:CrWeb = @{}; $Script:CrNextAt = [DateTime]::MinValue; $Script:WebDown = $false
+function Get-Crossref([string]$url) {
+  if ($Script:CrWeb.ContainsKey($url)) { return $Script:CrWeb[$url] }
+  if ($Script:CrWeb.Count -gt 500) { $Script:CrWeb.Clear() }
+  try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
+  $wait = 1
+  for ($try = 0; $try -lt 5; $try++) {
+    $gap = ($Script:CrNextAt - (Get-Date)).TotalMilliseconds; if ($gap -gt 0) { Wait-Briefly ([int]$gap) }
+    $Script:CrNextAt = (Get-Date).AddMilliseconds(250)
+    $wc = New-Object System.Net.WebClient
+    $wc.Encoding = [Text.Encoding]::UTF8
+    $wc.Headers.Add('User-Agent', 'RefSmith citation collector')
+    try {
+      $j = ConvertFrom-Json ($wc.DownloadString($url))
+      $Script:CrWeb[$url] = $j.message; return $j.message
+    } catch [System.Net.WebException] {
+      $code = 0; if ($_.Exception.Response) { $code = [int]$_.Exception.Response.StatusCode }
+      if ($code -eq 404) { $Script:CrWeb[$url] = $null; return $null }
+      if ($code -eq 0 -and $try -ge 2) { $Script:WebDown = $true; $Script:FileFailed = $true; return 'FAILED' }
+      Wait-Briefly (1000 * $wait); $wait *= 2
+    } catch { Wait-Briefly (1000 * $wait); $wait *= 2 }
+  }
+  $Script:FileFailed = $true
+  return 'FAILED'
+}
+function Get-WorkYear($w) {
+  foreach ($k in 'published-print', 'published-online', 'issued', 'created') { $p = $w.$k; if ($p -and $p.'date-parts' -and $p.'date-parts'[0][0]) { return [string]$p.'date-parts'[0][0] } }
+  return ''
+}
+function Get-WorkFamily($w) {
+  $a = @($w.author | Where-Object { $_ })
+  if ($a.Count) { if ($a[0].family) { return [string]$a[0].family }; if ($a[0].name) { return [string]$a[0].name } }
+  $e = @($w.editor | Where-Object { $_ }); if ($e.Count -and $e[0].family) { return [string]$e[0].family }
+  return ''
+}
+# Crossref titles can hold formatting codes (<i>, <sub>, <scp>, <b>) and &amp;: take them out before comparing
+function Get-PlainText([string]$t) { $t = [regex]::Replace($t, '<[^>]+>', ''); $t = [System.Net.WebUtility]::HtmlDecode($t); return ([regex]::Replace($t, '\s+', ' ')).Trim() }
+function Get-WorkTitle($w) { $t = Get-PlainText ([string](@($w.title) | Select-Object -First 1)); $s = Get-PlainText ([string](@($w.subtitle) | Select-Object -First 1)); if ($s -and $t -notmatch [regex]::Escape($s)) { $t = $t + ': ' + $s }; return $t }
+# A supplement's own Crossref record (10.1021/acs.orglett.6b00518.s002) has no authors: use its paper's record
+function Get-ParentWork($w) {
+  $m = [regex]::Match([string]$w.DOI, '^(10\..+)\.s\d{3}$')
+  if (-not $m.Success) { return $w }
+  $p = Get-Crossref ('https://api.crossref.org/works/' + (ConvertTo-UrlDoi $m.Groups[1].Value))
+  if ($p -and -not ($p -is [string])) { return $p }
+  return $w
+}
+# How well a Crossref record fits what the PDF says: its title, its authors and its DOI are each looked for
+# in what was found (title, names) and in the text of the pages read
+function Test-Work($w, $r) {
+  $title = Get-WorkTitle $w; $fam = Get-WorkFamily $w
+  $titleOnPage = ((Invoke-Reader 'rsPdfOnPages' @($r.Id, (Get-PlainText ([string](@($w.title) | Select-Object -First 1))))) -eq '1')
+  $like = [double](Invoke-Reader 'rsPdfLikeness' @([string]$r.Title, [string]$title))
+  $titleOk = $titleOnPage -or $like -ge 0.8
+  $fams = @(@($w.author | Where-Object { $_ -and $_.family } | ForEach-Object { [string]$_.family }) | Select-Object -First 40)
+  if (-not $fams.Count) { $fams = @(@($w.editor | Where-Object { $_ -and $_.family } | ForEach-Object { [string]$_.family }) | Select-Object -First 40) }
+  $inNames = 0; $inText = 0
+  if ($fams.Count) { $ai = (Invoke-Reader 'rsPdfAuthorsInText' @($r.Id, ($fams -join "`n"))) -split '\|'; $inText = [int]$ai[0]; $inNames = [int]$ai[1] }
+  $firstOk = $fam -and ((Invoke-Reader 'rsPdfNameOnPages' @($r.Id, $fam)) -eq '1' -or (Invoke-Reader 'rsPdfNameInText' @($r.Id, $fam)) -eq '1')
+  $authorOk = $firstOk -or ($fams.Count -and $inText -ge [Math]::Ceiling($fams.Count / 2))
+  if (-not $fams.Count -and $titleOk) { $authorOk = $true }   # Crossref lists no author: the title decides
+  $doiOnPage = ((Invoke-Reader 'rsPdfDoiOnPages' @($r.Id, [string]$w.DOI)) -eq '1')
+  $verdict = if ($titleOk -and $authorOk) { 'confirmed' } elseif ($titleOk) { 'probable (title matches, authors not seen)' } elseif ($authorOk) { 'probable (authors match, title not seen)' } else { 'disagrees' }
+  $check = 'title ' + $(if ($titleOnPage) { 'on page' } elseif ($like -ge 0.8) { 'matches title found' } else { 'not seen' }) +
+    '; authors ' + $(if ($fams.Count) { [string]$inText + ' of ' + $fams.Count + ' on page' + $(if ($inNames) { ' (' + $inNames + ' in names found)' } else { '' }) } else { 'none in Crossref' }) +
+    '; DOI ' + $(if ($doiOnPage) { 'on page' } elseif (@($r.Dois).Count) { 'NOT on page' } else { 'none on page' })
+  $people = @($w.author | Where-Object { $_ }); if (-not $people.Count) { $people = @($w.editor | Where-Object { $_ }) }
+  $names = @($people | ForEach-Object { (([string]$_.given + ' ' + [string]$_.family).Trim()) } | Where-Object { $_ })
+  return [pscustomobject]@{ doi = [string]$w.DOI; title = $title; family = $fam; year = (Get-WorkYear $w); type = [string]$w.type; names = $names; fams = $fams
+    titleOnPage = $titleOnPage; like = [Math]::Round($like, 2); verdict = $verdict; check = $check; doiOnPage = $doiOnPage; work = $w }
+}
+# Which paper the PDF is: the DOI (and, if it disagrees, the next ones in reading order), the PII; else the ISBN;
+# else the title. -> best (Test-Work's answer), how, verdict, tried (one line per step, for the log)
+function Find-PdfPaper($r) {
+  $tried = New-Object System.Collections.Generic.List[string]
+  $Script:FileFailed = $false
+  $best = $null; $how = ''
+  if (@('article', 'book', 'supplement') -contains $r.Kind -or $r.Doi) {
+    $dois = @($r.Dois | ForEach-Object { $_ })
+    $list = @(); foreach ($d in ($dois | Select-Object -First 3)) { $list += , @(@($d.Doi) + @($d.Shorter)) }
+    if ($r.DetailsDoi -and -not @($dois | Where-Object { $_.Doi -eq $r.DetailsDoi }).Count) { $list += , @($r.DetailsDoi) }
+    foreach ($pii in @($r.Piis)) { $list += , @('10.1016/' + $pii) }
+    foreach ($spellings in $list) {
+      $w = $null
+      $failed = $false
+      foreach ($sp in $spellings) { $w = Get-Crossref ('https://api.crossref.org/works/' + (ConvertTo-UrlDoi $sp)); if ($w -is [string]) { $failed = $true; $w = $null; continue }; if ($w) { break } }
+      if (-not $w) { $tried.Add($spellings[0] + $(if ($failed) { ': Crossref could not be reached' } else { ': Crossref does not know it' })); continue }
+      $w = Get-ParentWork $w
+      $t = Test-Work $w $r
+      $tried.Add($spellings[0] + ': ' + $t.verdict + ' (' + $t.family + ' ' + $t.year + ', "' + $t.title + '") [' + $t.check + ']')
+      if (-not $best -or ($best.verdict -eq 'disagrees' -and $t.verdict -ne 'disagrees')) { $best = $t; $how = 'DOI' }
+      if ($t.verdict -ne 'disagrees') { break }
+    }
+    if ((-not $best -or $best.verdict -eq 'disagrees') -and @($r.Isbns).Count) {
+      foreach ($isbn in (@($r.Isbns) | Select-Object -First 2)) {
+        $m = Get-Crossref ('https://api.crossref.org/works?rows=20&select=DOI,title,subtitle,author,editor,issued,published-print,published-online,created,type&filter=isbn:' + $isbn); if ($m -is [string]) { $m = $null }
+        $items = @($m.items | Where-Object { $_ })
+        $items = @($items | Sort-Object { if (@('book', 'edited-book', 'monograph', 'reference-book') -contains $_.type) { 0 } else { 1 } })
+        foreach ($w in $items) {
+          $t = Test-Work $w $r
+          $tried.Add('ISBN ' + $isbn + ': ' + $t.verdict + ' (' + $t.type + ', ' + $t.family + ' ' + $t.year + ', "' + $t.title + '")')
+          if ($t.verdict -ne 'disagrees') { $best = $t; $how = 'ISBN'; break }
+        }
+        if ($best -and $how -eq 'ISBN') { break }
+      }
+    }
+    if ((-not $best -or $best.verdict -eq 'disagrees') -and $r.Title) {
+      $q = $r.Title; if ($r.FirstFamily) { $q += ' ' + $r.FirstFamily }
+      $m = Get-Crossref ('https://api.crossref.org/works?rows=5&select=DOI,title,subtitle,author,editor,issued,published-print,published-online,created,type&query.bibliographic=' + [Uri]::EscapeDataString($q)); if ($m -is [string]) { $m = $null; $tried.Add('title search: Crossref could not be reached') }
+      $cands = @(@($m.items | Where-Object { $_ }) | ForEach-Object { Test-Work (Get-ParentWork $_) $r })
+      $hit = @($cands | Where-Object { $_.verdict -eq 'confirmed' -and ($_.like -ge 0.85 -or $_.titleOnPage) -and ($_.doiOnPage -or -not @($r.Dois).Count) } | Select-Object -First 1)
+      if ($hit.Count) { $best = $hit[0]; $how = 'title search'; $tried.Add('title search: confirmed ' + $best.doi + ' (' + $best.family + ' ' + $best.year + ', "' + $best.title + '") [' + $best.check + ']') }
+      elseif ($cands.Count) { $c = @($cands | Sort-Object like -Descending)[0]; $tried.Add('title search: best was ' + $c.doi + ' (' + $c.like + ' alike, ' + $c.verdict + ', ' + $c.family + ' ' + $c.year + ', "' + $c.title + '")'); if (-not $best -and $c.like -ge 0.6 -and $c.verdict -ne 'disagrees') { $best = $c; $how = 'title search (not sure)' } }
+      elseif ($m) { $tried.Add('title search: nothing') }
+    }
+  }
+  if ($best -and @('article', 'book', 'supplement') -notcontains $r.Kind) { $best.verdict = 'found by DOI only (no text to compare)' }
+  if ($best -and $r.Kind -eq 'supplement') { $best.verdict = 'supplement of: ' + $best.family + ' ' + $best.year + $(if ($how -ne 'DOI') { ' (by ' + $how + ')' } else { '' }); $how = 'DOI' }
+  $verdict = if (-not $best -and @('article', 'book', 'supplement') -notcontains $r.Kind) { 'cannot read' } elseif (-not $best) { if ($Script:FileFailed) { 'Crossref not reached (try again)' } else { 'nothing found' } } else { $best.verdict + $(if ($how -ne 'DOI') { ' - by ' + $how } else { '' }) }
+  if ($how -eq 'title search (not sure)') { $verdict = 'not sure - title search' }
+  return [pscustomobject]@{ best = $best; how = $how; verdict = $verdict; tried = @($tried) }
+}
+# A Crossref record (Test-Work's .work) as the library's reference: {itemJson, label}
+function ConvertTo-LibraryItem($t) {
+  return (ConvertFrom-Json (Invoke-Reader 'rsFromCrossrefChecked' @((ConvertTo-Json -InputObject $t.work -Depth 30 -Compress), '{}')))
+}
+
 # What one PDF is: action = attach (to a reference already in the library), add (a new reference),
-# haspdf (its reference already has a PDF), dupe (the same file is already kept), choose (not sure), none.
+# choose (not sure: possible papers to choose from), dupe / haspdf (nothing to do), none (nothing found).
 function Get-PdfFinding([string]$path, [string]$libText, $hashesSeen) {
+  $f = [pscustomobject]@{ path = $path; name = (Split-Path -Leaf $path); hash = ''; action = 'none'; id = ''; itemJson = ''; label = ''
+    candidates = @(); clues = $null; cluesJson = '{}'; note = ''; folders = @(Get-PdfFolders $path); supp = $false; paperPdf = $true; verdict = ''; tried = @() }
+  try { $f.hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLower() } catch { $f.note = 'it could not be read'; return $f }
+  if ($hashesSeen.ContainsKey($f.hash)) { $f.action = 'dupe'; $f.note = 'same file as ' + $hashesSeen[$f.hash]; return $f }
+  $hashesSeen[$f.hash] = $f.name
+  $known = ConvertFrom-Json (Invoke-Reader 'rsFindPdf' @($libText, $f.hash))
+  if ($known.id) { $f.action = 'dupe'; $f.id = [string]$known.id; $f.label = [string]$known.label; $f.note = 'this PDF is already kept'; return $f }
+  try { $r = Read-PdfJs $path } catch { $f.note = 'it could not be read as a PDF'; return $f }
+  try {
+    $f.cluesJson = Invoke-Reader 'rsPdfWatcherClues' @($r.Id, $f.name, '')
+    $f.clues = ConvertFrom-Json $f.cluesJson
+    # already in the library (the same DOI, or a very close title)? Not for a supplement: its DOI is its paper's
+    if ($r.Kind -ne 'supplement') {
+      $m = ConvertFrom-Json (Invoke-Reader 'rsFindMatch' @($libText, $f.cluesJson))
+      if ($m.id) {
+        $info = ConvertFrom-Json (Invoke-Reader 'rsItemInfo' @($libText, [string]$m.id))
+        $f.id = [string]$m.id; $f.label = [string]$info.label
+        if ($info.pdf) { $f.action = 'haspdf'; $f.note = 'its reference already has a PDF' } else { $f.action = 'attach' }
+        return $f
+      }
+    }
+    $d = Find-PdfPaper $r
+    $f.verdict = $d.verdict; $f.tried = $d.tried
+    $best = $d.best
+    if ($best) {
+      # the year from Crossref goes into the clues (the fix panel and "add by hand" use it)
+      $f.cluesJson = Invoke-Reader 'rsPdfWatcherClues' @($r.Id, $f.name, [string]$best.year)
+      $f.clues = ConvertFrom-Json $f.cluesJson
+    }
+    # a supplement: kept with its paper's reference (made from the DOI if the library lacks it)
+    if ($best -and $r.Kind -eq 'supplement') {
+      $f.supp = $true
+      $c = ConvertTo-LibraryItem $best
+      $f.action = 'add'; $f.itemJson = [string]$c.itemJson; $f.label = [string]$c.label
+      $have = ConvertFrom-Json (Invoke-Reader 'rsItemByDoi' @($libText, [string](ConvertFrom-Json $f.itemJson).DOI))
+      $f.paperPdf = [bool]$have.pdf
+      return $f
+    }
+    if ($r.Kind -eq 'supplement') { $f.supp = $true; $f.note = 'supplementary file: which paper is it for? (' + $d.verdict + ')'; return $f }
+    # confirmed: added; but if the confirmed DOI is already in the library, the PDF goes to that reference
+    if ($best -and $d.verdict -like 'confirmed*') {
+      $m = ConvertFrom-Json (Invoke-Reader 'rsFindMatch' @($libText, (ConvertTo-Json -Compress -InputObject @{ doi = [string]$best.doi })))
+      if ($m.id) {
+        $info = ConvertFrom-Json (Invoke-Reader 'rsItemInfo' @($libText, [string]$m.id))
+        $f.id = [string]$m.id; $f.label = [string]$info.label
+        if ($info.pdf) { $f.action = 'haspdf'; $f.note = 'its reference already has a PDF' } else { $f.action = 'attach' }
+        return $f
+      }
+      $c = ConvertTo-LibraryItem $best
+      $f.action = 'add'; $f.itemJson = [string]$c.itemJson; $f.label = [string]$c.label
+      return $f
+    }
+    # probable / not sure / found by DOI only: to check, with the paper found offered
+    if ($best -and $best.verdict -ne 'disagrees') {
+      $c = ConvertTo-LibraryItem $best
+      $f.candidates = @([pscustomobject]@{ label = [string]$c.label; itemJson = [string]$c.itemJson; score = [double]$best.like })
+      $f.action = 'choose'; $f.note = $d.verdict
+      return $f
+    }
+    # nothing found, Crossref not reached, cannot read, or Crossref's record disagrees with the PDF: to check
+    $f.note = $d.verdict + $(if ($best) { ' (Crossref: ' + $best.doi + ')' } else { '' })
+    return $f
+  }
+  finally { try { [void](Invoke-Reader 'rsPdfFree' @($r.Id)) } catch { } }
+}
+
+# OLD: What one PDF is: action = attach (to a reference already in the library), add (a new reference),
+# haspdf (its reference already has a PDF), dupe (the same file is already kept), choose (not sure), none.
+# OLD (0.9.38), kept unused until 0.9.39 is tested; then deleted.
+function Get-PdfFindingOld([string]$path, [string]$libText, $hashesSeen) {
   $f = [pscustomobject]@{ path = $path; name = (Split-Path -Leaf $path); hash = ''; action = 'none'; id = ''; itemJson = ''; label = ''
     candidates = @(); clues = $null; cluesJson = '{}'; note = ''; folders = @(Get-PdfFolders $path); supp = $false; paperPdf = $true }
   try { $f.hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLower() } catch { $f.note = 'it could not be read'; return $f }
@@ -2495,10 +2718,11 @@ $Form.Add_Shown({
 })
 $Form.Add_FormClosed({
   $Timer.Stop()
+  Restore-ScriptLimit
   try { $Tray.Visible = $false; $Tray.Dispose() } catch { }
   try { $Mutex.ReleaseMutex() } catch { }
 })
 
 try { [void]$Form.ShowDialog() }
 catch { Show-Error ("RefSmith stopped because of a problem:`r`n" + $_.Exception.Message) }
-finally { try { $Tray.Visible = $false; $Tray.Dispose() } catch { } }
+finally { try { $Tray.Visible = $false; $Tray.Dispose() } catch { }; Restore-ScriptLimit }

@@ -136,7 +136,8 @@ FILES IN THIS FOLDER
 Start RefSmith.cmd       starts RefSmith
 Set up RefSmith.cmd      puts a RefSmith icon on your desktop
 files\                   the program (RefSmith.ps1), the file reader shared with
-                         the Word panel (parsers.js, refsmith-core.js) and icons
+                         the Word panel (parsers.js, refsmith-core.js), the PDF
+                         reader (refsmith-pdf.js) and icons
 How to use RefSmith.txt  this file
 Settings (recent libraries and choices) and the activity log are kept in
 %APPDATA%\RefSmith.

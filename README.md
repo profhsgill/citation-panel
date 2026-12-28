@@ -29,6 +29,7 @@ Styles included: ACS, RSC, APA 7th, Chicago author-date, IEEE, MLA 9th, Vancouve
 - Publishing a new panel version: change the number in `docs/version.json`. Never change
   `docs/index.html` (Word keeps an old copy of it; it only loads the current version).
 - The collectors' `files/` folders hold copies of `docs/js/parsers.js` (the file reader shared
-  with the panel) and `refsmith-core.js`.
+  with the panel) and `refsmith-core.js`. The Windows collector also holds `refsmith-pdf.js`, the PDF reader
+  (the DOI, title and authors read from inside a PDF), tested with PdfTest-JS-11.
 - Word styles created in documents: "Citation Panel Citation" and "Citation Panel Bibliography"
   (names kept so existing documents keep working).
