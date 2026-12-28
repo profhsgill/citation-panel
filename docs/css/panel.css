@@ -235,6 +235,11 @@ footer { display: flex; gap: 6px; padding: 7px 12px; background: var(--refsmith-
 .list-head .sort-wrap #sort { max-width: 100%; padding-left: 23px; }
 .list-head .sort-ic { position: absolute; left: 7px; top: 50%; width: 12px; height: 12px; margin-top: -6px; pointer-events: none;
   fill: none; stroke: var(--refsmith-navy); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+/* the sort list answers the mouse like "+ Add": it turns gold (pale, as it is white) */
+.list-head .sort-wrap #sort { cursor: pointer; transition: background-color .12s; }
+.list-head .sort-wrap #sort:hover { background-color: #fbefc9; }
+/* the Add menus: narrower, under the "+ Add" button on the right */
+.list-head .add-menu { width: 72%; margin-left: auto; box-sizing: border-box; }
 
 /* Card links (open in the browser), the more menu and notes */
 .ref-item .row { gap: 5px; }
