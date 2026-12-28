@@ -20,7 +20,7 @@ Website (the Word panel): https://profhsgill.github.io/citation-panel/
 ## The panel (v0.9)
 
 Tabs: **Library** (add citations from a library, citation files, PMID/DOI or typed in; Cite and Edit on each
-reference), **In text** (the citation at the cursor, all citations in the document), **Style** (citation style,
+reference; topics on each card, editable; a PDF link that opens the kept PDF through the Windows collector), **In text** (the citation at the cursor, all citations in the document), **Style** (citation style,
 format, journal abbreviations) and **Review** (checks before submitting, convert to plain text, export).
 Styles included: ACS, RSC, APA 7th, Chicago author-date, IEEE, MLA 9th, Vancouver (NLM); any other .csl can be added.
 
@@ -31,5 +31,9 @@ Styles included: ACS, RSC, APA 7th, Chicago author-date, IEEE, MLA 9th, Vancouve
 - The collectors' `files/` folders hold copies of `docs/js/parsers.js` (the file reader shared
   with the panel) and `refsmith-core.js`. The Windows collector also holds `refsmith-pdf.js`, the PDF reader
   (the DOI, title and authors read from inside a PDF), tested with PdfTest-JS-11.
+- The panel's PDF link goes to `docs/open-pdf.html`, which hands it to `refsmith:open?h=<PDF fingerprint>&p=<place in Papers>`.
+  "Set up RefSmith" registers `refsmith:` for the Windows user (HKCU, no admin rights); `files/OpenPdf.ps1` finds the
+  PDF in RefSmith's recent libraries and opens only a .pdf inside that library's Papers folder.
+- Topics are kept in each reference's `cpFolders` field (name kept so libraries and documents keep working).
 - Word styles created in documents: "Citation Panel Citation" and "Citation Panel Bibliography"
   (names kept so existing documents keep working).

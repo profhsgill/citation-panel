@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RefSmith - opening the PDF</title>
+<link rel="icon" href="favicon.ico">
+<style>
+  body { font: 14px/1.5 "Segoe UI", system-ui, sans-serif; color: #0f172a; background: #f4f4f4; margin: 0; }
+  .box { max-width: 520px; margin: 48px auto; background: #fff; border: 1px solid #dcdcdc; border-top: 4px solid #e5be59; border-radius: 8px; padding: 18px 22px; }
+  h1 { font-size: 17px; margin: 0 0 8px; color: #122038; }
+  p { margin: 8px 0; }
+  .muted { color: #5b687d; font-size: 13px; }
+  a.btn { display: inline-block; margin-top: 6px; padding: 6px 14px; background: #122038; color: #e5be59; border-radius: 6px; text-decoration: none; font-weight: 600; }
+</style>
+</head>
+<body>
+<!-- The Word panel's "PDF" link comes here: this page hands the PDF's fingerprint and its place in the library's
+     Papers folder to RefSmith on this PC (a refsmith: link), which finds the PDF in your libraries and opens it. -->
+<div class="box">
+  <h1 id="head">Opening the PDF with RefSmith&hellip;</h1>
+  <p id="what" class="muted"></p>
+  <p>If your browser asks, choose <b>Open</b>. Tick <b>Always allow</b> so it does not ask again.</p>
+  <p><a id="again" class="btn" href="#">Open in RefSmith</a></p>
+  <p class="muted">Nothing happened? RefSmith's link is not set up on this PC yet: in the RefSmith folder, run
+    <b>Set up RefSmith</b> once (Windows), then click the PDF link in Word again.</p>
+  <p class="muted">You can close this tab.</p>
+</div>
+<script>
+(function () {
+  function param(name) {
+    var m = new RegExp("[?&]" + name + "=([^&]*)").exec(window.location.search);
+    return m ? decodeURIComponent(m[1].replace(/\+/g, " ")) : "";
+  }
+  var h = param("h"), p = param("p"), t = param("t");
+  var link = "refsmith:open?h=" + encodeURIComponent(h) + "&p=" + encodeURIComponent(p) + "&t=" + encodeURIComponent(t);
+  if (t) document.getElementById("what").textContent = t;
+  if (!p) {
+    document.getElementById("head").textContent = "No PDF was given";
+    document.getElementById("again").style.display = "none";
+    return;
+  }
+  document.getElementById("again").href = link;
+  setTimeout(function () { window.location.href = link; }, 300);
+})();
+</script>
+</body>
+</html>

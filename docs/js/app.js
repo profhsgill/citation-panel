@@ -786,8 +786,16 @@
   function extLink(label, url, tip) {
     return '<a class="ext" href="#" data-url="' + esc(url) + '" title="' + esc(tip || ("Opens in your browser: " + url)) + '">' + label + " \u2197</a>";
   }
+  // The kept PDF: opened by RefSmith on this PC. Word cannot open files, so the link goes through open-pdf.html
+  // (next to this panel), which passes the PDF's fingerprint and place in Papers to RefSmith (refsmith: link).
+  function pdfUrl(it) {
+    var base = String(window.location.href).replace(/[?#].*$/, "").replace(/[^\/]*$/, "");
+    var t = String(it.title || "").slice(0, 80);
+    return base + "open-pdf.html?h=" + encodeURIComponent(it.cpPdfHash || "") + "&p=" + encodeURIComponent(it.cpPdf) + "&t=" + encodeURIComponent(t);
+  }
   function cardLinks(it) {
     var out = "";
+    if (it.cpPdf) out += extLink("PDF", pdfUrl(it), "Opens the PDF kept with this reference, with RefSmith on this PC");
     if (it.PMID) out += extLink("PubMed", "https://pubmed.ncbi.nlm.nih.gov/" + it.PMID + "/");
     if (it.DOI) out += libraryUrl(it)
       ? extLink("Library", libraryUrl(it), "Opens the article through your library\u2019s login (DOI " + it.DOI + ")")
@@ -795,14 +803,16 @@
     if (!it.PMID && !it.DOI) out += extLink("Scholar", scholarUrl(it), "Search Google Scholar for this reference") + extLink("Google", googleUrl(it), "Search Google for this reference");
     return out;
   }
-  // the folders its PDF came from (set by the collector): click one to list that folder's papers, again to show all
+  // Topics (kept in cpFolders: the collector fills them from the folders the PDFs sat in): click one to list that
+  // topic's papers, again to show all; x takes it off this reference; "+ topic" opens Edit at its Topics line
   var FOLDER_ICON = '<svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true"><path d="M1.5 4.5v8h13v-6.5h-6.5l-1.5-1.5z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>';
   function folderBadges(it) {
     return (it.cpFolders || []).map(function (f) {
       var on = S.query.toLowerCase() === String(f).toLowerCase();
       return '<span class="badge folder' + (on ? " on" : "") + '" data-act="folder" data-folder="' + esc(f) + '" title="' +
-        (on ? "Show all references" : "Show the papers from this folder") + '">' + FOLDER_ICON + esc(f) + "</span>";
-    }).join("");
+        (on ? "Show all references" : "Show the papers on this topic") + '">' + FOLDER_ICON + esc(f) +
+        '<span class="tdel" data-act="topicDel" data-topic="' + esc(f) + '" title="Take this topic off this reference">\u00D7</span></span>';
+    }).join("") + '<span class="badge topic-add" data-act="topicAdd" title="Add a topic to this reference">+ topic</span>';
   }
   // supplements kept with the reference by the collector (their files are opened from the collector)
   var CLIP_ICON = '<svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true"><path d="M10.5 4.5 5.8 9.2a1.4 1.4 0 0 0 2 2l5-5a2.8 2.8 0 0 0-4-4l-5.2 5.2a4.2 4.2 0 0 0 6 6l4-4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>';
@@ -1046,6 +1056,7 @@
       var x = ((src.accessed || {})["date-parts"] || [[]])[0];
       return x[0] && x[1] && x[2] ? x[0] + "-" + ("0" + x[1]).slice(-2) + "-" + ("0" + x[2]).slice(-2) : "";
     }
+    if (f === "topics") return (src.cpFolders || []).join("\n");
     if (f === "author" || f === "editor") return (src[f] || []).map(function (a) {
       return a.literal ? a.literal : a.family + (a.given ? ", " + a.given : "");
     }).join("\n");
@@ -1086,11 +1097,39 @@
     var authorLabel = /^(webpage|post|post-weblog|report)$/.test(type)
       ? "Authors (one per line: Family, Given \u2014 or an organisation, e.g. World Health Organization)"
       : "Authors (one per line: Family, Given)";
+    // Topics: each a pill with x; type a topic and press Enter to add it (topics other references have are suggested)
+    var all = {}; Object.keys(S.lib.items).forEach(function (k) { (S.lib.items[k].cpFolders || []).forEach(function (x) { all[String(x)] = true; }); });
+    var topics = '<div><label>Topics</label><div class="topics-edit">' + topicPills(val("topics")) +
+      '<input type="text" class="topic-in" list="topicList" placeholder="add a topic\u2026"></div>' +
+      '<datalist id="topicList">' + Object.keys(all).sort().map(function (x) { return '<option value="' + esc(x) + '">'; }).join("") + "</datalist>" +
+      '<input type="hidden" data-f="topics" value="' + esc(val("topics")) + '"></div>';
     return '<div class="edit-bar"><b>' + (isNew ? "New reference" : "Edit reference") + "</b>" + buttons + "</div>" +
       '<div class="edit">' + typeSel + field("Title", "title", 2) + field(authorLabel, "author", 3) +
-      list(spec.main) +
+      list(spec.main) + topics +
       (spec.more.length ? '<details class="more"><summary>More fields</summary>' + list(spec.more) + "</details>" : "") +
       (isNew ? "" : '<div class="danger-zone"><button class="danger" data-act="delete">Delete reference</button></div>') + "</div>";
+  }
+
+  // The Topics line of the edit form: the topics (one per line in its hidden field) as pills
+  function topicPills(text) {
+    return String(text || "").split("\n").filter(function (x) { return x.trim(); }).map(function (x) {
+      return '<span class="badge folder">' + FOLDER_ICON + esc(x.trim()) + '<span class="tdel" data-act="topicDelEdit" data-topic="' + esc(x.trim()) + '" title="Remove this topic">\u00D7</span></span>';
+    }).join("");
+  }
+  function setTopics(box, list) {
+    var seen = {}, out = [];
+    list.forEach(function (x) { x = String(x).trim(); if (x && !seen[x.toLowerCase()]) { seen[x.toLowerCase()] = true; out.push(x); } });
+    box.querySelector('[data-f="topics"]').value = out.join("\n");
+    var wrap = box.querySelector(".topics-edit"), inp = wrap.querySelector(".topic-in");
+    Array.prototype.forEach.call(wrap.querySelectorAll(".badge"), function (b) { wrap.removeChild(b); });
+    var tmp = document.createElement("div"); tmp.innerHTML = topicPills(out.join("\n"));
+    while (tmp.firstChild) wrap.insertBefore(tmp.firstChild, inp);
+  }
+  function topicsOf(box) { return box.querySelector('[data-f="topics"]').value.split("\n"); }
+  function addTypedTopic(box) {
+    var inp = box && box.querySelector(".topic-in");
+    if (!inp || !inp.value.trim()) return false;
+    setTopics(box, topicsOf(box).concat([inp.value])); inp.value = ""; return true;
   }
 
   // Live check of the abbreviation while you type: compare with PubMed's, ask where it applies.
@@ -1154,6 +1193,7 @@
   }
 
   function saveEdit(id, box) {
+    addTypedTopic(box);                  // a topic typed but not yet added with Enter is kept too
     var it = S.lib.items[id], v = {}, oldShort = it["container-title-short"] || "";
     box.querySelectorAll("[data-f]").forEach(function (el) { v[el.getAttribute("data-f")] = el.value.trim(); });
     var isNew = S.newRef === id;
@@ -1167,6 +1207,7 @@
       if (v[k]) it[k] = v[k]; else delete it[k];
     });
     if ("DOI" in v) { if (v.DOI) it.DOI = P.cleanDOI(v.DOI) || v.DOI; else delete it.DOI; }
+    if ("topics" in v) { var tl = v.topics.split("\n").map(function (x) { return x.trim(); }).filter(Boolean); if (tl.length) it.cpFolders = tl; else delete it.cpFolders; }
     // a line without a comma is an organisation for web pages and reports, or if it was one before
     var orgType = /^(webpage|post|post-weblog|report)$/.test(v.type);
     ["author", "editor"].forEach(function (k) {
@@ -1559,6 +1600,13 @@
       if (act === "cite") { e.target.blur(); insertCitation([id]); return; }
       if (act === "edit") { e.target.blur(); S.more = null; openEditor(id); return; }
       if (act === "goto") { goToCited(id); return; }
+      if (act === "topicDel") {
+        var gone = String(actEl.getAttribute("data-topic")).toLowerCase();
+        it.cpFolders = (it.cpFolders || []).filter(function (x) { return String(x).toLowerCase() !== gone; });
+        if (!it.cpFolders.length) delete it.cpFolders;
+        render(); save(); return;
+      }
+      if (act === "topicAdd") { e.target.blur(); S.more = null; openEditor(id); var ti = $("sheet").querySelector(".topic-in"); if (ti) ti.focus(); return; }
       if (act === "folder") {
         var f = actEl.getAttribute("data-folder");
         S.query = S.query.toLowerCase() === f.toLowerCase() ? "" : f;
@@ -1592,6 +1640,7 @@
     var ov = $("ov"), sheetId = function () { return $("sheet").getAttribute("data-id"); };
     ov.onclick = function (e) {
       var act = e.target.getAttribute && e.target.getAttribute("data-act"), sh = $("sheet"), id = sheetId();
+      if (act === "topicDelEdit") { var gb = e.target.getAttribute("data-topic").toLowerCase(); setTopics(sh, topicsOf(sh).filter(function (x) { return x.trim().toLowerCase() !== gb; })); return; }
       if (act === "cancelEdit") { closeEditor(); refocus(); }
       else if (act === "saveEdit") saveEdit(id, sh);
       else if (act === "delete") deleteRef(id);
@@ -1619,6 +1668,7 @@
       }
     });
     ov.addEventListener("keydown", function (e) {
+      if (e.key === "Enter" && !e.ctrlKey && !e.metaKey && e.target.classList && e.target.classList.contains("topic-in")) { e.preventDefault(); addTypedTopic($("sheet")); return; }
       if (e.key === "Escape") { e.preventDefault(); closeEditor(); refocus(); }
       else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); saveEdit(sheetId(), $("sheet")); }
     });

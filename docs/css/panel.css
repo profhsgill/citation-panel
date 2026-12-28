@@ -118,6 +118,17 @@ body.dragging .drop { display: block; }
 /* Heading above the reference list, with the Add button */
 .list-head { flex: none; margin: 0; padding: 7px 10px 8px; background: #1b2c4f; border-bottom: 3px solid var(--refsmith-gold); }
 .lh-row { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+/* topics: x on a topic (shown on the mouse), "+ topic", and the Topics line of the edit form */
+.badge.folder .tdel { margin-left: 4px; padding: 0 3px; border-radius: 50%; color: var(--refsmith-muted); display: none; }
+.badge.folder:hover .tdel, .topics-edit .badge.folder .tdel { display: inline; }
+.badge.folder .tdel:hover { background: var(--refsmith-danger-bg); color: var(--refsmith-danger-text); }
+.badge.topic-add { border: 1px dashed var(--refsmith-border); background: transparent; color: var(--refsmith-muted); cursor: pointer; }
+.badge.topic-add:hover { border-color: var(--refsmith-gold); color: var(--refsmith-navy); }
+.topics-edit { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; padding: 4px; border: 1px solid var(--refsmith-border); border-radius: 6px; background: var(--refsmith-card); }
+.topics-edit .topic-in { flex: 1; min-width: 110px; width: auto; border: 0; padding: 2px 4px; }
+.topics-edit .topic-in:focus { outline: none; }
+.topics-edit:focus-within { outline: auto; }   /* the field's usual focus ring, around the whole Topics box */
+.topics-edit .topic-in::-webkit-calendar-picker-indicator { display: none !important; }   /* suggestions still show as you type */
 .list-head .add-btn { padding: 3px 9px; }
 .lh-title { flex: 1; min-width: 0; }
 .lh-title b { display: inline; font-size: 11.5px; color: #ffffff; }

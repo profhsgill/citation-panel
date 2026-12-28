@@ -909,7 +909,7 @@ function Show-LibraryList {
   [void]$lv.Columns.Add('Title', [int](290 * $Scale))
   [void]$lv.Columns.Add('Journal', [int](130 * $Scale))
   [void]$lv.Columns.Add('PDF', [int](44 * $Scale))
-  [void]$lv.Columns.Add('Folder', [int](110 * $Scale))
+  [void]$lv.Columns.Add('Topics', [int](110 * $Scale))
   $d.Controls.Add($lv)
 
   # Delete on the left, Close on the right; Edit, Attach PDF and Open PDF together in the middle (anchored to the
@@ -1064,7 +1064,7 @@ $HandFields = @{
 }
 $FieldLabels = @{ 'title' = 'Title'; 'authors' = 'Authors'; 'editors' = 'Editors'; 'year' = 'Year'; 'container-title' = 'Journal'; 'volume' = 'Volume';
   'issue' = 'Issue'; 'page' = 'Pages'; 'publisher' = 'Publisher'; 'publisher-place' = 'Place'; 'edition' = 'Edition'; 'ISBN' = 'ISBN';
-  'DOI' = 'DOI'; 'PMID' = 'PMID'; 'URL' = 'Web address'; 'accessed' = 'Accessed' }
+  'DOI' = 'DOI'; 'PMID' = 'PMID'; 'URL' = 'Web address'; 'accessed' = 'Accessed'; 'topics' = 'Topics' }
 
 # Shows the form for one type; adds the reference. Returns its id, or $null if cancelled.
 # Editing (0.9.40): with -EditId the form opens filled with that reference of the library and Save changes it there
@@ -1088,7 +1088,8 @@ function Show-HandForm([string]$type, $prefill, $owner, [string]$EditId = '', [s
   while ($true) {
     $formType = if ($HandFields.Contains($type)) { $type } else { 'document' }
     $specs = @($HandFields[$formType]); $boxes = [ordered]@{}
-    $multi = @('authors', 'editors')
+    if ($EditId) { $specs += 'topics' }   # a reference of the library: its topics too (one per line)
+    $multi = @('authors', 'editors', 'topics')
     $top = if ($editing) { 40 } else { 0 }
     $h = 16 + $top; foreach ($sp in $specs) { $h += $(if ($multi -contains $sp.Split('|')[0]) { 58 } else { 32 }) }
     $title = if ($editing) { 'RefSmith - edit reference' } else { 'RefSmith - add ' + $HandTypes[$type].ToLower() }
@@ -1111,7 +1112,7 @@ function Show-HandForm([string]$type, $prefill, $owner, [string]$EditId = '', [s
       $t.Location = (Pt 150 $y); $t.Width = [int](354 * $Scale)
       if ($multi -contains $key) {
         $t.Multiline = $true; $t.Height = [int](46 * $Scale); $t.ScrollBars = 'Vertical'
-        $hint = New-Label 'One per line: Family, Given' (Pt 14 ($y + 21)) $null; $hint.Font = $Small; $hint.ForeColor = $Muted; $d.Controls.Add($hint)
+        $hint = New-Label $(if ($key -eq 'topics') { 'One per line' } else { 'One per line: Family, Given' }) (Pt 14 ($y + 21)) $null; $hint.Font = $Small; $hint.ForeColor = $Muted; $d.Controls.Add($hint)
       }
       if ($key -eq 'accessed' -and -not $editing) { $t.Text = (Get-Date).ToString('yyyy-MM-dd') }
       if ($prefill.ContainsKey($key) -and $prefill[$key]) { $t.Text = [string]$prefill[$key] }
@@ -1546,8 +1547,8 @@ function Complete-PdfFinding($f, [string]$lib, [bool]$keep, $folders) {
   $id = $f.id
   if ($f.action -eq 'add') { $r = Add-ToLibrary $lib ('[' + $f.itemJson + ']'); $id = [string]@($r.ids)[0] }
   if (-not $id) { return }
-  # the folder labels must be saved before the PDF is filed: if they cannot be, this PDF stops here (it stays in To check)
-  try { Add-FoldersToReference $lib $id $folders } catch { throw ('its folder labels could not be saved (' + $_.Exception.Message + ')') }
+  # the topics (folder names) must be saved before the PDF is filed: if they cannot be, this PDF stops here (it stays in To check)
+  try { Add-FoldersToReference $lib $id $folders } catch { throw ('its topics (folder names) could not be saved (' + $_.Exception.Message + ')') }
   if (-not $keep) { if ($f.action -ne 'add' -or $f.supp) { Add-Log ($(if ($f.supp) { 'Supplement' } else { 'PDF' }) + ' not kept ("Keep PDF in library" is off): ' + $f.label) }; return }
   $info = ConvertFrom-Json (Invoke-Reader 'rsItemInfo' @((Read-TextFile $lib), [string]$id))
   if ($f.supp) {

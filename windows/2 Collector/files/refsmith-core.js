@@ -199,7 +199,8 @@
   var EDIT_TEXT = ["title", "container-title", "volume", "issue", "page", "publisher", "publisher-place", "edition", "URL", "PMID", "ISBN", "DOI"];
   function fieldsOf(it) {
     var f = { type: str(it.type) || "article-journal", authors: nameLines(it.author), editors: nameLines(it.editor),
-      year: dateText(it.issued), accessed: dateText(it.accessed) };
+      year: dateText(it.issued), accessed: dateText(it.accessed),
+      topics: (isArr(it.cpFolders) ? it.cpFolders : []).join("\r\n") };   // topics: kept in cpFolders, one per line
     EDIT_TEXT.forEach(function (k) { var v = it[k]; if (isArr(v)) v = v[0]; f[k] = str(v); });
     return f;
   }
@@ -215,6 +216,11 @@
     if (changed("authors")) { var a = nameList(f.authors); if (a.length) it.author = a; else delete it.author; }
     if (changed("editors")) { var e = nameList(f.editors); if (e.length) it.editor = e; else delete it.editor; }
     if (changed("year")) { var d = trim(f.year) ? P.parseDate(trim(f.year)) : null; if (d) it.issued = d; else delete it.issued; }
+    if (changed("topics")) {
+      var seen = {}, tl = [];
+      str(f.topics).split(/\r?\n/).forEach(function (x) { x = trim(x); if (x && !seen[x.toLowerCase()]) { seen[x.toLowerCase()] = true; tl.push(x); } });
+      if (tl.length) it.cpFolders = tl; else delete it.cpFolders;
+    }
     if (changed("accessed")) { var ad = trim(f.accessed) ? P.parseDate(trim(f.accessed)) : null; if (ad) it.accessed = ad; else delete it.accessed; }
     EDIT_TEXT.forEach(function (k) {
       if (!changed(k)) return;

@@ -104,9 +104,17 @@ THE WINDOW, STEP BY STEP
    "Keep PDF in library" (ticked): a copy of each PDF goes into a folder named
    Papers next to the library, named like "Kong 2026 - Microneedle.pdf".
    Folders inside the folder you chose are kept: a PDF from "Asthma\Mouse
-   models" goes into Papers\Asthma\Mouse models, and its reference is
-   labelled with both folder names. In Word, the labels show on the card;
-   click one to list the papers from that folder, click it again to show all.
+   models" goes into Papers\Asthma\Mouse models, and its reference gets
+   both folder names as topics. In Word, the topics show on the card;
+   click one to list the papers on that topic, click it again to show all.
+   To change topics: in Word, point at a topic and click its x to remove it,
+   or click "+ topic" (or Edit) to add one. In RefSmith, "Show references"
+   -> Edit -> Topics box, one topic per line.
+   PDF link in Word: a reference with a kept PDF shows "PDF" next to Library.
+   Clicking it opens the PDF on this PC (the first time, the browser asks to
+   open RefSmith: choose Open, and tick Always allow). This needs "Set up
+   RefSmith" run once on this PC (run it again after updating RefSmith),
+   and the library among RefSmith's recent ones.
 
 
 WHERE THINGS GO
