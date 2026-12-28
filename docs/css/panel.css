@@ -3,7 +3,7 @@
   --refsmith-navy: #122038;
   --refsmith-navy-2: #1d3257;
   --refsmith-gold: #e5be59;
-  --refsmith-bg: #69697d;          /* neutral gray (was bluish #f4f6fa): f4f4f4 white next to it stays white */
+  --refsmith-bg: #f4f4f4;          /* neutral gray (was bluish #f4f6fa): white next to it stays white */
   --refsmith-card: #ffffff;
   --refsmith-surface-subtle: #f8fafc;
   --refsmith-tab-bar: #ebebeb;     /* neutral (was #e6ecf5) */
@@ -119,8 +119,9 @@ body.dragging .drop { display: block; }
 .list-head { flex: none; margin: 0; padding: 7px 10px 8px; background: #1b2c4f; border-bottom: 3px solid var(--refsmith-gold); }
 .lh-row { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
 /* topics: x on a topic (shown on the mouse), "+ topic", and the Topics line of the edit form */
-.badge.folder .tdel { margin-left: 4px; padding: 0 3px; border-radius: 50%; color: var(--refsmith-muted); display: none; }
-.badge.folder:hover .tdel, .topics-edit .badge.folder .tdel { display: inline; }
+.badge.folder .tdel { margin-left: 4px; padding: 0 3px; border-radius: 50%; color: var(--refsmith-muted); visibility: hidden; }
+/* the x's space is always kept, so a pill never changes size (and never jumps to the next line) when pointed at */
+.badge.folder:hover .tdel, .badge.folder .tdel:focus, .topics-edit .badge.folder .tdel { visibility: visible; }
 .badge.folder .tdel:hover { background: var(--refsmith-danger-bg); color: var(--refsmith-danger-text); }
 .badge.topic-add { border: 1px dashed var(--refsmith-border); background: transparent; color: var(--refsmith-muted); cursor: pointer; }
 .badge.topic-add:hover { border-color: var(--refsmith-gold); color: var(--refsmith-navy); }
@@ -219,6 +220,16 @@ footer { display: flex; gap: 6px; padding: 7px 12px; background: var(--refsmith-
 /* Edit window over the panel */
 .overlay { position: fixed; inset: 0; background: rgba(18, 32, 56, .38); z-index: 20; display: flex; flex-direction: column; }
 .overlay[hidden] { display: none; }
+/* "Remove topic?" question */
+.ask-ov { justify-content: center; align-items: center; z-index: 30; }
+.ask-box { width: calc(100% - 32px); max-width: 300px; background: #fff; border: 1px solid var(--refsmith-border); border-top: 4px solid var(--refsmith-gold);
+  border-radius: 8px; padding: 14px 16px; color: var(--refsmith-text, #0f172a); }
+.ask-box .ask-q { font-size: 14px; font-weight: 600; margin-bottom: 6px; overflow-wrap: anywhere; }
+.ask-box .ask-note { font-size: 12.5px; color: var(--refsmith-muted); margin-bottom: 12px; }
+.ask-box label { display: flex; align-items: center; gap: 6px; font-size: 12.5px; margin-bottom: 12px; cursor: pointer; }
+.ask-box .ask-btns { display: flex; gap: 8px; justify-content: flex-end; }
+.ask-box .ask-btns button { font: inherit; font-size: 13px; padding: 5px 12px; border-radius: 6px; cursor: pointer; border: 1px solid var(--refsmith-border); background: #fff; color: var(--refsmith-text, #1f2937); }
+.ask-box .ask-btns button.ask-yes { background: var(--refsmith-navy); border-color: var(--refsmith-navy); color: var(--refsmith-gold); font-weight: 600; }
 .sheet { margin: 8px; background: var(--refsmith-card); border: 1px solid var(--refsmith-border); border-radius: 8px;
   display: flex; flex-direction: column; max-height: calc(100% - 16px); overflow: hidden; }
 .edit-bar { flex: none; display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--refsmith-border);

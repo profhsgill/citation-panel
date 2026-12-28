@@ -1457,8 +1457,39 @@
         var res = addItems(arr);
         reportImport(res, "Library");
         render(); save(); refocus();
+        // journal abbreviations: ask PubMed, as after adding citation files (never changes ones marked yours)
+        verifyJournals().then(function () { return fillAbbreviations(res.ids, true); });
       } catch (e) { toast("That file is not a Citation Panel library (.json).", 5000); }
     });
+  }
+
+  // The x on a card's topic asks first, unless "Don't ask again" was ticked (remembered on this computer).
+  var NOASK_TOPIC = "refsmith-topic-noask";
+  function askRemoveTopic(topic, remove) {
+    var noAsk = false;
+    try { noAsk = window.localStorage.getItem(NOASK_TOPIC) === "1"; } catch (e) { }
+    if (noAsk) { remove(); return; }
+    var ov = document.createElement("div");
+    ov.className = "overlay ask-ov";
+    ov.innerHTML = '<div class="ask-box" role="dialog" aria-modal="true">' +
+      '<div class="ask-q">Remove topic \u201C' + esc(topic) + '\u201D from this reference?</div>' +
+      '<div class="ask-note">Other references keep it.</div>' +
+      '<label><input type="checkbox" class="ask-no"> Don\u2019t ask again</label>' +
+      '<div class="ask-btns"><button type="button" class="ask-cancel">Cancel</button><button type="button" class="ask-yes">Remove</button></div></div>';
+    document.body.appendChild(ov);
+    function close(yes) {
+      document.removeEventListener("keydown", onKey, true);
+      if (yes && ov.querySelector(".ask-no").checked) { try { window.localStorage.setItem(NOASK_TOPIC, "1"); } catch (e) { } }
+      ov.parentNode.removeChild(ov);
+      if (yes) remove();
+      refocus();
+    }
+    function onKey(e) { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(false); } }
+    document.addEventListener("keydown", onKey, true);
+    ov.querySelector(".ask-yes").onclick = function () { close(true); };
+    ov.querySelector(".ask-cancel").onclick = function () { close(false); };
+    ov.onclick = function (e) { if (e.target === ov) close(false); };
+    ov.querySelector(".ask-yes").focus();
   }
 
   function addStyle(file) {
@@ -1601,10 +1632,13 @@
       if (act === "edit") { e.target.blur(); S.more = null; openEditor(id); return; }
       if (act === "goto") { goToCited(id); return; }
       if (act === "topicDel") {
-        var gone = String(actEl.getAttribute("data-topic")).toLowerCase();
-        it.cpFolders = (it.cpFolders || []).filter(function (x) { return String(x).toLowerCase() !== gone; });
-        if (!it.cpFolders.length) delete it.cpFolders;
-        render(); save(); return;
+        var topic = String(actEl.getAttribute("data-topic")), gone = topic.toLowerCase();
+        askRemoveTopic(topic, function () {
+          it.cpFolders = (it.cpFolders || []).filter(function (x) { return String(x).toLowerCase() !== gone; });
+          if (!it.cpFolders.length) delete it.cpFolders;
+          render(); save();
+        });
+        return;
       }
       if (act === "topicAdd") { e.target.blur(); S.more = null; openEditor(id); var ti = $("sheet").querySelector(".topic-in"); if (ti) ti.focus(); return; }
       if (act === "folder") {
