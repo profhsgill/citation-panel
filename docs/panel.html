@@ -27,7 +27,7 @@
         <button id="btnAdd" class="add-btn" title="Add references to this document's library">+ Add &#9662;</button>
       </div>
       <div id="addMenu" class="add-menu" hidden>
-        <button id="btnLib" title="A citation library, for example one collected with the RefSmith collector">From a library<small>.json</small></button>
+        <button id="btnLib" title="A citation library, for example one collected with the RefSmith collector">Library<small>.json</small></button>
         <button id="btnImport" title="Citation files from PubMed or publishers: .ris, .nbib, .bib, .enw, EndNote .xml">From citation files<small>.ris, .nbib, &hellip;</small></button>
         <button id="btnId" title="Look a paper up on PubMed or Crossref by its PMID or DOI">By PMID / DOI<small>online lookup</small></button>
         <button id="btnNew" title="Type in a reference by hand">Type in by hand<small>journal, book, web&hellip;</small></button>
@@ -46,13 +46,14 @@
       </div>
       <div class="search-row">
         <input id="search" type="search" placeholder="Search title, author, year, journal, DOI, PMID, note, folder&hellip;">
+        <span class="sort-wrap"><svg class="sort-ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 3v10M1.8 10.8 4 13l2.2-2.2M8 4h6M8 8h4.5M8 12h3"/></svg>
         <select id="sort" title="Sort the list">
           <option value="recent">Recently added</option>
           <option value="cited">Order cited</option>
           <option value="author">First author A&ndash;Z</option>
           <option value="year">Year, newest first</option>
           <option value="title">Title A&ndash;Z</option>
-        </select>
+        </select></span>
       </div>
     </div>
     <div id="libList" class="lib-list">
