@@ -46,14 +46,15 @@
       </div>
       <div class="search-row">
         <input id="search" type="search" placeholder="Search title, author, year, journal, DOI, PMID, note, folder&hellip;">
-        <span class="sort-wrap"><svg class="sort-ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 3v10M1.8 10.8 4 13l2.2-2.2M8 4h6M8 8h4.5M8 12h3"/></svg>
-        <select id="sort" title="Sort the list">
-          <option value="recent">Recently added</option>
-          <option value="cited">Order cited</option>
-          <option value="author">First author A&ndash;Z</option>
-          <option value="year">Year, newest first</option>
-          <option value="title">Title A&ndash;Z</option>
-        </select></span>
+        <button id="btnSort" class="sort-btn" title="Sort the list"><svg class="sort-ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 3v10M1.8 10.8 4 13l2.2-2.2M8 4h6M8 8h4.5M8 12h3"/></svg><span id="sortLabel">Recently added</span><span class="sort-arrow">&#9662;</span></button>
+      </div>
+      <!-- the sort menu: built like the Add menu (same look, same hover); the current choice is ticked -->
+      <div id="sortMenu" class="add-menu" hidden>
+        <button data-sort="recent">Recently added<small></small></button>
+        <button data-sort="cited">Order cited<small></small></button>
+        <button data-sort="author">First author A&ndash;Z<small></small></button>
+        <button data-sort="year">Year, newest first<small></small></button>
+        <button data-sort="title">Title A&ndash;Z<small></small></button>
       </div>
     </div>
     <div id="libList" class="lib-list">

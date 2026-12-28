@@ -1467,8 +1467,31 @@
     $("btnAdd").onclick = function (e) {
       e.stopPropagation(); this.blur();
       var open = !$("addMenu").hidden || !$("idRow").hidden || !$("typeMenu").hidden;
-      $("idRow").hidden = true; $("typeMenu").hidden = true;
+      $("idRow").hidden = true; $("typeMenu").hidden = true; $("sortMenu").hidden = true;
       $("addMenu").hidden = open;
+    };
+    // The sort menu: opened and closed like the Add menu; a choice sorts the list and is remembered.
+    var showSort = function () {
+      var name = "";
+      Array.prototype.forEach.call(document.querySelectorAll("#sortMenu [data-sort]"), function (b) {
+        var on = b.getAttribute("data-sort") === S.sort;
+        b.querySelector("small").textContent = on ? "\u2713" : "";
+        if (on) name = b.firstChild.textContent;
+      });
+      if (!name) { S.sort = "recent"; return showSort(); }
+      $("sortLabel").textContent = name;
+    };
+    $("btnSort").onclick = function (e) {
+      e.stopPropagation(); this.blur();
+      var open = !$("sortMenu").hidden;
+      closeAdd(); $("idRow").hidden = true; $("typeMenu").hidden = true;
+      $("sortMenu").hidden = open;
+    };
+    $("sortMenu").onclick = function (e) {
+      var t = e.target.closest("[data-sort]"); if (!t) return;
+      S.sort = t.getAttribute("data-sort");
+      try { window.localStorage.setItem("refsmith-sort", S.sort); } catch (err) { }
+      $("sortMenu").hidden = true; showSort(); render();
     };
     $("btnId").onclick = function () { closeAdd(); $("idRow").hidden = false; $("typeMenu").hidden = true; $("idInput").focus(); };
     $("btnNew").onclick = function (e) { e.stopPropagation(); closeAdd(); $("typeMenu").hidden = false; $("idRow").hidden = true; this.blur(); };
@@ -1478,12 +1501,13 @@
     };
     document.addEventListener("click", function (e) {
       if (!e.target.closest("#addMenu, #btnAdd, #typeMenu, #btnNew")) { closeAdd(); $("typeMenu").hidden = true; }
+      if (!e.target.closest("#sortMenu, #btnSort")) $("sortMenu").hidden = true;
     });
     // Show "switched on" on buttons whose box or menu is open, however it was opened or closed.
-    [["btnAdd", "addMenu"]].forEach(function (pair) {
+    [["btnAdd", "addMenu"], ["btnSort", "sortMenu"]].forEach(function (pair) {
       var b = $(pair[0]), box = $(pair[1]);
       if (!b || !box || !window.MutationObserver) return;
-      var sync = function () { b.classList.toggle("on", !box.hidden || !!S.filePending); };
+      var sync = function () { b.classList.toggle("on", !box.hidden || (pair[0] === "btnAdd" && !!S.filePending)); };
       new MutationObserver(sync).observe(box, { attributes: true, attributeFilter: ["hidden"] }); sync();
     });
     $("btnIdAdd").onclick = addByIds;
@@ -1515,12 +1539,7 @@
       openUrl(v + "https://dx.doi.org/" + encodeURIComponent("10.1038/s41586-020-2649-2"));   // a well-known article, to check the login works
     };
     $("proxyPrefix").onkeydown = function (e) { if (e.key === "Enter") saveProxy($("proxyPrefix").value); };
-    $("sort").value = S.sort;
-    $("sort").onchange = function () {
-      S.sort = $("sort").value;
-      try { window.localStorage.setItem("refsmith-sort", S.sort); } catch (e) { }
-      render(); $("sort").blur();
-    };
+    showSort();
     $("fSave").onclick = applyFormat;
     $("fCancel").onclick = function () { openFormat(); };
     $("fCiteColor").oninput = function () { $("fCiteAuto").checked = false; };
