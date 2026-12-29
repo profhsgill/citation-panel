@@ -617,10 +617,15 @@
     return filled;
   }
 
+  // When a reference was added to a library: one field (_collected, ISO time) for the Word panel and both collectors.
+  function stampAdded(it) { it._collected = new Date().toISOString(); return it; }
+  function addedTime(it) { var t = Date.parse((it && it._collected) || ""); return isNaN(t) ? 0 : t; }
+
   var api = { parseAny: parseAny, detect: detect, parseName: parseName, parseDate: parseDate,
     dotAbbrev: dotAbbrev, cleanDOI: cleanDOI, fromCrossref: fromCrossref, keysOf: keysOf,
     mergeInto: mergeInto, expandPages: expandPages,
-    journalTitleCase: journalTitleCase, nlmJournal: nlmJournal };
+    journalTitleCase: journalTitleCase, nlmJournal: nlmJournal,
+    stampAdded: stampAdded, addedTime: addedTime };
   root.CPParsers = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof window !== "undefined" ? window : globalThis);

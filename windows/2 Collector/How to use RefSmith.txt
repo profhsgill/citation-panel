@@ -65,15 +65,22 @@ Right, what you do:
   Needs your attention    how many references or PDFs wait for you, with
                           "Check now..." (opens the review).
   Show / edit references...
-                          the library's references, with columns PDF and Cite
-                          (it has its citation file): search; "Delete
-                          selected"; "Edit selected" (or double-click) to
-                          correct a reference: only the fields you change are
-                          changed, its files stay with it; "Attach PDF" /
-                          "Open PDF"; "Attach citation file" / "Open citation
-                          file". Documents that already cite a reference keep
-                          their own copy: correct it there with the Word
-                          panel's Edit.
+                          the library's references, with columns PDF, Cite
+                          (it has its citation file) and Added (the day it
+                          went into the library). It opens newest added
+                          first; click a column heading to sort by it, click
+                          it again to reverse. The bar at the top: "Edit" (or
+                          double-click) to correct a reference: only the
+                          fields you change are changed, its files stay with
+                          it; "Attach PDF" / "Open PDF"; "Attach citation
+                          file" / "Open citation file"; "Delete" (the
+                          selected ones). Search under the bar. On the right,
+                          the Preview: the clicked reference (title in bold,
+                          authors, journal or book, DOI and links, topics,
+                          files); it shows a change as soon as you save it.
+                          Documents that already cite a reference keep their
+                          own copy: correct it there with the Word panel's
+                          Edit.
 Bottom: the activity log ("Full log" opens all of it), Pause and Close.
 
 

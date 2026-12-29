@@ -28,8 +28,10 @@ Styles included: ACS, RSC, APA 7th, Chicago author-date, IEEE, MLA 9th, Vancouve
 
 - Publishing a new panel version: change the number in `docs/version.json`. Never change
   `docs/index.html` (Word keeps an old copy of it; it only loads the current version).
-- The collectors' `files/` folders hold copies of `docs/js/parsers.js` (the file reader shared
-  with the panel) and `refsmith-core.js`. The Windows collector also holds `refsmith-pdf.js`, the PDF reader
+- Shared JavaScript has one master copy, in `docs/js`: `parsers.js` (the file reader shared with the panel) and
+  `refsmith-core.js` (the collectors' library logic). Edit only the masters. `tools/Pack-RefSmith.ps1` copies them into
+  `windows/2 Collector/files` and `mac/2 Collector/files` (first line says it is a copy), refuses to pack if any copy
+  differs from its master, and makes `RefSmith-<version>.zip`. The Windows collector also holds `refsmith-pdf.js`, the PDF reader
   (the DOI, title and authors read from inside a PDF), tested with PdfTest-JS-11.
 - The panel's PDF link goes to `docs/open-pdf.html`, which hands it to `refsmith:open?h=<PDF fingerprint>&p=<place in Papers>`.
   "Set up RefSmith" registers `refsmith:` for the Windows user (HKCU, no admin rights); `files/OpenPdf.ps1` finds the
@@ -50,6 +52,8 @@ Styles included: ACS, RSC, APA 7th, Chicago author-date, IEEE, MLA 9th, Vancouve
 - Crossref text is cleaned of web marks and codes (`crText` in parsers.js); abbreviation dots are not added after "&".
 - Each place has its own choice (settings `dlCiteMode`, `dlPdfMode`, `addMode`: auto = Add without asking, review = Review
   before adding); one reference under Review before adding opens `Show-HandForm -ReviewItemJson` (with a Library choice).
+- When a reference went into a library: `_collected` (ISO time), set and read only through `stampAdded` / `addedTime` in
+  parsers.js, by the panel and both collectors.
 - Topics are kept in each reference's `cpFolders` field (name kept so libraries and documents keep working).
 - Word styles created in documents: "Citation Panel Citation" and "Citation Panel Bibliography"
   (names kept so existing documents keep working).

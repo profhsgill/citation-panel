@@ -1,3 +1,4 @@
+/* Copy of docs/js/refsmith-core.js, written by tools/Pack-RefSmith.ps1. Edit the master, not this copy. */
 /* RefSmith - shared logic for Windows and Mac.
  * Uses the Citation Panel's own reader (parsers.js, loaded before this file), so a downloaded
  * file is read exactly as the panel in Word would read it.
@@ -81,7 +82,7 @@
         // _abbrNLM (PubMed's official journal abbreviation) is kept: the panel reads it on import.
         Object.keys(it).forEach(function (k) { if (k.charAt(0) !== "_" || k === "_abbrNLM") rec[k] = it[k]; });
         rec.id = id;
-        rec._collected = new Date().toISOString();
+        P.stampAdded(rec);
         lib.items[id] = rec;
         keys.forEach(function (k) { idx[k] = id; });
         out.added++; out.labelsAdded.push(label(it)); out.ids.push(id);
@@ -94,6 +95,17 @@
     out.total = Object.keys(lib.items).length;
     out.library = JSON.stringify(lib, null, 1);
     return JSON.stringify(out);
+  }
+
+  // Which of these references (JSON array) are already in the library (same DOI, PMID, or title and year,
+  // as rsAdd decides) -> JSON array, one per reference: the existing id, or "" for a new one
+  function rsExisting(libText, itemsJson) {
+    var lib = readLibrary(libText); if (!lib) throw new Error("not a library");
+    var idx = {};
+    Object.keys(lib.items).forEach(function (id) { P.keysOf(lib.items[id]).forEach(function (k) { idx[k] = id; }); });
+    return JSON.stringify(JSON.parse(itemsJson).map(function (it) {
+      var hit = ""; P.keysOf(it).forEach(function (k) { if (!hit && idx[k]) hit = idx[k]; }); return hit;
+    }));
   }
 
   // Adds what rsParse read last (saves passing the references back and forth).
@@ -113,7 +125,7 @@
     if (!lib) return "[]";
     var ids = Object.keys(lib.items);
     ids.sort(function (a, b) {
-      var ca = str(lib.items[a]._collected), cb = str(lib.items[b]._collected);
+      var ca = P.addedTime(lib.items[a]), cb = P.addedTime(lib.items[b]);
       return ca < cb ? 1 : ca > cb ? -1 : (a < b ? -1 : a > b ? 1 : 0);
     });
     return JSON.stringify(ids.map(function (id) {
@@ -121,7 +133,7 @@
       var who = a.family || a.literal || "";
       if (who && (it.author || []).length > 1) who += " et al.";
       return { id: id, year: str((((it.issued || {})["date-parts"] || [[""]])[0] || [""])[0]), author: who,
-        title: str(it.title), journal: str(it["container-title-short"] || it["container-title"] || it.publisher), pdf: str(it.cpPdf),
+        title: str(it.title), journal: str(it["container-title-short"] || it["container-title"] || it.publisher), pdf: str(it.cpPdf), rec: str(it.cpRecord), added: str(it._collected),
         folders: (it.cpFolders || []).join(", "), supp: suppList(it).length };
     }));
   }
@@ -162,7 +174,7 @@
     var a = names(f.authors), e = names(f.editors);
     if (a.length) it.author = a;
     if (e.length) it.editor = e;
-    ["title", "container-title", "volume", "issue", "publisher", "publisher-place", "edition", "URL", "PMID", "ISBN"].forEach(function (k) {
+    ["title", "container-title", "collection-title", "volume", "issue", "publisher", "publisher-place", "edition", "genre", "number", "URL", "PMID", "ISBN"].forEach(function (k) {
       if (trim(f[k])) it[k] = trim(f[k]);
     });
     if (trim(f.page)) it.page = P.expandPages(trim(f.page));
@@ -171,6 +183,147 @@
     if (trim(f.accessed)) { var ad = P.parseDate(trim(f.accessed)); if (ad) it.accessed = ad; }
     if (!it.title) throw new Error("a title is needed");
     return JSON.stringify([it]);
+  }
+
+  // ================================================================ editing a reference
+  // The form's fields for a reference (authors and editors one per line "Family, Given"; the date as 2005 or 2005-03-15),
+  // and the form's fields put back: only a field whose text was changed is changed; every other field of the
+  // reference (its PDF, supplements, folders, note, and fields the form does not show) stays as it was.
+  function isArr(v) { return Object.prototype.toString.call(v) === "[object Array]"; }
+  function nameLines(list) {
+    var out = [];
+    (isArr(list) ? list : []).forEach(function (a) {
+      if (!a) return;
+      var t = a.literal ? str(a.literal) : [str(a.family), str(a.given)].filter(function (x) { return x; }).join(", ");
+      if (t) out.push(t);
+    });
+    return out.join("\r\n");
+  }
+  function dateText(d) {
+    if (!d) return "";
+    var p = (isArr(d["date-parts"]) && isArr(d["date-parts"][0])) ? d["date-parts"][0] : [], out = [];
+    for (var i = 0; i < p.length; i++) {
+      if (p[i] === null || p[i] === undefined || p[i] === "") break;
+      var n = +p[i]; out.push(i && n < 10 ? "0" + n : String(n));
+    }
+    return out.length ? out.join("-") : str(d.raw || d.literal);
+  }
+  var EDIT_TEXT = ["title", "container-title", "collection-title", "volume", "issue", "page", "publisher", "publisher-place", "edition", "genre", "number",
+    "URL", "PMID", "ISBN", "DOI"];
+  function fieldsOf(it) {
+    var f = { type: str(it.type) || "article-journal", authors: nameLines(it.author), editors: nameLines(it.editor),
+      year: dateText(it.issued), accessed: dateText(it.accessed),
+      topics: (isArr(it.cpFolders) ? it.cpFolders : []).join("\r\n") };   // topics: kept in cpFolders, one per line
+    EDIT_TEXT.forEach(function (k) { var v = it[k]; if (isArr(v)) v = v[0]; f[k] = str(v); });
+    return f;
+  }
+  function nameList(text) {
+    var out = [];
+    str(text).split(/\r?\n|;/).forEach(function (l) { var n = P.parseName(l); if (n) out.push(n); });
+    return out;
+  }
+  function applyFields(old, f) {
+    var it = JSON.parse(JSON.stringify(old)), was = fieldsOf(old);
+    function changed(k) { return f.hasOwnProperty(k) && trim(f[k]) !== trim(was[k]); }
+    if (trim(f.type) && trim(f.type) !== str(old.type)) it.type = trim(f.type);
+    if (changed("authors")) { var a = nameList(f.authors); if (a.length) it.author = a; else delete it.author; }
+    if (changed("editors")) { var e = nameList(f.editors); if (e.length) it.editor = e; else delete it.editor; }
+    if (changed("year")) { var d = trim(f.year) ? P.parseDate(trim(f.year)) : null; if (d) it.issued = d; else delete it.issued; }
+    if (changed("topics")) {
+      var seen = {}, tl = [];
+      str(f.topics).split(/\r?\n/).forEach(function (x) { x = trim(x); if (x && !seen[x.toLowerCase()]) { seen[x.toLowerCase()] = true; tl.push(x); } });
+      if (tl.length) it.cpFolders = tl; else delete it.cpFolders;
+    }
+    if (changed("accessed")) { var ad = trim(f.accessed) ? P.parseDate(trim(f.accessed)) : null; if (ad) it.accessed = ad; else delete it.accessed; }
+    EDIT_TEXT.forEach(function (k) {
+      if (!changed(k)) return;
+      var v = trim(f[k]);
+      if (k === "page" && v) v = P.expandPages(v);
+      if (k === "DOI" && v) v = P.cleanDOI(v) || v;
+      if (v) it[k] = v; else delete it[k];
+      // a journal's abbreviation belongs to the old journal
+      if (k === "container-title") { delete it._abbrNLM; delete it["container-title-short"]; delete it.journalAbbreviation; }
+    });
+    if (!trim(isArr(it.title) ? it.title[0] : it.title)) throw new Error("a title is needed");
+    return it;
+  }
+  // a reference of the library -> its form fields (JSON)
+  function asError(e) { return JSON.stringify({ error: e && e.message ? e.message : String(e) }); }
+  function rsItemFields(libText, id) {
+    try {
+      var lib = readLibrary(libText);
+      if (!lib || !lib.items[id]) throw new Error("reference not found");
+      return JSON.stringify(fieldsOf(lib.items[id]));
+    } catch (e) { return asError(e); }
+  }
+  // a reference not yet in the library (a possible paper for a PDF) -> its form fields (JSON)
+  function rsFieldsOfItem(itemJson) { try { return JSON.stringify(fieldsOf(JSON.parse(itemJson))); } catch (e) { return asError(e); } }
+  // the form's fields put into a reference of the library -> {library, label}
+  function rsUpdateItem(libText, id, fieldsJson) {
+    try {
+      var lib = readLibrary(libText);
+      if (!lib || !lib.items[id]) throw new Error("reference not found");
+      var it = applyFields(lib.items[id], JSON.parse(fieldsJson));
+      it.id = id;
+      lib.items[id] = it;
+      lib.exported = new Date().toISOString();
+      return JSON.stringify({ library: JSON.stringify(lib, null, 1), label: label(it) });
+    } catch (e) { return asError(e); }
+  }
+  // the form's fields put into a possible paper -> {itemJson, label}
+  function rsEditItem(itemJson, fieldsJson) {
+    try {
+      var it = applyFields(JSON.parse(itemJson), JSON.parse(fieldsJson));
+      return JSON.stringify({ itemJson: JSON.stringify(it), label: label(it) });
+    } catch (e) { return asError(e); }
+  }
+
+  // ================================================================ must fields
+  // What each type must have (the form's field names; "authors|editors": one of them is enough), with the
+  // form's label. A type not listed is Other ("document").
+  var MUSTS = {
+    "article-journal": [["title", "Title"], ["authors", "Authors"], ["year", "Year"], ["container-title", "Journal"], ["volume", "Volume"], ["page", "Pages"]],
+    "book": [["title", "Title"], ["authors|editors", "Authors or Editors"], ["year", "Year"], ["publisher", "Publisher"]],
+    "chapter": [["title", "Chapter title"], ["authors", "Authors"], ["container-title", "Book title"], ["year", "Year"], ["publisher", "Publisher"]],
+    "paper-conference": [["title", "Title"], ["authors", "Authors"], ["container-title", "Conference or proceedings"], ["year", "Year"]],
+    "thesis": [["title", "Title"], ["authors", "Author"], ["year", "Year"], ["genre", "Thesis type"], ["publisher", "University"]],
+    "report": [["title", "Title"], ["authors", "Authors or organisation"], ["year", "Year"], ["publisher", "Institution"]],
+    "webpage": [["title", "Page title"], ["URL", "Web address"], ["accessed", "Accessed"]],
+    "document": [["title", "Title"], ["year", "Year"]]
+  };
+  function mustsOf(type) { return MUSTS[type] || MUSTS.document; }
+  // the labels of the must fields a reference lacks
+  function missingOf(it) {
+    var f = fieldsOf(it), out = [];
+    mustsOf(str(it.type)).forEach(function (m) {
+      var any = m[0].split("|").some(function (k) { return trim(f[k]); });
+      if (!any) out.push(m[1]);
+    });
+    return out;
+  }
+  // a reference (JSON) -> the must fields it lacks, as "Journal, Volume, Pages" ("" when none)
+  function rsMissing(itemJson) { try { return missingOf(JSON.parse(itemJson)).join(", "); } catch (e) { return ""; } }
+  // PubMed's record (MEDLINE text) for a reference that lacks must fields: only its empty fields are filled
+  // (Crossref's are never replaced), and only when PubMed's record has the same DOI. -> {itemJson, label, filled}
+  var PUBMED_FILL = [["title", "Title"], ["container-title", "Journal"], ["volume", "Volume"], ["issue", "Issue"], ["page", "Pages"],
+    ["issued", "Year"], ["PMID", "PMID"], ["_abbrNLM", ""]];
+  function rsFillFromPubMed(itemJson, medlineText) {
+    try {
+      var it = JSON.parse(itemJson), r = P.parseAny(str(medlineText)), pm = r.items[0];
+      if (!pm) throw new Error("PubMed's record could not be read");
+      if (!it.DOI || str(pm.DOI).toLowerCase() !== str(it.DOI).toLowerCase()) throw new Error("PubMed's record has another DOI (" + (str(pm.DOI) || "none") + ")");
+      var filled = [];
+      function empty(v) { return v === undefined || v === null || v === "" || (isArr(v) && !v.length); }
+      PUBMED_FILL.forEach(function (f) {
+        if (empty(it[f[0]]) && !empty(pm[f[0]])) { it[f[0]] = pm[f[0]]; if (f[1]) filled.push(f[1]); }
+      });
+      if (empty(it.author) && !empty(pm.author)) { it.author = pm.author; filled.push("Authors"); }
+      return JSON.stringify({ itemJson: JSON.stringify(it), label: label(it), filled: filled.join(", ") });
+    } catch (e) { return asError(e); }
+  }
+  // a type -> its must fields for the form: [{keys: ["authors", "editors"], label}]
+  function rsMustFields(type) {
+    return JSON.stringify(mustsOf(str(type)).map(function (m) { return { keys: m[0].split("|"), label: m[1] }; }));
   }
 
   // A Crossref record (the whole answer for one DOI) -> [item] (JSON)
@@ -491,9 +644,112 @@
     });
     return found ? JSON.stringify({ id: found, label: label(lib.items[found]), pdf: str(lib.items[found].cpPdf), supp: asSupp }) : JSON.stringify({ id: "" });
   }
+  // the name a kept file is given from: first author, or (a book with editors only) first editor
+  function nameWho(it) {
+    var a = (it.author || [])[0] || (it.editor || [])[0] || {};
+    return a.family || a.literal || "";
+  }
   function rsItemInfo(libText, id) {
     var lib = readLibrary(libText), it = lib && lib.items[id];
-    return it ? JSON.stringify({ id: id, label: label(it), pdf: str(it.cpPdf), supp: suppList(it).length, year: yearOf(it), author: (((it.author || [])[0] || {}).family || ((it.author || [])[0] || {}).literal || ""), title: str(it.title) }) : JSON.stringify({ id: "" });
+    return it ? JSON.stringify({ id: id, label: label(it), pdf: str(it.cpPdf), rec: str(it.cpRecord), supp: suppList(it).length, year: yearOf(it), author: nameWho(it), title: str(it.title) }) : JSON.stringify({ id: "" });
+  }
+  // What the Preview shows for one reference (Show / edit references): the same layout for every type, no citation style.
+  // -> {title, who, container, rest, links:[{label, url}], topics:[], pdf, rec}
+  //    who: authors as "P. Hou, Y. Li, ..." (6, then "et al."), or editors with "(Ed.)"/"(Eds.)" when there are no authors;
+  //    container (shown in italics) and rest are one line: journal or book, then year, volume, issue, pages, publisher...
+  function initialsOf(given) {
+    return str(given).split(/\s+/).filter(function (w) { return w; }).map(function (w) {
+      return w.split("-").map(function (p) { p = p.replace(/\./g, ""); return p ? p.charAt(0).toUpperCase() + "." : ""; }).join("-");
+    }).join(" ");
+  }
+  function previewNames(list) {
+    var out = [];
+    for (var i = 0; i < list.length && i < 6; i++) {
+      var a = list[i] || {}, n = a.literal ? str(a.literal) : [initialsOf(a.given), str(a.family)].filter(function (x) { return x; }).join(" ");
+      if (n) out.push(n);
+    }
+    return out.join(", ") + (list.length > 6 ? ", et al." : "");
+  }
+  function rsPreview(libText, id) {
+    try {
+      var lib = readLibrary(libText), it = lib && lib.items[id];
+      if (!it) throw new Error("reference not found");
+      var au = isArr(it.author) ? it.author : [], ed = isArr(it.editor) ? it.editor : [], who = previewNames(au);
+      if (!who && ed.length) who = previewNames(ed) + (ed.length > 1 ? " (Eds.)" : " (Ed.)");
+      var one = function (k) { var v = it[k]; if (isArr(v)) v = v[0]; return str(v); };
+      var t = str(it.type), rest = [], links = [];
+      var y = yearOf(it); if (y) rest.push(y);
+      if (one("volume")) rest.push("Vol. " + one("volume"));
+      if (one("issue")) rest.push("Issue " + one("issue"));
+      if (one("page")) rest.push("Pages " + one("page"));
+      var more = [];                       // after year, volume, issue, pages: each part set off by "; "
+      if (one("collection-title")) more.push(one("collection-title"));
+      if (one("number")) more.push("No. " + one("number"));
+      if (one("edition")) more.push(one("edition") + " ed.");
+      if (one("genre")) more.push(one("genre"));
+      if (one("publisher")) more.push(one("publisher") + (one("publisher-place") ? ", " + one("publisher-place") : ""));
+      if (t === "webpage" && it.accessed) more.push("Accessed " + dateText(it.accessed));
+      rest = [rest.join(" ")].concat(more).filter(function (x) { return x; });
+      var doi = one("DOI"), pmid = one("PMID"), url = one("URL");
+      if (doi) links.push({ label: "DOI: " + doi, url: "https://doi.org/" + doi });
+      if (pmid) links.push({ label: "PMID: " + pmid, url: "https://pubmed.ncbi.nlm.nih.gov/" + pmid + "/" });
+      if (url && (!doi || url.toLowerCase().indexOf(doi.toLowerCase()) < 0)) links.push({ label: url, url: url });
+      if (one("ISBN")) links.push({ label: "ISBN: " + one("ISBN"), url: "" });
+      return JSON.stringify({ title: str(it.title), who: who, container: (t === "chapter" && one("container-title") ? "In: " : "") + one("container-title"),
+        rest: rest.join("; "), links: links, topics: isArr(it.cpFolders) ? it.cpFolders : [], pdf: str(it.cpPdf), rec: str(it.cpRecord) });
+    } catch (e) { return asError(e); }
+  }
+  // the same, for a reference not in a library yet (its JSON)
+  function rsNameParts(itemJson) {
+    var it = JSON.parse(itemJson);
+    return JSON.stringify({ author: nameWho(it), year: yearOf(it), title: str(it.title) });
+  }
+  // ---- a citation file cut into its records, each copied as it is (one citation file per reference)
+  // -> {ok, format, pieces: [{text, itemJson}]}. ok is false when it cannot be cut cleanly (every piece must read as
+  // exactly one reference, and the pieces must add up to what the whole file reads as): the file is then kept whole.
+  function rsSplitRecords(text) {
+    var t0 = str(text).replace(/^\uFEFF/, ""), nl = /\r\n/.test(t0) ? "\r\n" : "\n";
+    var u = t0.replace(/\r\n?/g, "\n"), f = P.detect(u), parts = [], m;
+    function cutAt(re) {
+      var idx = [];
+      while ((m = re.exec(u))) { idx.push(m.index); if (re.lastIndex === m.index) re.lastIndex++; }
+      for (var i = 0; i < idx.length; i++) parts.push(u.slice(idx[i], i + 1 < idx.length ? idx[i + 1] : u.length));
+    }
+    if (f === "ris") { var rr = /^TY  -[\s\S]*?^ER  -.*$/gm; while ((m = rr.exec(u))) parts.push(m[0] + "\n"); }
+    else if (f === "medline") cutAt(/^PMID- /gm);
+    else if (f === "enw") cutAt(/^%0 /gm);
+    else if (f === "bibtex") cutAt(/^[ \t]*@(?!comment\b|string\b|preamble\b)\w+\s*[{(]/gim);
+    else if (f === "endnote-xml") {
+      // a record needs the file's opening and closing lines around it to stay a valid file
+      var a = u.indexOf("<record>"), b = u.lastIndexOf("</record>");
+      if (a >= 0 && b > a) { var head = u.slice(0, a), foot = u.slice(b + 9), rx = /<record>[\s\S]*?<\/record>/g; while ((m = rx.exec(u))) parts.push(head + m[0] + foot); }
+    }
+    var pieces = [], ok = parts.length > 0;
+    for (var i = 0; ok && i < parts.length; i++) {
+      var r = P.parseAny(parts[i]);
+      if (r.items.length !== 1) ok = false;
+      else pieces.push({ text: parts[i].replace(/\n/g, nl), itemJson: JSON.stringify(r.items[0]) });
+    }
+    if (ok && P.parseAny(u).items.length !== pieces.length) ok = false;
+    return JSON.stringify({ ok: ok, format: f, pieces: ok ? pieces : [] });
+  }
+  // a reference (JSON) carrying its own record's text, kept when it goes into the library
+  function rsAttachRecordText(itemJson, text, ext) { var it = JSON.parse(itemJson); it._recordText = str(text); it._recordExt = str(ext); return JSON.stringify(it); }
+  // of references being added (JSON list): the records they carry -> [{i, text, ext}]
+  function rsRecordTexts(itemsJson) {
+    var out = [];
+    JSON.parse(itemsJson).forEach(function (it, i) { if (it && it._recordText) out.push({ i: i, text: it._recordText, ext: it._recordExt || ".txt" }); });
+    return JSON.stringify(out);
+  }
+  // a reference (JSON) with its kept citation file's place (CitationFiles/...)
+  function rsStampRecord(itemJson, rel) { var it = JSON.parse(itemJson); it.cpRecord = str(rel).replace(/\\/g, "/"); return JSON.stringify(it); }
+  // gives a library reference its citation file -> new library text
+  function rsSetRecord(libText, id, rel) {
+    var lib = readLibrary(libText);
+    if (!lib || !lib.items[id]) throw new Error("reference not found");
+    lib.items[id].cpRecord = str(rel).replace(/\\/g, "/");
+    lib.exported = new Date().toISOString();
+    return JSON.stringify(lib, null, 1);
   }
   function rsLabel(itemJson) { return label(JSON.parse(itemJson)); }
 
@@ -515,8 +771,10 @@
   root.rsFindMatch = rsFindMatch; root.rsCrossrefCandidates = rsCrossrefCandidates; root.rsSetPdf = rsSetPdf;
   root.rsDoiVariants = rsDoiVariants; root.rsFindPdf = rsFindPdf; root.rsItemInfo = rsItemInfo; root.rsLabel = rsLabel; root.rsFromCrossrefChecked = rsFromCrossrefChecked;
   root.rsDelete = rsDelete; root.rsAddFolders = rsAddFolders; root.rsParsedCandidates = rsParsedCandidates; root.rsAddSupp = rsAddSupp; root.rsItemByDoi = rsItemByDoi;
+  root.rsPreview = rsPreview; root.rsItemFields = rsItemFields; root.rsFieldsOfItem = rsFieldsOfItem; root.rsUpdateItem = rsUpdateItem; root.rsEditItem = rsEditItem; root.rsMissing = rsMissing; root.rsSplitRecords = rsSplitRecords; root.rsAttachRecordText = rsAttachRecordText; root.rsRecordTexts = rsRecordTexts; root.rsNameParts = rsNameParts; root.rsStampRecord = rsStampRecord; root.rsSetRecord = rsSetRecord; root.rsExisting = rsExisting; root.rsFillFromPubMed = rsFillFromPubMed; root.rsMustFields = rsMustFields;
   if (typeof module !== "undefined" && module.exports)
     module.exports = { rsParse: rsParse, rsAddParsed: rsAddParsed, rsLastLibrary: rsLastLibrary, rsSelfTest: rsSelfTest, rsCount: rsCount, rsNewLibrary: rsNewLibrary, rsAdd: rsAdd, rsList: rsList, rsDelete: rsDelete,
       rsMakeItem: rsMakeItem, rsFromCrossref: rsFromCrossref, rsPdfClues: rsPdfClues, rsFindMatch: rsFindMatch,
-      rsCrossrefCandidates: rsCrossrefCandidates, rsSetPdf: rsSetPdf, rsDoiVariants: rsDoiVariants, rsFindPdf: rsFindPdf, rsItemInfo: rsItemInfo, rsLabel: rsLabel, rsFromCrossrefChecked: rsFromCrossrefChecked, rsAddFolders: rsAddFolders, rsParsedCandidates: rsParsedCandidates, rsAddSupp: rsAddSupp, rsItemByDoi: rsItemByDoi };
+      rsCrossrefCandidates: rsCrossrefCandidates, rsSetPdf: rsSetPdf, rsDoiVariants: rsDoiVariants, rsFindPdf: rsFindPdf, rsItemInfo: rsItemInfo, rsLabel: rsLabel, rsFromCrossrefChecked: rsFromCrossrefChecked, rsAddFolders: rsAddFolders, rsParsedCandidates: rsParsedCandidates, rsAddSupp: rsAddSupp, rsItemByDoi: rsItemByDoi,
+      rsPreview: rsPreview, rsItemFields: rsItemFields, rsFieldsOfItem: rsFieldsOfItem, rsUpdateItem: rsUpdateItem, rsEditItem: rsEditItem, rsMissing: rsMissing, rsSplitRecords: rsSplitRecords, rsAttachRecordText: rsAttachRecordText, rsRecordTexts: rsRecordTexts, rsNameParts: rsNameParts, rsStampRecord: rsStampRecord, rsSetRecord: rsSetRecord, rsExisting: rsExisting, rsFillFromPubMed: rsFillFromPubMed, rsMustFields: rsMustFields };
 })(typeof window !== "undefined" ? window : this);

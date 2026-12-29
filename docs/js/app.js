@@ -100,7 +100,7 @@
         var clean = {};
         Object.keys(it).forEach(function (k) { if (k.charAt(0) !== "_") clean[k] = it[k]; });
         clean.id = id;
-        clean._added = Date.now();
+        P.stampAdded(clean);
         S.lib.items[id] = clean;
         keys.forEach(function (k) { idx[k] = id; });
         added++; ids.push(id);
@@ -937,7 +937,7 @@
 
   function sortIds(ids) {
     var by = S.sort, items = S.lib.items;
-    var recent = function (a, b) { return (items[b]._added || 0) - (items[a]._added || 0); };
+    var recent = function (a, b) { return P.addedTime(items[b]) - P.addedTime(items[a]); };
     var txt = function (x) { return String(x || "").toLowerCase(); };
     ids.sort(function (a, b) {
       var A = items[a], B = items[b], c = 0;
@@ -1187,7 +1187,7 @@
   }
   function openNew(type) {
     var id = "r" + (S.lib.nextId++);
-    S.lib.items[id] = { id: id, type: type, _added: Date.now() };
+    S.lib.items[id] = P.stampAdded({ id: id, type: type });
     S.newRef = id;
     openEditor(id);
   }
@@ -1250,7 +1250,7 @@
       }
     }
     also = also.concat(learnAll());
-    if (isNew) { S.newRef = null; it._added = Date.now(); toast("Reference added to this document's library."); }
+    if (isNew) { S.newRef = null; P.stampAdded(it); toast("Reference added to this document's library."); }
     closeEditor();                       // saving closes the window
     render(); save(); refreshIfCited([id].concat(also));
     refocus();

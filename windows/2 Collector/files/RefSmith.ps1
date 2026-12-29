@@ -41,6 +41,67 @@ namespace RefSmith {
 }
 '@
 } catch { }
+# The references list (Show / edit references): Windows draws the sort arrow in the sorted column's heading;
+# the headings show a hand cursor and a tip, so it is clear they can be clicked to sort.
+$SortListError = ''
+try {
+  Add-Type -ReferencedAssemblies System.Windows.Forms, System.Drawing -TypeDefinition @'
+namespace RefSmith {
+  // A list whose column headings show the sort arrow (drawn by Windows), a hand cursor and a tip.
+  public class SortList : System.Windows.Forms.ListView {
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    struct HDITEM { public int mask; public int cxy; public System.IntPtr pszText; public System.IntPtr hbm; public int cchTextMax; public int fmt; public System.IntPtr lParam; public int iImage; public int iOrder; public uint type; public System.IntPtr pvFilter; public uint state; }
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern System.IntPtr SendMessage(System.IntPtr h, int msg, System.IntPtr w, System.IntPtr l);
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SendMessage")] static extern System.IntPtr SendItem(System.IntPtr h, int msg, System.IntPtr w, ref HDITEM l);
+    const int LVM_GETHEADER = 0x101F, HDM_GETITEM = 0x120B, HDM_SETITEM = 0x120C, HDI_FORMAT = 4, HDF_SORTUP = 0x400, HDF_SORTDOWN = 0x200;
+    public System.Windows.Forms.Cursor HeaderCursor;
+    public string HeaderTip = "";
+    System.Windows.Forms.ToolTip tip = new System.Windows.Forms.ToolTip();
+    bool tipShown = false;
+    Head head;
+    class Head : System.Windows.Forms.NativeWindow {
+      SortList owner;
+      public Head(SortList o) { owner = o; }
+      protected override void WndProc(ref System.Windows.Forms.Message m) {
+        if (m.Msg == 0x20 && owner.HeaderCursor != null) { System.Windows.Forms.Cursor.Current = owner.HeaderCursor; m.Result = (System.IntPtr)1; return; }
+        if (m.Msg == 0x200) owner.HeaderHover();
+        if (m.Msg == 0x2A3) owner.HideTip();
+        base.WndProc(ref m);
+      }
+    }
+    System.IntPtr HeaderHandle() { return IsHandleCreated ? SendMessage(Handle, LVM_GETHEADER, System.IntPtr.Zero, System.IntPtr.Zero) : System.IntPtr.Zero; }
+    protected override void OnHandleCreated(System.EventArgs e) {
+      base.OnHandleCreated(e);
+      System.IntPtr h = HeaderHandle();
+      if (h != System.IntPtr.Zero) { head = new Head(this); head.AssignHandle(h); }
+    }
+    protected override void OnHandleDestroyed(System.EventArgs e) {
+      if (head != null) { head.ReleaseHandle(); head = null; }
+      base.OnHandleDestroyed(e);
+    }
+    void HeaderHover() {
+      if (tipShown || HeaderTip == "") return;
+      System.Drawing.Point p = PointToClient(System.Windows.Forms.Cursor.Position);
+      tip.Show(HeaderTip, this, p.X + 12, p.Y + 22, 4000); tipShown = true;
+    }
+    public void HideTip() { if (tipShown) { tip.Hide(this); tipShown = false; } }
+    protected override void OnMouseMove(System.Windows.Forms.MouseEventArgs e) { HideTip(); base.OnMouseMove(e); }
+    protected override void OnMouseLeave(System.EventArgs e) { HideTip(); base.OnMouseLeave(e); }
+    // column: the sorted column (-1: none); down: true for Z to A
+    public void SetSortArrow(int column, bool down) {
+      System.IntPtr h = HeaderHandle(); if (h == System.IntPtr.Zero) return;
+      for (int i = 0; i < Columns.Count; i++) {
+        HDITEM it = new HDITEM(); it.mask = HDI_FORMAT;
+        SendItem(h, HDM_GETITEM, (System.IntPtr)i, ref it);
+        it.fmt &= ~(HDF_SORTUP | HDF_SORTDOWN);
+        if (i == column) it.fmt |= (down ? HDF_SORTDOWN : HDF_SORTUP);
+        SendItem(h, HDM_SETITEM, (System.IntPtr)i, ref it);
+      }
+    }
+  }
+}
+'@
+} catch { $SortListError = $_.Exception.Message }
 # Its own app name, so the taskbar shows RefSmith's icon rather than PowerShell's. Must come before any window.
 try { [void][RefSmith.Native]::SetCurrentProcessExplicitAppUserModelID('RefSmith.Collector') } catch { }
 $HandCursor = [System.Windows.Forms.Cursors]::Default
@@ -524,11 +585,22 @@ $IconPath = Join-Path $Here 'refsmith.ico'
 try { $Form.Icon = New-Object System.Drawing.Icon($IconPath, (Sz 32 32)) } catch { }
 $Form.Controls.Add($Reader)
 
-# Buttons drawn like the Word panel's: rounded, semibold, grey shade + gold underline on hover.
-# Kinds: normal, primary (navy, gold text), gold (gold, navy text), danger (pale red).
+# ONE THEME for every RefSmith window (the same in the Word panel): buttons, bar items and tabs are rounded;
+# hover = light grey with a 3 px gold line along the bottom; click = a darker grey; an open tab = pale gold + gold line.
+# Kinds: normal (white, edge), primary (navy, gold text), gold (gold, navy text), danger (pale red),
+#        cmd (a bar item: no edge, the bar's colour at rest), cmdDanger (a red bar item), tab (a bar item that can be open).
 $BtnFont = New-Object System.Drawing.Font('Segoe UI Semibold', 8.6)
+$TabOpenFont = New-Object System.Drawing.Font('Segoe UI', 8.6, [System.Drawing.FontStyle]::Bold)
+$HoverGrey = Rgb 241 241 241; $DownGrey = Rgb 228 228 228; $OpenGold = Rgb 254 243 199; $Red = Rgb 185 28 28
+# Bar icons: Windows' own icon font (Windows 10 and 11); without it the items show their words only.
+$IconFont = New-Object System.Drawing.Font('Segoe MDL2 Assets', 10)
+if ($IconFont.Name -ne 'Segoe MDL2 Assets') { $IconFont = $null }
+$Icons = @{ edit = [char]0xE70F; attach = [char]0xE723; doc = [char]0xE8A5; add = [char]0xE710; page = [char]0xE7C3; delete = [char]0xE74D }
 $BtnColors = @{
-  normal  = @{ bg = [System.Drawing.Color]::White; hover = (Rgb 242 242 242); down = (Rgb 230 236 245); fg = $Ink; line = $Line }
+  normal  = @{ bg = [System.Drawing.Color]::White; hover = $HoverGrey; down = $DownGrey; fg = $Ink; line = $Line }
+  cmd       = @{ bg = $null; hover = $HoverGrey; down = $DownGrey; fg = $Navy; line = $null }
+  cmdDanger = @{ bg = $null; hover = $HoverGrey; down = $DownGrey; fg = $Red; line = $null }
+  tab       = @{ bg = $null; hover = $HoverGrey; down = $DownGrey; fg = $Navy; line = $null }
   primary = @{ bg = $Navy; hover = (Rgb 29 50 87); down = (Rgb 29 50 87); fg = $Gold; line = $Navy }
   gold    = @{ bg = $Gold; hover = (Rgb 236 201 111); down = (Rgb 217 173 69); fg = $Navy; line = $Gold }
   slate   = @{ bg = (Rgb 230 236 245); hover = (Rgb 218 226 238); down = (Rgb 205 215 231); fg = (Rgb 29 50 87); line = (Rgb 230 236 245) }
@@ -542,18 +614,34 @@ $PaintBtn = {
   $st = $s.Tag; $pal = $BtnColors[$st.kind]; $g = $e.Graphics
   $g.Clear($s.Parent.BackColor)
   $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
-  $bg = if (-not $s.Enabled) { $pal.bg } elseif ($st.down) { $pal.down } elseif ($st.hover) { $pal.hover } else { $pal.bg }
+  $flat = ($null -eq $pal.line)                       # a bar item: no edge
+  $rest = if ($null -ne $pal.bg) { $pal.bg } elseif ($st.open) { $OpenGold } else { $s.Parent.BackColor }
+  $bg = if (-not $s.Enabled) { $rest } elseif ($st.down) { $pal.down } elseif ($st.open) { $OpenGold } elseif ($st.hover) { $pal.hover } else { $rest }
   $fg = $pal.fg; $ln = $pal.line
-  if (-not $s.Enabled) { $bg = Blend $bg $s.Parent.BackColor 0.55; $fg = Blend $fg $s.Parent.BackColor 0.55; $ln = Blend $ln $s.Parent.BackColor 0.55 }
+  if (-not $s.Enabled) { $bg = Blend $bg $s.Parent.BackColor 0.55; $fg = Blend $fg $s.Parent.BackColor 0.55; if (-not $flat) { $ln = Blend $ln $s.Parent.BackColor 0.55 } }
   $w = $s.Width; $h = $s.Height
   $path = Get-RoundPath $w $h (6 * $Scale) ($Px / 2.0)
   $br = New-Object System.Drawing.SolidBrush($bg); $g.FillPath($br, $path); $br.Dispose()
-  if ($s.Enabled -and $st.hover -and ($st.kind -eq 'normal' -or $st.kind -eq 'danger')) {
+  if ($s.Enabled -and ($st.open -or ($st.hover -and -not $st.down)) -and $st.kind -ne 'primary' -and $st.kind -ne 'gold') {
     $g.SetClip($path); $gb = New-Object System.Drawing.SolidBrush($Gold)
-    $g.FillRectangle($gb, 0, $h - 2 * $Px, $w, 2 * $Px); $gb.Dispose(); $g.ResetClip()
+    $g.FillRectangle($gb, 0, $h - 3 * $Px, $w, 3 * $Px); $gb.Dispose(); $g.ResetClip()
   }
-  $edge = if ($s.Focused -and $s.Enabled -and $st.kind -eq 'normal') { $Gold } else { $ln }
-  $pen = New-Object System.Drawing.Pen($edge, [single]$Px); $g.DrawPath($pen, $path); $pen.Dispose(); $path.Dispose()
+  if (-not $flat) {
+    $edge = if ($s.Focused -and $s.Enabled -and $st.kind -eq 'normal') { $Gold } else { $ln }
+    $pen = New-Object System.Drawing.Pen($edge, [single]$Px); $g.DrawPath($pen, $path); $pen.Dispose()
+  }
+  $path.Dispose()
+  if ($st.icon) {
+    # a bar item: its icon, then its words, from the left
+    $font = if ($st.open) { $TabOpenFont } else { $BtnFont }; $x = [int](10 * $Scale)
+    if ($IconFont) {
+      $ir = New-Object System.Drawing.Rectangle($x, 0, [int](18 * $Scale), $h)
+      [System.Windows.Forms.TextRenderer]::DrawText($g, [string]$st.icon, $IconFont, $ir, $fg, [System.Windows.Forms.TextFormatFlags]'HorizontalCenter, VerticalCenter, SingleLine, NoPadding')
+      $x += [int](24 * $Scale)
+    }
+    [System.Windows.Forms.TextRenderer]::DrawText($g, $s.Text, $font, (New-Object System.Drawing.Rectangle($x, 0, ($w - $x), $h)), $fg, [System.Windows.Forms.TextFormatFlags]'Left, VerticalCenter, EndEllipsis, SingleLine')
+    return
+  }
   if ($st.sub) {
     # a tile: its name, and under it what it takes ("type or paste")
     $half = [int]($h / 2); $mut = if ($s.Enabled) { $Muted } else { Blend $Muted $s.Parent.BackColor 0.55 }
@@ -591,6 +679,59 @@ function New-Btn([string]$text, $pt, [int]$w, [string]$kind) {
   $b.Add_EnabledChanged({ $this.Invalidate() })
   $b.Add_GotFocus({ $this.Invalidate() }); $b.Add_LostFocus({ $this.Invalidate() })
   return $b
+}
+# A bar item (command or tab): icon (a key of $Icons) and words; as wide as its words.
+function New-BarItem([string]$text, [string]$icon, [string]$kind = 'cmd') {
+  $b = New-Btn $text (Pt 0 0) 60 $kind
+  $b.Tag.icon = $(if ($icon) { [string]$Icons[$icon] } else { ' ' }); $b.Tag.open = $false
+  $font = if ($kind -eq 'tab') { $TabOpenFont } else { $BtnFont }
+  $w = [System.Windows.Forms.TextRenderer]::MeasureText($text, $font).Width + [int](22 * $Scale) + $(if ($IconFont -and $icon) { [int](24 * $Scale) } else { 0 })
+  $b.Size = New-Object System.Drawing.Size($w, [int](30 * $Scale))
+  return $b
+}
+# A white bar across a window (commands, or tabs), with a line under it. Items go in with Add-BarItem.
+function New-Bar($parent, [int]$y) {
+  $p = New-Object System.Windows.Forms.Panel
+  $p.Location = (Pt 0 $y); $p.Size = New-Object System.Drawing.Size($parent.ClientSize.Width, [int](38 * $Scale))
+  $p.BackColor = [System.Drawing.Color]::White; $p.Anchor = 'Top, Left, Right'
+  $p.Tag = @{ x = [int](8 * $Scale); rx = $p.Width - [int](8 * $Scale) }
+  $p.Add_Paint({ param($s, $e) $pen = New-Object System.Drawing.Pen($Line, [single]$Px); $e.Graphics.DrawLine($pen, 0, $s.Height - $Px, $s.Width, $s.Height - $Px); $pen.Dispose() })
+  $parent.Controls.Add($p)
+  return $p
+}
+function Add-BarItem($bar, $item, [switch]$Right) {
+  $y = [int](4 * $Scale)
+  if ($Right) { $bar.Tag.rx -= $item.Width; $item.Location = New-Object System.Drawing.Point($bar.Tag.rx, $y); $item.Anchor = 'Top, Right'; $bar.Tag.rx -= [int](4 * $Scale) }
+  else { $item.Location = New-Object System.Drawing.Point($bar.Tag.x, $y); $bar.Tag.x += $item.Width + [int](4 * $Scale) }
+  $bar.Controls.Add($item)
+}
+# The navy band at the top of a window, with the gold line under it: title, a lighter note after it, a note on the right.
+# -> @{ height (in 100% units); note; right } (labels, to change their text)
+function New-HeadBand($parent, [string]$title, [string]$note, [string]$right) {
+  $p = New-Object System.Windows.Forms.Panel
+  $p.Location = (Pt 0 0); $p.Size = New-Object System.Drawing.Size($parent.ClientSize.Width, [int](40 * $Scale)); $p.Anchor = 'Top, Left, Right'
+  $p.Add_Paint({ param($s, $e)
+    if ($s.Width -lt 2 -or $s.Height -lt 2) { return }
+    $gb = New-Object System.Drawing.Drawing2D.LinearGradientBrush($s.ClientRectangle, $Navy, $Navy2, [single]45, $true)
+    $e.Graphics.FillRectangle($gb, $s.ClientRectangle); $gb.Dispose()
+  })
+  $p.Add_Resize({ $this.Invalidate() })
+  $t = New-Label $title (Pt 12 10) $null
+  $t.Font = New-Object System.Drawing.Font('Segoe UI', 10.5, [System.Drawing.FontStyle]::Bold); $t.ForeColor = [System.Drawing.Color]::White; $t.BackColor = [System.Drawing.Color]::Transparent
+  $p.Controls.Add($t)
+  $tw = [System.Windows.Forms.TextRenderer]::MeasureText($title, $t.Font).Width
+  $n = New-Label $note (New-Object System.Drawing.Point(($t.Left + $tw + [int](2 * $Scale)), [int](13 * $Scale))) $null
+  $n.ForeColor = Rgb 219 234 254; $n.BackColor = [System.Drawing.Color]::Transparent
+  $p.Controls.Add($n)
+  $r = New-Label $right (Pt 0 13) (Sz 300 18)
+  $r.Location = New-Object System.Drawing.Point(($p.Width - $r.Width - [int](12 * $Scale)), [int](12 * $Scale))
+  $r.TextAlign = 'TopRight'; $r.Anchor = 'Top, Right'; $r.ForeColor = Rgb 219 234 254; $r.BackColor = [System.Drawing.Color]::Transparent
+  $p.Controls.Add($r)
+  $parent.Controls.Add($p)
+  $gl = New-Object System.Windows.Forms.Panel
+  $gl.Location = (Pt 0 40); $gl.Size = New-Object System.Drawing.Size($parent.ClientSize.Width, [int](2 * $Scale)); $gl.BackColor = $Gold; $gl.Anchor = 'Top, Left, Right'
+  $parent.Controls.Add($gl)
+  return @{ height = 42; note = $n; right = $r }
 }
 function Get-RoundPath([double]$w, [double]$h, [double]$r, [double]$inset) {
   $p = New-Object System.Drawing.Drawing2D.GraphicsPath; $d = [single](2 * $r)
@@ -975,46 +1116,105 @@ function Show-LibraryList {
   $path = $recent[0]
   $d = New-Object System.Windows.Forms.Form
   $d.Text = 'RefSmith - ' + (Get-LibraryName $path); $d.Font = $Font; $d.AutoScaleMode = 'None'
-  $d.StartPosition = 'CenterParent'; $d.ClientSize = (Sz 760 480); $d.MinimumSize = (Sz 560 320)
+  $d.StartPosition = 'CenterParent'; $d.ClientSize = (Sz 920 540); $d.MinimumSize = (Sz 700 380)
   $d.ShowInTaskbar = $false; $d.MinimizeBox = $false; $d.BackColor = $Page
   if ($Form.Icon) { $d.Icon = $Form.Icon }
 
-  $d.Controls.Add((New-Label 'Search:' (Pt 12 16) $null))
-  $q = New-Object System.Windows.Forms.TextBox
-  $q.Location = (Pt 64 12); $q.Size = (Sz 360 24); $q.Anchor = 'Top, Left, Right'
-  $d.Controls.Add($q)
-  $cnt = New-Label '' (Pt 436 16) (Sz 312 18)
-  $cnt.ForeColor = $Muted; $cnt.Anchor = 'Top, Right'; $cnt.TextAlign = 'TopRight'
-  $d.Controls.Add($cnt)
+  # navy band, then the commands, then the search, then the list with the Preview on its right
+  $band = New-HeadBand $d (Get-LibraryName $path) ([string][char]0x00B7 + ' references') ''
+  $cnt = $band.right
+  $bar = New-Bar $d $band.height
+  $edit = New-BarItem 'Edit' 'edit'; Add-BarItem $bar $edit
+  $attach = New-BarItem 'Attach PDF' 'attach'; Add-BarItem $bar $attach
+  $openPdf = New-BarItem 'Open PDF' 'doc'; Add-BarItem $bar $openPdf
+  $attachRec = New-BarItem 'Attach citation file' 'add'; Add-BarItem $bar $attachRec
+  $openRec = New-BarItem 'Open citation file' 'page'; Add-BarItem $bar $openRec
+  $del = New-BarItem 'Delete' 'delete' 'cmdDanger'; Add-BarItem $bar $del -Right
+  foreach ($b in $del, $edit, $attach, $openPdf, $attachRec, $openRec) { $b.Enabled = $false }
 
-  $lv = New-Object System.Windows.Forms.ListView
-  $lv.View = 'Details'; $lv.FullRowSelect = $true; $lv.MultiSelect = $true; $lv.HideSelection = $false
-  $lv.Location = (Pt 12 44); $lv.Size = (Sz 736 376); $lv.Anchor = 'Top, Bottom, Left, Right'
+  $top = $band.height + 38 + 10
+  $d.Controls.Add((New-Label 'Search:' (Pt 12 ($top + 4)) $null))
+  $q = New-Object System.Windows.Forms.TextBox
+  $q.Location = (Pt 64 $top); $q.Size = (Sz 420 24)
+  $d.Controls.Add($q)
+
+  $sp = New-Object System.Windows.Forms.SplitContainer
+  $sp.Location = (Pt 12 ($top + 32)); $sp.Size = (Sz 896 (540 - $top - 32 - 50)); $sp.Anchor = 'Top, Bottom, Left, Right'
+  $sp.FixedPanel = 'Panel2'; $sp.SplitterWidth = [int](6 * $Scale); $sp.BackColor = $Page
+  $d.Controls.Add($sp)
+  $sp.Panel2MinSize = [int](200 * $Scale); $sp.SplitterDistance = $sp.Width - [int](280 * $Scale)
+
+  if ($SortListError) { Add-Log ('Column sort arrows are not available: ' + $SortListError) }
+  $lv = if ($SortListError) { New-Object System.Windows.Forms.ListView } else { New-Object RefSmith.SortList }
+  if (-not $SortListError) { $lv.HeaderCursor = $HandCursor; $lv.HeaderTip = 'Click to sort; click again to reverse' }
+  $lv.View = 'Details'; $lv.FullRowSelect = $true; $lv.MultiSelect = $true; $lv.HideSelection = $false; $lv.Dock = 'Fill'
   [void]$lv.Columns.Add('Year', [int](52 * $Scale))
-  [void]$lv.Columns.Add('First author', [int](130 * $Scale))
-  [void]$lv.Columns.Add('Title', [int](290 * $Scale))
-  [void]$lv.Columns.Add('Journal', [int](130 * $Scale))
+  [void]$lv.Columns.Add('First author', [int](120 * $Scale))
+  [void]$lv.Columns.Add('Title', [int](250 * $Scale))
+  [void]$lv.Columns.Add('Journal', [int](110 * $Scale))
   [void]$lv.Columns.Add('PDF', [int](44 * $Scale))
   [void]$lv.Columns.Add('Cite', [int](40 * $Scale))
-  [void]$lv.Columns.Add('Topics', [int](96 * $Scale))
-  $d.Controls.Add($lv)
+  [void]$lv.Columns.Add('Topics', [int](90 * $Scale))
+  [void]$lv.Columns.Add('Added', [int](80 * $Scale))
+  $sp.Panel1.Controls.Add($lv)
 
-  # Delete on the left, Close on the right; the rest together in the middle (anchored to the bottom only, so they
-  # stay centred when the window is resized). Two lines each, so they fit.
-  $mk = { param($text, [int]$x, [int]$w, $kind, $anchor) $b = New-Btn $text (Pt $x 430) $w $kind; $b.Height = [int](40 * $Scale); $b.Anchor = $anchor; $d.Controls.Add($b); $b }
-  $del = & $mk "Delete`nselected" 12 84 'danger' 'Bottom, Left'; $del.Enabled = $false
-  $edit = & $mk "Edit`nselected" 159 76 'normal' 'Bottom'
-  $attach = & $mk "Attach`nPDF" 241 76 'normal' 'Bottom'
-  $openPdf = & $mk "Open`nPDF" 323 76 'normal' 'Bottom'
-  $attachRec = & $mk "Attach`ncitation file" 405 92 'normal' 'Bottom'
-  $openRec = & $mk "Open`ncitation file" 503 92 'normal' 'Bottom'
-  foreach ($b in $edit, $attach, $openPdf, $attachRec, $openRec) { $b.Enabled = $false }
-  $close = & $mk 'Close' 664 84 'normal' 'Bottom, Right'; $close.DialogResult = 'Cancel'; $d.CancelButton = $close
+  # the Preview: the clicked reference, laid out by rsPreview (refsmith-core.js), the same for every type
+  $pv = New-Object System.Windows.Forms.Panel
+  $pv.Dock = 'Fill'; $pv.BackColor = [System.Drawing.Color]::White; $pv.Padding = New-Object System.Windows.Forms.Padding([int](10 * $Scale))
+  $pv.Add_Paint({ param($s, $e) $pen = New-Object System.Drawing.Pen($Line, [single]$Px); $e.Graphics.DrawRectangle($pen, 0, 0, $s.Width - $Px, $s.Height - $Px); $pen.Dispose() })
+  $sp.Panel2.Controls.Add($pv)
+  $files = New-Object System.Windows.Forms.FlowLayoutPanel
+  $files.Dock = 'Bottom'; $files.FlowDirection = 'TopDown'; $files.WrapContents = $false; $files.AutoSize = $true; $files.BackColor = [System.Drawing.Color]::White
+  $filesHead = New-Label 'FILES' (Pt 0 0) $null; $filesHead.Font = New-Object System.Drawing.Font('Segoe UI Semibold', 7.5); $filesHead.ForeColor = $Muted
+  $lnkPdf = New-Object System.Windows.Forms.LinkLabel; $lnkPdf.Text = 'Open PDF'; $lnkPdf.AutoSize = $true
+  $lnkRec = New-Object System.Windows.Forms.LinkLabel; $lnkRec.Text = 'Open citation file'; $lnkRec.AutoSize = $true
+  foreach ($c in $filesHead, $lnkPdf, $lnkRec) { $c.Visible = $false; $files.Controls.Add($c) }
+  $pv.Controls.Add($files)
+  $rt = New-Object System.Windows.Forms.RichTextBox
+  $rt.Dock = 'Fill'; $rt.ReadOnly = $true; $rt.BorderStyle = 'None'; $rt.BackColor = [System.Drawing.Color]::White
+  $rt.DetectUrls = $true; $rt.ScrollBars = 'Vertical'; $rt.TabStop = $false; $rt.Cursor = [System.Windows.Forms.Cursors]::Arrow
+  $pv.Controls.Add($rt); $rt.BringToFront()              # the text fills what the files leave
+  $rt.Add_LinkClicked({ param($s, $e) try { Start-Process -FilePath ([string]$e.LinkText) } catch { } })
+  $pvHead = New-Object System.Drawing.Font('Segoe UI Semibold', 7.5)
+  $pvTitle = New-Object System.Drawing.Font('Segoe UI', 9.4, [System.Drawing.FontStyle]::Bold)
+  $pvItalic = New-Object System.Drawing.Font('Segoe UI', 9.4, [System.Drawing.FontStyle]::Italic)
+  $put = { param([string]$text, $font, $color)
+    $at = $rt.TextLength; $rt.AppendText($text); $rt.Select($at, $text.Length); $rt.SelectionFont = $font; $rt.SelectionColor = $color; $rt.Select($rt.TextLength, 0)
+  }
+  $preview = {
+    $rt.Clear(); foreach ($c in $filesHead, $lnkPdf, $lnkRec) { $c.Visible = $false }
+    $n = $lv.SelectedItems.Count
+    & $put "PREVIEW`n" $pvHead $Muted
+    if ($n -ne 1) { & $put $(if ($n) { "$n references selected" } else { 'Click a reference to see it here.' }) $Font $Muted; return }
+    $p = ConvertFrom-Json (Invoke-Reader 'rsPreview' @([string]$Script:ListText, [string]$lv.SelectedItems[0].Tag))
+    if ($p.error) { & $put ('Could not show it: ' + [string]$p.error) $Font $Muted; return }
+    & $put ([string]$p.title + "`n`n") $pvTitle $Ink
+    if ($p.who) { & $put ([string]$p.who + "`n`n") $Font $Ink }
+    if ($p.container -or $p.rest) {
+      if ($p.container) { & $put ([string]$p.container) $pvItalic $Ink; if ($p.rest) { & $put ' ' $Font $Ink } }
+      & $put ([string]$p.rest + "`n`n") $Font $Ink
+    }
+    $links = @($p.links | Where-Object { $_ })
+    foreach ($l in $links) {
+      & $put ([string]$l.label + "`n") $Font $Ink
+      if ($l.url -and [string]$l.url -ne [string]$l.label) { & $put ([string]$l.url + "`n") $Font $Ink }
+    }
+    if ($links.Count) { & $put "`n" $Font $Ink }
+    $tops = @($p.topics | Where-Object { $_ })
+    if ($tops.Count) { & $put "TOPICS`n" $pvHead $Muted; & $put (($tops -join ', ') + "`n") $Font $Ink }
+    $lnkPdf.Visible = [bool]$p.pdf; $lnkRec.Visible = [bool]$p.rec; $filesHead.Visible = ($p.pdf -or $p.rec)
+    $rt.Select(0, 0)
+  }
 
-  $Script:ListRows = @(); $Script:ListSortBy = -1
+  $close = New-Btn 'Close' (Pt 824 (540 - 40)) 84 'normal'; $close.Anchor = 'Bottom, Right'
+  $close.DialogResult = 'Cancel'; $d.CancelButton = $close; $d.Controls.Add($close)
+
+  # sorting: click a heading to sort by it, click it again to reverse; opens newest added first
+  $Script:ListRows = @(); $Script:ListText = ''; $Script:ListSortBy = 7; $Script:ListSortDesc = $true
+  $sortKeys = @('year', 'author', 'title', 'journal', 'pdf', 'rec', 'folders', 'added')
   $load = {
-    $Script:ListRows = @()
-    try { $rows = ConvertFrom-Json (Invoke-Reader 'rsList' @((Read-TextFile $path))); if ($rows) { $Script:ListRows = @($rows) } } catch { }   # not piped: piping keeps the whole list as one item
+    $Script:ListRows = @(); $Script:ListText = [string](Read-TextFile $path)
+    try { $rows = ConvertFrom-Json (Invoke-Reader 'rsList' @($Script:ListText)); if ($rows) { $Script:ListRows = @($rows) } } catch { }   # not piped: piping keeps the whole list as one item
   }
   $show = {
     $needle = $q.Text.Trim().ToLower()
@@ -1022,8 +1222,10 @@ function Show-LibraryList {
     $shown = 0
     $rows = $Script:ListRows
     if ($Script:ListSortBy -ge 0) {
-      $key = @('year', 'author', 'title', 'journal', 'pdf', 'rec', 'folders')[$Script:ListSortBy]
-      $rows = @($rows | Sort-Object -Property @{ Expression = { $v = [string]$_.$key; if ($v) { 0 } else { 1 } } }, @{ Expression = { [string]$_.$key } })   # empty ones last
+      $key = $sortKeys[$Script:ListSortBy]
+      $full = @($rows | Where-Object { [string]$_.$key })            # empty ones last, either way
+      $empty = @($rows | Where-Object { -not [string]$_.$key })
+      $rows = @($full | Sort-Object -Property @{ Expression = { [string]$_.$key } } -Descending:$Script:ListSortDesc) + $empty
     }
     foreach ($r in $rows) {
       if ($needle -and -not (($r.title + ' ' + $r.author + ' ' + $r.journal + ' ' + $r.year + ' ' + $r.folders).ToLower().Contains($needle))) { continue }
@@ -1032,24 +1234,30 @@ function Show-LibraryList {
       [void]$it.SubItems.Add($(if ($r.pdf) { 'PDF' } elseif ([int]$r.supp) { [string][char]0x2014 } else { '' }) + $(if ([int]$r.supp) { ' +' + $r.supp } else { '' }))
       [void]$it.SubItems.Add($(if ($r.rec) { 'cite' } else { '' }))
       [void]$it.SubItems.Add([string]$r.folders)
+      $ad = [string]$r.added; [void]$it.SubItems.Add($(if ($ad.Length -ge 10) { $ad.Substring(0, 10) } else { $ad }))
       $it.Tag = [string]$r.id; $it.ToolTipText = (@([string]$r.pdf, [string]$r.rec) | Where-Object { $_ }) -join '   '
       [void]$lv.Items.Add($it); $shown++
     }
     $lv.EndUpdate()
+    if (-not $SortListError) { $lv.SetSortArrow($Script:ListSortBy, $Script:ListSortDesc) }
     $total = $Script:ListRows.Count
     $cnt.Text = if ($needle) { "$shown of $total shown" } else { "$total reference" + $(if ($total -eq 1) { '' } else { 's' }) }
     foreach ($b in $del, $edit, $attach, $openPdf, $attachRec, $openRec) { $b.Enabled = $false }
+    & $preview
   }
   & $load; & $show
   $q.Add_TextChanged({ & $show })
-  $lv.Add_ColumnClick({ param($sender, $e) $Script:ListSortBy = $(if ($Script:ListSortBy -eq $e.Column) { -1 } else { $e.Column }); & $show })
+  $lv.Add_ColumnClick({ param($sender, $e)
+    if ($Script:ListSortBy -eq $e.Column) { $Script:ListSortDesc = -not $Script:ListSortDesc } else { $Script:ListSortBy = $e.Column; $Script:ListSortDesc = $false }
+    & $show
+  })
   $lv.Add_SelectedIndexChanged({
     $n = $lv.SelectedItems.Count
     $del.Enabled = $n -gt 0
-    $del.Text = if ($n -gt 1) { "Delete $n`nselected" } else { "Delete`nselected" }
     $attach.Enabled = $n -eq 1; $edit.Enabled = $n -eq 1; $attachRec.Enabled = $n -eq 1
     $openPdf.Enabled = $n -eq 1 -and $lv.SelectedItems[0].SubItems[4].Text
     $openRec.Enabled = $n -eq 1 -and $lv.SelectedItems[0].SubItems[5].Text
+    & $preview
   })
   $pdfOf = { param($id) $row = @($Script:ListRows | Where-Object { $_.id -eq $id })[0]; if ($row -and $row.pdf) { Join-Path (Split-Path -Parent $path) ([string]$row.pdf -replace '/', '\') } else { $null } }
   $doOpen = {
@@ -1061,14 +1269,16 @@ function Show-LibraryList {
   }
   $openPdf.Add_Click($doOpen)
   # the reference's citation file: opened with the program Windows uses for it, else with Notepad
-  $openRec.Add_Click({
+  $doOpenRec = {
     if ($lv.SelectedItems.Count -ne 1) { return }
     $row = @($Script:ListRows | Where-Object { $_.id -eq [string]$lv.SelectedItems[0].Tag })[0]
     if (-not $row -or -not $row.rec) { return }
     $file = Join-Path (Split-Path -Parent $path) ([string]$row.rec -replace '/', '\')
     if (-not (Test-Path -LiteralPath $file)) { [void][System.Windows.Forms.MessageBox]::Show($d, "The citation file is not where the library expects it:`r`n$file`r`n`r`nIf the library was moved, move its $RecordsFolderName folder with it.", $AppName); return }
     try { Start-Process -FilePath $file } catch { Start-Process notepad.exe -ArgumentList ('"' + $file + '"') }
-  })
+  }
+  $openRec.Add_Click($doOpenRec)
+  $lnkPdf.Add_LinkClicked($doOpen); $lnkRec.Add_LinkClicked($doOpenRec)
   # a citation file for the reference, chosen by hand: kept in CitationFiles under the reference's name, and recorded
   $attachRec.Add_Click({
     if ($lv.SelectedItems.Count -ne 1) { return }
@@ -1135,7 +1345,7 @@ function Show-LibraryList {
   }
   $del.Add_Click($doDelete)
   $lv.Add_KeyDown({ param($s, $e) if ($e.KeyCode -eq 'Delete') { & $doDelete } })
-  $d.Add_Shown({ $q.Focus() })
+  $d.Add_Shown({ $q.Focus(); if (-not $SortListError) { $lv.SetSortArrow($Script:ListSortBy, $Script:ListSortDesc) } })
   [void]$d.ShowDialog($Form)
   $d.Dispose()
   Fill-LibraryBox
