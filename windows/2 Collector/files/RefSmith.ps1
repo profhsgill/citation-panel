@@ -1265,7 +1265,7 @@ function Submit-References($items, [string]$lib, [string]$source, [bool]$accept 
     $out.ids = @($r.ids); $out.added = [int]$r.added; $out.already = [int]$r.already
   }
   if ($wait.Count) {
-    Update-ToCheck $lib $wait @()
+    [void](Update-ToCheck $lib $wait @())
     foreach ($f in $wait) { Add-Log ('Needs verification (missing ' + (Get-Missing $f) + '): ' + $f.label) }
     $out.waiting = $wait.Count
   }
@@ -1787,6 +1787,7 @@ function Update-ToCheck([string]$lib, $later, $finished) {
   $off = @{}; $offFile = @{}
   foreach ($f in $finished + $later) { if ($f.hash) { $off[$f.hash] = $true }; if ($f.waiting) { $offFile[[string]$f.waiting] = $true } }
   $entries = @(Get-ToCheck $lib | Where-Object { -not $off.ContainsKey([string]$_.hash) -and -not $offFile.ContainsKey([string]$_.file) })
+  $kept = 0
   foreach ($f in $later) {
     $file = [string]$f.waiting
     if (-not $file -and -not $f.path) { $file = [string]$f.hash }   # no PDF: the entry is its reference alone ("ref:...")
@@ -1796,6 +1797,7 @@ function Update-ToCheck([string]$lib, $later, $finished) {
         $file = $PapersFolderName + '/' + $ToCheckFolderName + '/' + (Split-Path -Leaf $target)
       } catch { Add-Log ('Could not keep ' + $f.name + ' to check later: ' + $_.Exception.Message); continue }
     }
+    if (-not $f.waiting) { $kept++ }
     $entries += [pscustomobject]@{ file = $file; name = $f.name; hash = $f.hash; action = $f.action; id = $f.id; itemJson = $f.itemJson; label = $f.label
       note = $f.note; cluesJson = $f.cluesJson; folders = @($f.folders); saved = (Get-Date).ToString('yyyy-MM-dd HH:mm')
       supp = [bool]$f.supp; paperPdf = $(if ($null -ne $f.paperPdf) { [bool]$f.paperPdf } else { $true })
@@ -1809,6 +1811,7 @@ function Update-ToCheck([string]$lib, $later, $finished) {
     $copy = Join-Path (Split-Path -Parent $lib) (([string]$f.waiting) -replace '/', [IO.Path]::DirectorySeparatorChar)
     if (Test-Path -LiteralPath $copy) { try { Remove-Item -LiteralPath $copy -Force } catch { } }
   }
+  return $kept   # new entries really kept (one that could not be copied is not counted)
 }
 
 # ---- the review window
@@ -2694,7 +2697,7 @@ function Show-Waiting {
   $found = @(Get-ToCheck $lib | ForEach-Object { ConvertFrom-ToCheckEntry $_ $lib })
   if (-not $found.Count) { Update-Waiting; return }
   $gone = @($found | Where-Object { $_.action -eq 'gone' })
-  if ($gone.Count) { Update-ToCheck $lib @() $gone; foreach ($f in $gone) { Add-Log ('Taken off the list to check (' + $f.note + '): ' + $f.name) }; $found = @($found | Where-Object { $_.action -ne 'gone' }) }
+  if ($gone.Count) { [void](Update-ToCheck $lib @() $gone); foreach ($f in $gone) { Add-Log ('Taken off the list to check (' + $f.note + '): ' + $f.name) }; $found = @($found | Where-Object { $_.action -ne 'gone' }) }
   if (-not $found.Count) { Update-Waiting; return }
   $wasBusy = $Script:Busy; $Script:Busy = $true
   try {
@@ -2767,8 +2770,8 @@ function Finish-Pdfs($found, [string]$mode, [string]$lib) {
   # a PDF already kept, found again in a folder: its reference gets that folder's name
   foreach ($f in @($found | Where-Object { $_.action -eq 'dupe' -and $_.id -and @($_.folders).Count })) { try { Add-FoldersToReference $lib $f.id $f.folders } catch { } }
   foreach ($f in @($done | Where-Object { $_.action -eq 'remove' })) { Add-Log ('Taken off the list to check (not a paper): ' + $f.name) }
-  $newLater = @($later | Where-Object { -not $_.waiting }).Count
-  if ($later.Count -or $done.Count) { Update-ToCheck $lib $later $done }
+  $newLater = 0
+  if ($later.Count -or $done.Count) { $newLater = [int](Update-ToCheck $lib $later $done) }
   if ($newLater) { Add-Log ((Get-Plural $newLater 'item') + ' kept in Need verification') }
   Fill-LibraryBox
   if (-not $added -and $mode -eq 'watch' -and $newLater) { Show-CheckNotice $newLater }
@@ -2835,7 +2838,7 @@ $DropTimer.Interval = 60
 $DropTimer.Add_Tick({
   $DropTimer.Stop()
   $dropped = @($Script:Dropped)
-  $list = @(Get-PdfPaths $dropped)
+  $list = Get-PdfPaths $dropped   # (already a list: wrapping it again in @() would make it one item holding every path)
   # citation files: the files dropped themselves (not searched for inside folders)
   $cites = @($dropped | Where-Object { (Test-Path -LiteralPath $_ -PathType Leaf) -and [IO.Path]::GetExtension($_) -ine '.pdf' })
   if (-not $list.Count -and -not $cites.Count) { [void][System.Windows.Forms.MessageBox]::Show($Form, 'There are no PDFs or citation files in what was dropped.', $AppName); return }
