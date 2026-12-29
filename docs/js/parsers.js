@@ -109,7 +109,7 @@
     var fullWords = {};
     clean(full).toLowerCase().split(/[\s:,&\-\/()]+/).forEach(function (w) { if (w) fullWords[w] = true; });
     return abbr.split(" ").map(function (w) {
-      if (!w || /\.$/.test(w) || fullWords[w.toLowerCase()]) return w;
+      if (!w || /\.$/.test(w) || fullWords[w.toLowerCase()] || !/[a-z]/i.test(w)) return w;   // no dot after "&", "+", numbers
       return w + ".";
     }).join(" ");
   }
@@ -529,11 +529,23 @@
     "book-chapter": "chapter", "book-section": "chapter", "book-part": "chapter", "reference-entry": "chapter",
     "proceedings-article": "paper-conference", "report": "report", "dissertation": "thesis"
   };
+  // Crossref keeps some text with web marks (<i>, <b>, <sup>) and codes ("&amp;" for "&"): taken out here
+  var CR_NAMED = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", ndash: "\u2013", mdash: "\u2014" };
+  function crText(s) {
+    if (s === undefined || s === null) return s;
+    s = String(s).replace(/<[^>]*>/g, "");
+    for (var n = 0; n < 2; n++) {   // twice: "&amp;amp;" happens
+      s = s.replace(/&#(\d+);/g, function (m, d) { return String.fromCharCode(+d); })
+           .replace(/&#x([0-9a-f]+);/gi, function (m, h) { return String.fromCharCode(parseInt(h, 16)); })
+           .replace(/&([a-z]+);/gi, function (m, w) { var c = CR_NAMED[w.toLowerCase()]; return c === undefined ? m : c; });
+    }
+    return s.replace(/\s+/g, " ").replace(/^\s+|\s+$/g, "");
+  }
   function crossrefPeople(list) {
     var out = [];
     (list || []).forEach(function (a) {
-      if (a && a.family) out.push(a.given ? { family: a.family, given: a.given } : { family: a.family });
-      else if (a && a.name) out.push({ literal: a.name });
+      if (a && a.family) out.push(a.given ? { family: crText(a.family), given: crText(a.given) } : { family: crText(a.family) });
+      else if (a && a.name) out.push({ literal: crText(a.name) });
     });
     return out;
   }
@@ -542,19 +554,19 @@
     var it = newItem(type);
     it.author = crossrefPeople(msg.author);
     var eds = crossrefPeople(msg.editor); if (eds.length) it.editor = eds;
-    set(it, "title", (msg.title || [])[0]);
-    var ct = (msg["container-title"] || []).filter(function (x) { return clean(x); });
+    set(it, "title", crText((msg.title || [])[0]));
+    var ct = (msg["container-title"] || []).map(crText).filter(function (x) { return clean(x); });
     if (type === "book") {
       set(it, "collection-title", ct[0]);                  // a book's container is its series
     } else if (type === "chapter") {
       set(it, "container-title", ct[ct.length - 1]);       // [series, book title]: the book is the last
       if (ct.length > 1) set(it, "collection-title", ct[0]);
     } else if (type === "paper-conference") {
-      set(it, "container-title", ct[0] || (msg.event && msg.event.name));
+      set(it, "container-title", ct[0] || (msg.event && crText(msg.event.name)));
     } else if (type !== "thesis" && type !== "report") {
       set(it, "container-title", ct[0]);
     }
-    if (type === "article-journal") set(it, "container-title-short", (msg["short-container-title"] || [])[0]);
+    if (type === "article-journal") set(it, "container-title-short", crText((msg["short-container-title"] || [])[0]));
     var ji = msg["journal-issue"] || {};
     // the first date that has a year (a thesis's year is when it was approved)
     [msg["published-print"], ji["published-print"], ji["published-online"], msg.issued, msg.approved].some(function (d) {
@@ -567,12 +579,12 @@
     set(it, "DOI", msg.DOI);
     var inst = (msg.institution || [])[0] || {};
     if (type === "thesis") {
-      set(it, "publisher", inst.name || msg.publisher);    // the university
+      set(it, "publisher", crText(inst.name || msg.publisher));    // the university
       set(it, "publisher-place", (inst.place || [])[0]);
-      var deg = clean((msg.degree || [])[0]);
+      var deg = clean(crText((msg.degree || [])[0]));
       if (deg) set(it, "genre", /thesis|dissertation/i.test(deg) ? deg : deg + " Thesis");
     } else {
-      set(it, "publisher", msg.publisher);
+      set(it, "publisher", crText(msg.publisher));
     }
     set(it, "publisher-place", msg["publisher-location"]);
     if (type === "paper-conference" && msg.event) set(it, "publisher-place", msg.event.location);

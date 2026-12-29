@@ -43,6 +43,11 @@ Styles included: ACS, RSC, APA 7th, Chicago author-date, IEEE, MLA 9th, Vancouve
   "ref:...") and the review opens. Must fields per type: refsmith-core.js `MUSTS`.
 - The gate's verdict (`Set-Verdict`: status ok / attention / skip, and the missing fields) is set once and kept with each
   item (also in the To check list); windows only read it; a changed item goes through `Invoke-Gate` again.
+- Citation files: cut into one record per reference (`rsSplitRecords`, text copied as it is); each record travels with its
+  reference (`_recordText`) and is written to CitationFiles by `Add-ToLibrary` when the reference goes in, recorded as
+  `cpRecord`; a reference that already has one keeps it. A file that cannot be cut cleanly is kept whole.
+  Kept files are named from the first author, or the first editor when there are no authors (refsmith-core.js `nameWho`).
+- Crossref text is cleaned of web marks and codes (`crText` in parsers.js); abbreviation dots are not added after "&".
 - Each place has its own choice (settings `dlCiteMode`, `dlPdfMode`, `addMode`: auto = Add without asking, review = Review
   before adding); one reference under Review before adding opens `Show-HandForm -ReviewItemJson` (with a Library choice).
 - Topics are kept in each reference's `cpFolders` field (name kept so libraries and documents keep working).

@@ -211,6 +211,23 @@ function Copy-NextToLibrary([string]$file, [string]$libraryPath, [string]$folder
   return $target
 }
 
+# A kept file's name from its reference: "Meyer 2001 - Targeting a genetically engineered" (first author, or for a
+# book with editors only its first editor; then the year and the title up to its first : . or ?)
+function Get-NameBase($info) {
+  $who = (@($info.author, $info.year) | Where-Object { $_ }) -join ' '
+  $short = ([string]$info.title -split '[:.?]')[0]
+  return (Get-SafeFileName ($(if ($who) { $who + ' - ' } else { '' }) + $short))
+}
+# A citation file kept with the library, in CitationFiles: named after its reference when it holds one, else under
+# its own name. -> its place ("CitationFiles/...")
+function Save-CitationFile([string]$path, [string]$lib, $items) {
+  $items = @($items | Where-Object { $_ })
+  $newName = ''
+  if ($items.Count -eq 1) { $newName = (Get-NameBase (ConvertFrom-Json (Invoke-Reader 'rsNameParts' @([string]$items[0])))) + [IO.Path]::GetExtension($path) }
+  $target = Copy-NextToLibrary $path $lib $RecordsFolderName $newName
+  return ($RecordsFolderName + '/' + (Split-Path -Leaf $target))
+}
+
 function Write-Library([string]$path, [string]$text) {
   $tmp = $path + '.saving'
   [IO.File]::WriteAllText($tmp, $text, $Utf8NoBom)
@@ -546,6 +563,13 @@ $PaintBtn = {
     [System.Windows.Forms.TextRenderer]::DrawText($g, [string]$st.sub, $Small, (New-Object System.Drawing.Rectangle(0, ($half + [int](2 * $Scale)), $w, $half)), $mut, $low)
     return
   }
+  if ($s.Text.Contains("`n")) {
+    # two lines ("Delete`nselected"): measured, then centred
+    $ml = [System.Windows.Forms.TextFormatFlags]'HorizontalCenter, WordBreak'
+    $sz = [System.Windows.Forms.TextRenderer]::MeasureText($g, $s.Text, $BtnFont, (New-Object System.Drawing.Size($w, $h)), $ml)
+    [System.Windows.Forms.TextRenderer]::DrawText($g, $s.Text, $BtnFont, (New-Object System.Drawing.Rectangle(0, [int](($h - $sz.Height) / 2), $w, $sz.Height)), $fg, $ml)
+    return
+  }
   $flags = [System.Windows.Forms.TextFormatFlags]'HorizontalCenter, VerticalCenter, EndEllipsis, SingleLine'
   [System.Windows.Forms.TextRenderer]::DrawText($g, $s.Text, $BtnFont, (New-Object System.Drawing.Rectangle(0, 0, $s.Width, $s.Height)), $fg, $flags)
 }
@@ -688,7 +712,7 @@ $chkPdfWatch = New-GridBox $colPdf 0 $false; $chkPdfWatch.Checked = [bool]$Setti
 $rbPdfAuto = New-GridBox $colPdf 1 $true; $rbPdfReview = New-GridBox $colPdf 2 $true
 $chkKeepDl = New-GridBox $colPdf 3 $false
 $chkKeepDl.Checked = $(if ($null -ne $Settings.keepDlPdf) { [bool]$Settings.keepDlPdf } else { [bool]$Settings.keepPdf })
-$lblGrey = New-Label 'grey: always on' (Pt 10 ($gridTop + 120)) (Sz 216 16); $lblGrey.Font = $Small; $lblGrey.ForeColor = $Muted; $Card1.Controls.Add($lblGrey)
+$lblGrey = New-Label 'greyed out: always on' (Pt 10 ($gridTop + 120)) (Sz 216 16); $lblGrey.Font = $Small; $lblGrey.ForeColor = $Muted; $Card1.Controls.Add($lblGrey)
 $oldMode = $(if ($Settings.auto) { 'auto' } else { 'review' })
 if (-not $Settings.dlCiteMode) { $Settings.dlCiteMode = $oldMode }
 if (-not $Settings.dlPdfMode) { $Settings.dlPdfMode = $oldMode }
@@ -965,30 +989,27 @@ function Show-LibraryList {
 
   $lv = New-Object System.Windows.Forms.ListView
   $lv.View = 'Details'; $lv.FullRowSelect = $true; $lv.MultiSelect = $true; $lv.HideSelection = $false
-  $lv.Location = (Pt 12 44); $lv.Size = (Sz 736 386); $lv.Anchor = 'Top, Bottom, Left, Right'
+  $lv.Location = (Pt 12 44); $lv.Size = (Sz 736 376); $lv.Anchor = 'Top, Bottom, Left, Right'
   [void]$lv.Columns.Add('Year', [int](52 * $Scale))
   [void]$lv.Columns.Add('First author', [int](130 * $Scale))
   [void]$lv.Columns.Add('Title', [int](290 * $Scale))
   [void]$lv.Columns.Add('Journal', [int](130 * $Scale))
   [void]$lv.Columns.Add('PDF', [int](44 * $Scale))
-  [void]$lv.Columns.Add('Topics', [int](110 * $Scale))
+  [void]$lv.Columns.Add('Cite', [int](40 * $Scale))
+  [void]$lv.Columns.Add('Topics', [int](96 * $Scale))
   $d.Controls.Add($lv)
 
-  # Delete on the left, Close on the right; Edit, Attach PDF and Open PDF together in the middle (anchored to the
-  # bottom only, so they stay centred when the window is resized)
-  $del = New-Btn 'Delete selected' (Pt 12 440) 128 'danger'
-  $del.Anchor = 'Bottom, Left'; $del.Enabled = $false
-  $d.Controls.Add($del)
-  $edit = New-Btn 'Edit...' (Pt 253 440) 80 'normal'
-  $edit.Anchor = 'Bottom'; $edit.Enabled = $false
-  $attach = New-Btn 'Attach PDF...' (Pt 339 440) 110 'normal'
-  $attach.Anchor = 'Bottom'; $attach.Enabled = $false
-  $openPdf = New-Btn 'Open PDF' (Pt 455 440) 90 'normal'
-  $openPdf.Anchor = 'Bottom'; $openPdf.Enabled = $false
-  $d.Controls.Add($edit); $d.Controls.Add($attach); $d.Controls.Add($openPdf)
-  $close = New-Button 'Close' (Pt 658 440) 90
-  $close.Anchor = 'Bottom, Right'; $close.DialogResult = 'Cancel'
-  $d.Controls.Add($close); $d.CancelButton = $close
+  # Delete on the left, Close on the right; the rest together in the middle (anchored to the bottom only, so they
+  # stay centred when the window is resized). Two lines each, so they fit.
+  $mk = { param($text, [int]$x, [int]$w, $kind, $anchor) $b = New-Btn $text (Pt $x 430) $w $kind; $b.Height = [int](40 * $Scale); $b.Anchor = $anchor; $d.Controls.Add($b); $b }
+  $del = & $mk "Delete`nselected" 12 84 'danger' 'Bottom, Left'; $del.Enabled = $false
+  $edit = & $mk "Edit`nselected" 159 76 'normal' 'Bottom'
+  $attach = & $mk "Attach`nPDF" 241 76 'normal' 'Bottom'
+  $openPdf = & $mk "Open`nPDF" 323 76 'normal' 'Bottom'
+  $attachRec = & $mk "Attach`ncitation file" 405 92 'normal' 'Bottom'
+  $openRec = & $mk "Open`ncitation file" 503 92 'normal' 'Bottom'
+  foreach ($b in $edit, $attach, $openPdf, $attachRec, $openRec) { $b.Enabled = $false }
+  $close = & $mk 'Close' 664 84 'normal' 'Bottom, Right'; $close.DialogResult = 'Cancel'; $d.CancelButton = $close
 
   $Script:ListRows = @(); $Script:ListSortBy = -1
   $load = {
@@ -1001,7 +1022,7 @@ function Show-LibraryList {
     $shown = 0
     $rows = $Script:ListRows
     if ($Script:ListSortBy -ge 0) {
-      $key = @('year', 'author', 'title', 'journal', 'pdf', 'folders')[$Script:ListSortBy]
+      $key = @('year', 'author', 'title', 'journal', 'pdf', 'rec', 'folders')[$Script:ListSortBy]
       $rows = @($rows | Sort-Object -Property @{ Expression = { $v = [string]$_.$key; if ($v) { 0 } else { 1 } } }, @{ Expression = { [string]$_.$key } })   # empty ones last
     }
     foreach ($r in $rows) {
@@ -1009,14 +1030,15 @@ function Show-LibraryList {
       $it = New-Object System.Windows.Forms.ListViewItem([string]$r.year)
       [void]$it.SubItems.Add([string]$r.author); [void]$it.SubItems.Add([string]$r.title); [void]$it.SubItems.Add([string]$r.journal)
       [void]$it.SubItems.Add($(if ($r.pdf) { 'PDF' } elseif ([int]$r.supp) { [string][char]0x2014 } else { '' }) + $(if ([int]$r.supp) { ' +' + $r.supp } else { '' }))
+      [void]$it.SubItems.Add($(if ($r.rec) { 'cite' } else { '' }))
       [void]$it.SubItems.Add([string]$r.folders)
-      $it.Tag = [string]$r.id; $it.ToolTipText = [string]$r.pdf
+      $it.Tag = [string]$r.id; $it.ToolTipText = (@([string]$r.pdf, [string]$r.rec) | Where-Object { $_ }) -join '   '
       [void]$lv.Items.Add($it); $shown++
     }
     $lv.EndUpdate()
     $total = $Script:ListRows.Count
     $cnt.Text = if ($needle) { "$shown of $total shown" } else { "$total reference" + $(if ($total -eq 1) { '' } else { 's' }) }
-    $del.Enabled = $false; $edit.Enabled = $false; $attach.Enabled = $false; $openPdf.Enabled = $false
+    foreach ($b in $del, $edit, $attach, $openPdf, $attachRec, $openRec) { $b.Enabled = $false }
   }
   & $load; & $show
   $q.Add_TextChanged({ & $show })
@@ -1024,9 +1046,10 @@ function Show-LibraryList {
   $lv.Add_SelectedIndexChanged({
     $n = $lv.SelectedItems.Count
     $del.Enabled = $n -gt 0
-    $del.Text = if ($n -gt 1) { "Delete $n selected" } else { 'Delete selected' }
-    $attach.Enabled = $n -eq 1; $edit.Enabled = $n -eq 1
+    $del.Text = if ($n -gt 1) { "Delete $n`nselected" } else { "Delete`nselected" }
+    $attach.Enabled = $n -eq 1; $edit.Enabled = $n -eq 1; $attachRec.Enabled = $n -eq 1
     $openPdf.Enabled = $n -eq 1 -and $lv.SelectedItems[0].SubItems[4].Text
+    $openRec.Enabled = $n -eq 1 -and $lv.SelectedItems[0].SubItems[5].Text
   })
   $pdfOf = { param($id) $row = @($Script:ListRows | Where-Object { $_.id -eq $id })[0]; if ($row -and $row.pdf) { Join-Path (Split-Path -Parent $path) ([string]$row.pdf -replace '/', '\') } else { $null } }
   $doOpen = {
@@ -1037,6 +1060,37 @@ function Show-LibraryList {
     else { [void][System.Windows.Forms.MessageBox]::Show($d, "The PDF is not where the library expects it:`r`n$file`r`n`r`nIf the library was moved, move its Papers folder with it.", $AppName) }
   }
   $openPdf.Add_Click($doOpen)
+  # the reference's citation file: opened with the program Windows uses for it, else with Notepad
+  $openRec.Add_Click({
+    if ($lv.SelectedItems.Count -ne 1) { return }
+    $row = @($Script:ListRows | Where-Object { $_.id -eq [string]$lv.SelectedItems[0].Tag })[0]
+    if (-not $row -or -not $row.rec) { return }
+    $file = Join-Path (Split-Path -Parent $path) ([string]$row.rec -replace '/', '\')
+    if (-not (Test-Path -LiteralPath $file)) { [void][System.Windows.Forms.MessageBox]::Show($d, "The citation file is not where the library expects it:`r`n$file`r`n`r`nIf the library was moved, move its $RecordsFolderName folder with it.", $AppName); return }
+    try { Start-Process -FilePath $file } catch { Start-Process notepad.exe -ArgumentList ('"' + $file + '"') }
+  })
+  # a citation file for the reference, chosen by hand: kept in CitationFiles under the reference's name, and recorded
+  $attachRec.Add_Click({
+    if ($lv.SelectedItems.Count -ne 1) { return }
+    $id = [string]$lv.SelectedItems[0].Tag
+    if ($lv.SelectedItems[0].SubItems[5].Text) {
+      $a = [System.Windows.Forms.MessageBox]::Show($d, 'This reference already has a citation file. Replace it with another one?', $AppName, 'YesNo', 'Question', 'Button2')
+      if ($a -ne 'Yes') { return }
+    }
+    $o = New-Object System.Windows.Forms.OpenFileDialog
+    $o.Title = 'Choose the citation file for: ' + $lv.SelectedItems[0].SubItems[2].Text
+    $o.Filter = 'Citation files|*.nbib;*.ris;*.bib;*.enw;*.xml;*.txt|All files|*.*'; $o.InitialDirectory = $WatchFolder
+    if ($o.ShowDialog($d) -ne 'OK') { return }
+    try {
+      $info = ConvertFrom-Json (Invoke-Reader 'rsItemInfo' @((Read-TextFile $path), $id))
+      $target = Copy-NextToLibrary $o.FileName $path $RecordsFolderName ((Get-NameBase $info) + [IO.Path]::GetExtension($o.FileName))
+      $rel = $RecordsFolderName + '/' + (Split-Path -Leaf $target)
+      Write-Library $path (Invoke-Reader 'rsSetRecord' @((Read-TextFile $path), $id, $rel))
+      Add-Log ('Citation file kept: ' + $rel + '  (' + [string]$info.label + ')')
+      & $load; & $show
+      foreach ($it in $lv.Items) { if ([string]$it.Tag -eq $id) { $it.Selected = $true; $it.EnsureVisible() } }
+    } catch { [void][System.Windows.Forms.MessageBox]::Show($d, 'Could not attach the citation file: ' + $_.Exception.Message, $AppName) }
+  })
   # Edit: the reference in the Add by hand form, filled in; Save changes it in the library
   $doEdit = {
     if ($lv.SelectedItems.Count -ne 1) { return }
@@ -1102,7 +1156,39 @@ function Add-ToLibrary([string]$lib, [string]$itemsJson) {
   $libName = Get-LibraryName $lib
   foreach ($x in @($r.labelsAdded)) { if ($x) { Add-Log ('Added to "' + $libName + '": ' + $x) } }
   foreach ($x in @($r.labelsAlready)) { if ($x) { Add-Log ('Already in "' + $libName + '", not added again: ' + $x) } }
+  # each reference's own record from a citation file: kept now that the reference is in (unless it has one already)
+  foreach ($x in @(ConvertFrom-Json (Invoke-Reader 'rsRecordTexts' @($itemsJson)))) {
+    if ($null -eq $x -or $null -eq $x.i) { continue }
+    try { Keep-CitationRecord $lib ([string]@($r.ids)[[int]$x.i]) ([string]$x.text) ([string]$x.ext) }
+    catch { Add-Log ('Could not keep a citation record: ' + $_.Exception.Message) }
+  }
   return $r
+}
+# One reference's citation record, kept in CitationFiles under the reference's name and recorded on it.
+# A reference that already has a citation file keeps it: the new record is not kept (as for PDFs).
+function Keep-CitationRecord([string]$lib, [string]$id, [string]$text, [string]$ext) {
+  if (-not $id) { return }
+  $info = ConvertFrom-Json (Invoke-Reader 'rsItemInfo' @((Read-TextFile $lib), $id))
+  if ($info.rec) { Add-Log ('Citation file not kept (its reference already has one): ' + [string]$info.label); return }
+  $dir = Join-Path (Split-Path -Parent $lib) $RecordsFolderName
+  if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+  $base = Get-NameBase $info; if (-not $ext) { $ext = '.txt' }
+  $target = Join-Path $dir ($base + $ext); $n = 2
+  while (Test-Path -LiteralPath $target) { $target = Join-Path $dir ("$base ($n)$ext"); $n++ }
+  [IO.File]::WriteAllText($target, $text, $Utf8NoBom)
+  $rel = $RecordsFolderName + '/' + (Split-Path -Leaf $target)
+  Write-Library $lib (Invoke-Reader 'rsSetRecord' @((Read-TextFile $lib), $id, $rel))
+  Add-Log ('Citation file kept: ' + $rel)
+}
+# A citation file's references, each carrying its own record (cut at the record boundaries, copied as it is).
+# -> @{ items; whole } ; whole = $true when it cannot be cut cleanly (then the file is kept whole, as one)
+function Get-CitationItems([string]$path, [string]$text) {
+  $s = ConvertFrom-Json (Invoke-Reader 'rsSplitRecords' @($text))
+  if ($s.ok) {
+    $ext = [IO.Path]::GetExtension($path)
+    return @{ whole = $false; items = @(@($s.pieces) | ForEach-Object { [string](Invoke-Reader 'rsAttachRecordText' @([string]$_.itemJson, [string]$_.text, $ext)) }) }
+  }
+  return @{ whole = $true; items = @(@(ConvertFrom-Json (Invoke-Reader 'rsParsedCandidates' @())) | Where-Object { $_.itemJson } | ForEach-Object { [string]$_.itemJson }) }
 }
 function New-Dialog([string]$title, [int]$w, [int]$h) {
   $d = New-Object System.Windows.Forms.Form
@@ -1784,8 +1870,7 @@ function Complete-PdfFinding($f, [string]$lib, [bool]$keep, $folders) {
     if ($info.pdf) {
       $relDir = ([string]$info.pdf -replace '/[^/]*$', ''); $base = [IO.Path]::GetFileNameWithoutExtension(([string]$info.pdf -replace '/', '\'))
     } else {
-      $who = (@($info.author, $info.year) | Where-Object { $_ }) -join ' '
-      $base = Get-SafeFileName ($(if ($who) { $who + ' - ' } else { '' }) + (([string]$info.title -split '[:.?]')[0]))
+      $base = Get-NameBase $info
       $relDir = (@($PapersFolderName) + @($f.folders | ForEach-Object { Get-SafeFileName ([string]$_) })) -join '/'
     }
     $n = [int]$info.supp + 1
@@ -1795,9 +1880,7 @@ function Complete-PdfFinding($f, [string]$lib, [bool]$keep, $folders) {
     Add-Log ('Supplement kept: ' + $rel + '  (' + $info.label + ')')
     return
   }
-  $who = (@($info.author, $info.year) | Where-Object { $_ }) -join ' '
-  $short = ([string]$info.title -split '[:.?]')[0]
-  $fileName = (Get-SafeFileName ($(if ($who) { $who + ' - ' } else { '' }) + $short)) + '.pdf'
+  $fileName = (Get-NameBase $info) + '.pdf'
   $sub = @($f.folders | ForEach-Object { Get-SafeFileName ([string]$_) })
   $target = Copy-NextToLibrary $f.path $lib ((@($PapersFolderName) + $sub) -join [IO.Path]::DirectorySeparatorChar) $fileName
   $rel = ((@($PapersFolderName) + $sub) -join '/') + '/' + (Split-Path -Leaf $target)
@@ -1854,6 +1937,16 @@ function ConvertFrom-ToCheckEntry($e, [string]$lib) {
 # Puts findings on the list (copying their PDF into Papers\To check), and takes finished ones off.
 function Update-ToCheck([string]$lib, $later, $finished) {
   $later = @($later | Where-Object { $_ }); $finished = @($finished | Where-Object { $_ })
+  # a reference already waiting (same DOI, PMID, or title and year) is not listed twice: the new copy takes its place
+  $refsNew = @($later | Where-Object { -not $_.path -and -not $_.waiting -and $_.itemJson })
+  if ($refsNew.Count) {
+    $waitingNow = @(Get-ToCheck $lib | Where-Object { $_.itemJson -and ([string]$_.file).StartsWith('ref:') })
+    if ($waitingNow.Count) {
+      $waitText = '{"items":{' + ((@($waitingNow | ForEach-Object { (ConvertTo-Json -InputObject ([string]$_.file) -Compress) + ':' + [string]$_.itemJson })) -join ',') + '}}'
+      $same = @(ConvertFrom-Json (Invoke-Reader 'rsExisting' @($waitText, ('[' + ((@($refsNew | ForEach-Object { [string]$_.itemJson })) -join ',') + ']'))))
+      for ($i = 0; $i -lt $refsNew.Count; $i++) { if ($same[$i]) { $refsNew[$i].waiting = [string]$same[$i]; $refsNew[$i].hash = [string]$same[$i] } }
+    }
+  }
   # an entry is replaced when the same PDF (by its fingerprint, or by its copy in To check) comes back
   $off = @{}; $offFile = @{}
   foreach ($f in $finished + $later) { if ($f.hash) { $off[$f.hash] = $true }; if ($f.waiting) { $offFile[[string]$f.waiting] = $true } }
@@ -2723,10 +2816,14 @@ function Use-CitationFileForRow($rs, [string]$path) {
     $p = ConvertFrom-Json (Invoke-Reader 'rsParse' @((Read-TextFile $path)))
     if ([int]$p.count -lt 1) { Set-FixMessage $rs ($name + ' is not a citation file RefSmith can read.') $WarnText; return }
     $rs.prevCands = @($rs.f.candidates | Where-Object { $_ })
-    $rs.f.candidates = @((ConvertFrom-Json (Invoke-Reader 'rsParsedCandidates' @())) | ForEach-Object { $_ })
+    # each paper from it carries its own record (kept when the one confirmed goes into the library);
+    # a file that cannot be cut is kept whole now, and its papers record it
+    $ci = Get-CitationItems $path (Read-TextFile $path)
+    $its = @($ci.items)
+    if ($ci.whole) { try { $lib = Get-CurrentLibrary; if ($lib) { $rel = Save-CitationFile $path $lib $its; $its = @($its | ForEach-Object { [string](Invoke-Reader 'rsStampRecord' @([string]$_, $rel)) }) } } catch { } }
+    $rs.f.candidates = @($its | ForEach-Object { [pscustomobject]@{ label = [string](Invoke-Reader 'rsLabel' @([string]$_)); itemJson = [string]$_; score = 1 } })
     Set-Candidates $rs
     Set-FixMessage $rs ('Read from ' + $name + $(if (@($rs.f.candidates).Count -gt 1) { ' (' + @($rs.f.candidates).Count + ' references: choose one)' } else { '' }) + '. Check it below, then Confirm or Cancel.') $OkText
-    try { $lib = Get-CurrentLibrary; if ($lib) { [void](Copy-NextToLibrary $path $lib $RecordsFolderName '') } } catch { }
     Add-Log ('Citation file ' + $name + ' used for ' + $rs.f.name)
   } catch { Set-FixMessage $rs ('Could not read ' + $name + ': ' + $_.Exception.Message) $WarnText }
 }
@@ -3041,7 +3138,7 @@ function Handle-File([string]$path, [bool]$manual) {
     if ($manual -or $name -match '\.(nbib|ris|bib|enw)$') { Add-Log ("Not a citation file I can read: " + $name) }
     return
   }
-  $items = @(@(ConvertFrom-Json (Invoke-Reader 'rsParsedCandidates' @())) | Where-Object { $_.itemJson } | ForEach-Object { [string]$_.itemJson })
+  $ci = Get-CitationItems $path $text; $items = @($ci.items)
   # the library in use (with Review before adding, the review or form lets you choose another)
   $lib = Get-CurrentLibrary
   if (-not $lib) {
@@ -3050,8 +3147,15 @@ function Handle-File([string]$path, [bool]$manual) {
   }
 
   Set-RecentLibrary $lib
-  try { [void](Copy-NextToLibrary $path $lib $RecordsFolderName ''); Add-Log ('Copied ' + $name + ' to ' + $RecordsFolderName) }
-  catch { Add-Log ('Could not copy ' + $name + ' to ' + $RecordsFolderName + ': ' + $_.Exception.Message) }
+  # each reference carries its own record, kept in CitationFiles under its name when the reference goes in.
+  # A file that cannot be cut cleanly is kept whole now, and its references record it.
+  if ($ci.whole) {
+    try {
+      $rel = Save-CitationFile $path $lib $items
+      $items = @($items | ForEach-Object { [string](Invoke-Reader 'rsStampRecord' @([string]$_, $rel)) })
+      Add-Log ('Kept ' + $name + ' whole as ' + $rel + ' (it could not be cut into its records)')
+    } catch { Add-Log ('Could not keep ' + $name + ' in ' + $RecordsFolderName + ': ' + $_.Exception.Message) }
+  } elseif ($items.Count -gt 1) { Add-Log ('Read ' + $name + ': ' + $items.Count + ' references, each keeps its own record') }
   # the one way in: added (with the notice), or waiting for your attention (the review opens)
   [void](Submit-References $items $lib ('Citation file: ' + $name) $false $(if ($manual) { Get-Mode 'add' } else { Get-Mode 'dlCite' }) $(if ($manual) { 'manual' } else { 'watch' }))
 }

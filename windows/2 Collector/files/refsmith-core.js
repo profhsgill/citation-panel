@@ -132,7 +132,7 @@
       var who = a.family || a.literal || "";
       if (who && (it.author || []).length > 1) who += " et al.";
       return { id: id, year: str((((it.issued || {})["date-parts"] || [[""]])[0] || [""])[0]), author: who,
-        title: str(it.title), journal: str(it["container-title-short"] || it["container-title"] || it.publisher), pdf: str(it.cpPdf),
+        title: str(it.title), journal: str(it["container-title-short"] || it["container-title"] || it.publisher), pdf: str(it.cpPdf), rec: str(it.cpRecord),
         folders: (it.cpFolders || []).join(", "), supp: suppList(it).length };
     }));
   }
@@ -643,9 +643,66 @@
     });
     return found ? JSON.stringify({ id: found, label: label(lib.items[found]), pdf: str(lib.items[found].cpPdf), supp: asSupp }) : JSON.stringify({ id: "" });
   }
+  // the name a kept file is given from: first author, or (a book with editors only) first editor
+  function nameWho(it) {
+    var a = (it.author || [])[0] || (it.editor || [])[0] || {};
+    return a.family || a.literal || "";
+  }
   function rsItemInfo(libText, id) {
     var lib = readLibrary(libText), it = lib && lib.items[id];
-    return it ? JSON.stringify({ id: id, label: label(it), pdf: str(it.cpPdf), supp: suppList(it).length, year: yearOf(it), author: (((it.author || [])[0] || {}).family || ((it.author || [])[0] || {}).literal || ""), title: str(it.title) }) : JSON.stringify({ id: "" });
+    return it ? JSON.stringify({ id: id, label: label(it), pdf: str(it.cpPdf), rec: str(it.cpRecord), supp: suppList(it).length, year: yearOf(it), author: nameWho(it), title: str(it.title) }) : JSON.stringify({ id: "" });
+  }
+  // the same, for a reference not in a library yet (its JSON)
+  function rsNameParts(itemJson) {
+    var it = JSON.parse(itemJson);
+    return JSON.stringify({ author: nameWho(it), year: yearOf(it), title: str(it.title) });
+  }
+  // ---- a citation file cut into its records, each copied as it is (one citation file per reference)
+  // -> {ok, format, pieces: [{text, itemJson}]}. ok is false when it cannot be cut cleanly (every piece must read as
+  // exactly one reference, and the pieces must add up to what the whole file reads as): the file is then kept whole.
+  function rsSplitRecords(text) {
+    var t0 = str(text).replace(/^\uFEFF/, ""), nl = /\r\n/.test(t0) ? "\r\n" : "\n";
+    var u = t0.replace(/\r\n?/g, "\n"), f = P.detect(u), parts = [], m;
+    function cutAt(re) {
+      var idx = [];
+      while ((m = re.exec(u))) { idx.push(m.index); if (re.lastIndex === m.index) re.lastIndex++; }
+      for (var i = 0; i < idx.length; i++) parts.push(u.slice(idx[i], i + 1 < idx.length ? idx[i + 1] : u.length));
+    }
+    if (f === "ris") { var rr = /^TY  -[\s\S]*?^ER  -.*$/gm; while ((m = rr.exec(u))) parts.push(m[0] + "\n"); }
+    else if (f === "medline") cutAt(/^PMID- /gm);
+    else if (f === "enw") cutAt(/^%0 /gm);
+    else if (f === "bibtex") cutAt(/^[ \t]*@(?!comment\b|string\b|preamble\b)\w+\s*[{(]/gim);
+    else if (f === "endnote-xml") {
+      // a record needs the file's opening and closing lines around it to stay a valid file
+      var a = u.indexOf("<record>"), b = u.lastIndexOf("</record>");
+      if (a >= 0 && b > a) { var head = u.slice(0, a), foot = u.slice(b + 9), rx = /<record>[\s\S]*?<\/record>/g; while ((m = rx.exec(u))) parts.push(head + m[0] + foot); }
+    }
+    var pieces = [], ok = parts.length > 0;
+    for (var i = 0; ok && i < parts.length; i++) {
+      var r = P.parseAny(parts[i]);
+      if (r.items.length !== 1) ok = false;
+      else pieces.push({ text: parts[i].replace(/\n/g, nl), itemJson: JSON.stringify(r.items[0]) });
+    }
+    if (ok && P.parseAny(u).items.length !== pieces.length) ok = false;
+    return JSON.stringify({ ok: ok, format: f, pieces: ok ? pieces : [] });
+  }
+  // a reference (JSON) carrying its own record's text, kept when it goes into the library
+  function rsAttachRecordText(itemJson, text, ext) { var it = JSON.parse(itemJson); it._recordText = str(text); it._recordExt = str(ext); return JSON.stringify(it); }
+  // of references being added (JSON list): the records they carry -> [{i, text, ext}]
+  function rsRecordTexts(itemsJson) {
+    var out = [];
+    JSON.parse(itemsJson).forEach(function (it, i) { if (it && it._recordText) out.push({ i: i, text: it._recordText, ext: it._recordExt || ".txt" }); });
+    return JSON.stringify(out);
+  }
+  // a reference (JSON) with its kept citation file's place (CitationFiles/...)
+  function rsStampRecord(itemJson, rel) { var it = JSON.parse(itemJson); it.cpRecord = str(rel).replace(/\\/g, "/"); return JSON.stringify(it); }
+  // gives a library reference its citation file -> new library text
+  function rsSetRecord(libText, id, rel) {
+    var lib = readLibrary(libText);
+    if (!lib || !lib.items[id]) throw new Error("reference not found");
+    lib.items[id].cpRecord = str(rel).replace(/\\/g, "/");
+    lib.exported = new Date().toISOString();
+    return JSON.stringify(lib, null, 1);
   }
   function rsLabel(itemJson) { return label(JSON.parse(itemJson)); }
 
@@ -667,10 +724,10 @@
   root.rsFindMatch = rsFindMatch; root.rsCrossrefCandidates = rsCrossrefCandidates; root.rsSetPdf = rsSetPdf;
   root.rsDoiVariants = rsDoiVariants; root.rsFindPdf = rsFindPdf; root.rsItemInfo = rsItemInfo; root.rsLabel = rsLabel; root.rsFromCrossrefChecked = rsFromCrossrefChecked;
   root.rsDelete = rsDelete; root.rsAddFolders = rsAddFolders; root.rsParsedCandidates = rsParsedCandidates; root.rsAddSupp = rsAddSupp; root.rsItemByDoi = rsItemByDoi;
-  root.rsItemFields = rsItemFields; root.rsFieldsOfItem = rsFieldsOfItem; root.rsUpdateItem = rsUpdateItem; root.rsEditItem = rsEditItem; root.rsMissing = rsMissing; root.rsExisting = rsExisting; root.rsFillFromPubMed = rsFillFromPubMed; root.rsMustFields = rsMustFields;
+  root.rsItemFields = rsItemFields; root.rsFieldsOfItem = rsFieldsOfItem; root.rsUpdateItem = rsUpdateItem; root.rsEditItem = rsEditItem; root.rsMissing = rsMissing; root.rsSplitRecords = rsSplitRecords; root.rsAttachRecordText = rsAttachRecordText; root.rsRecordTexts = rsRecordTexts; root.rsNameParts = rsNameParts; root.rsStampRecord = rsStampRecord; root.rsSetRecord = rsSetRecord; root.rsExisting = rsExisting; root.rsFillFromPubMed = rsFillFromPubMed; root.rsMustFields = rsMustFields;
   if (typeof module !== "undefined" && module.exports)
     module.exports = { rsParse: rsParse, rsAddParsed: rsAddParsed, rsLastLibrary: rsLastLibrary, rsSelfTest: rsSelfTest, rsCount: rsCount, rsNewLibrary: rsNewLibrary, rsAdd: rsAdd, rsList: rsList, rsDelete: rsDelete,
       rsMakeItem: rsMakeItem, rsFromCrossref: rsFromCrossref, rsPdfClues: rsPdfClues, rsFindMatch: rsFindMatch,
       rsCrossrefCandidates: rsCrossrefCandidates, rsSetPdf: rsSetPdf, rsDoiVariants: rsDoiVariants, rsFindPdf: rsFindPdf, rsItemInfo: rsItemInfo, rsLabel: rsLabel, rsFromCrossrefChecked: rsFromCrossrefChecked, rsAddFolders: rsAddFolders, rsParsedCandidates: rsParsedCandidates, rsAddSupp: rsAddSupp, rsItemByDoi: rsItemByDoi,
-      rsItemFields: rsItemFields, rsFieldsOfItem: rsFieldsOfItem, rsUpdateItem: rsUpdateItem, rsEditItem: rsEditItem, rsMissing: rsMissing, rsExisting: rsExisting, rsFillFromPubMed: rsFillFromPubMed, rsMustFields: rsMustFields };
+      rsItemFields: rsItemFields, rsFieldsOfItem: rsFieldsOfItem, rsUpdateItem: rsUpdateItem, rsEditItem: rsEditItem, rsMissing: rsMissing, rsSplitRecords: rsSplitRecords, rsAttachRecordText: rsAttachRecordText, rsRecordTexts: rsRecordTexts, rsNameParts: rsNameParts, rsStampRecord: rsStampRecord, rsSetRecord: rsSetRecord, rsExisting: rsExisting, rsFillFromPubMed: rsFillFromPubMed, rsMustFields: rsMustFields };
 })(typeof window !== "undefined" ? window : this);

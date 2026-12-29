@@ -65,13 +65,15 @@ Right, what you do:
   Needs your attention    how many references or PDFs wait for you, with
                           "Check now..." (opens the review).
   Show / edit references...
-                          the library's references: search; select and "Delete
-                          selected"; "Edit..." (or double-click) to correct a
-                          reference: only the fields you change are changed,
-                          its PDF stays with it; "Attach PDF..." to give a
-                          reference its PDF; "Open PDF" to open it. Documents
-                          that already cite a reference keep their own copy:
-                          correct it there with the Word panel's Edit.
+                          the library's references, with columns PDF and Cite
+                          (it has its citation file): search; "Delete
+                          selected"; "Edit selected" (or double-click) to
+                          correct a reference: only the fields you change are
+                          changed, its files stay with it; "Attach PDF" /
+                          "Open PDF"; "Attach citation file" / "Open citation
+                          file". Documents that already cite a reference keep
+                          their own copy: correct it there with the Word
+                          panel's Edit.
 Bottom: the activity log ("Full log" opens all of it), Pause and Close.
 
 
@@ -176,8 +178,19 @@ and the library among RefSmith's recent ones.
 WHERE THINGS GO
 ---------------
 Next to each library (.json) RefSmith keeps two folders:
-  CitationFiles   copies of the citation files you added
-  Papers          copies of the PDFs
+  CitationFiles   one citation file per reference, named after it like its
+                  PDF: "Meyer 2001 - Targeting a genetically engineered.nbib".
+                  A file holding several references (an export of many papers)
+                  is cut into its records, each copied exactly as it was, and
+                  each reference keeps its own. A record is kept when its
+                  reference goes into the library; a reference that already has
+                  a citation file keeps it (the new one is not kept, as for
+                  PDFs). Show / edit references: column Cite, "Open citation
+                  file", "Attach citation file". A file RefSmith cannot cut
+                  cleanly is kept whole, and its references record it.
+  Papers          copies of the PDFs.
+Kept files are named from the first author (or, for a book with editors only,
+its first editor), the year and the start of the title.
 The originals stay where they were (for example in Downloads). Keep the library
 and its two folders together: you can move or zip the whole project folder.
 
