@@ -1,0 +1,43 @@
+# RefSmith
+
+Citations and bibliographies in Microsoft Word (ACS, RSC and other CSL styles), plus a collector
+that gathers downloaded citation files (PubMed, publishers) into a library for each project.
+
+Website (the Word panel): https://profhsgill.github.io/citation-panel/
+
+## Folders
+
+| Folder | What it is |
+|---|---|
+| `docs/` | The Word panel. GitHub Pages serves it from here. |
+| `windows/1 Word add-in/` | Adds the RefSmith button (References tab) to Word on Windows. |
+| `windows/2 Collector/` | RefSmith collector for Windows. |
+| `mac/1 Word add-in/` | Adds the RefSmith button (References tab) to Word on Mac. |
+| `mac/2 Collector/` | RefSmith collector for Mac. |
+
+`windows/` and `mac/` are ready to hand out as they are; each has its own instructions (.txt).
+
+## The panel (v0.9)
+
+Tabs: **Library** (add citations from a library, citation files, PMID/DOI or typed in; Cite and Edit on each
+reference; topics on each card, editable; a PDF link that opens the kept PDF through the Windows collector), **In text** (the citation at the cursor, all citations in the document), **Style** (citation style,
+format, journal abbreviations) and **Review** (checks before submitting, convert to plain text, export).
+Styles included: ACS, RSC, APA 7th, Chicago author-date, IEEE, MLA 9th, Vancouver (NLM); any other .csl can be added.
+
+## Notes
+
+- Publishing a new panel version: change the number in `docs/version.json`. Never change
+  `docs/index.html` (Word keeps an old copy of it; it only loads the current version).
+- The collectors' `files/` folders hold copies of `docs/js/parsers.js` (the file reader shared
+  with the panel) and `refsmith-core.js`. The Windows collector also holds `refsmith-pdf.js`, the PDF reader
+  (the DOI, title and authors read from inside a PDF), tested with PdfTest-JS-11.
+- The panel's PDF link goes to `docs/open-pdf.html`, which hands it to `refsmith:open?h=<PDF fingerprint>&p=<place in Papers>`.
+  "Set up RefSmith" registers `refsmith:` for the Windows user (HKCU, no admin rights); `files/OpenPdf.ps1` finds the
+  PDF in RefSmith's recent libraries and opens only a .pdf inside that library's Papers folder.
+- Crossref types map to RefSmith's (journal article, book, book chapter, conference paper, thesis, report); anything else is Other.
+  Editors, ISBN, series (`collection-title`) and a thesis's degree (`genre`) and university come from Crossref too. A PDF found by a
+  Crossref title or ISBN search gets its full record by DOI before the reference is made.
+- Must fields per type (refsmith-core.js `MUSTS`): a found paper that lacks one goes to Needs you with "Missing: ...".
+- Topics are kept in each reference's `cpFolders` field (name kept so libraries and documents keep working).
+- Word styles created in documents: "Citation Panel Citation" and "Citation Panel Bibliography"
+  (names kept so existing documents keep working).

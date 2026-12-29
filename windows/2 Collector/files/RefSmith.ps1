@@ -1053,18 +1053,24 @@ function New-Dialog([string]$title, [int]$w, [int]$h) {
 function Get-Plural([int]$n, [string]$word) { return "$n $word" + $(if ($n -eq 1) { '' } else { 's' }) }
 
 # ---------------------------------------------------------------- add by hand (same types as the Word panel)
-$HandTypes = [ordered]@{ 'article-journal' = 'Journal article'; 'book' = 'Book'; 'chapter' = 'Book chapter'; 'webpage' = 'Web page'; 'report' = 'Report'; 'document' = 'Other' }
+$HandTypes = [ordered]@{ 'article-journal' = 'Journal article'; 'book' = 'Book'; 'chapter' = 'Book chapter'; 'paper-conference' = 'Conference paper'
+  'thesis' = 'Thesis'; 'report' = 'Report'; 'webpage' = 'Web page'; 'document' = 'Other' }
 $HandFields = @{
-  'article-journal' = @('title', 'authors', 'year', 'container-title|Journal', 'volume', 'issue', 'page', 'DOI', 'PMID')
-  'book'            = @('title', 'authors', 'year', 'publisher', 'publisher-place', 'edition', 'ISBN', 'DOI')
-  'chapter'         = @('title|Chapter title', 'authors', 'editors', 'container-title|Book title', 'year', 'publisher', 'publisher-place', 'page', 'edition', 'DOI')
-  'webpage'         = @('title|Page title', 'authors|Authors or organisation', 'container-title|Website', 'year|Date published', 'URL', 'accessed')
-  'report'          = @('title', 'authors|Authors or organisation', 'year', 'publisher|Institution', 'publisher-place', 'URL', 'DOI')
-  'document'        = @('title', 'authors', 'year', 'container-title|Published in', 'publisher', 'URL', 'DOI')
+  'article-journal'  = @('title', 'authors', 'year', 'container-title|Journal', 'volume', 'issue', 'page', 'DOI', 'PMID')
+  'book'             = @('title', 'authors', 'editors', 'year', 'publisher', 'publisher-place', 'edition', 'collection-title', 'ISBN', 'DOI')
+  'chapter'          = @('title|Chapter title', 'authors', 'editors', 'container-title|Book title', 'collection-title', 'year', 'publisher', 'publisher-place', 'page', 'edition', 'DOI')
+  'paper-conference' = @('title', 'authors', 'container-title|Conference or proceedings', 'year', 'page', 'publisher-place', 'publisher', 'DOI')
+  'thesis'           = @('title', 'authors|Author', 'year', 'genre', 'publisher|University', 'publisher-place', 'URL', 'DOI')
+  'webpage'          = @('title|Page title', 'authors|Authors or organisation', 'container-title|Website', 'year|Date published', 'URL', 'accessed')
+  'report'           = @('title', 'authors|Authors or organisation', 'year', 'publisher|Institution', 'number', 'publisher-place', 'URL', 'DOI')
+  'document'         = @('title', 'authors', 'year', 'container-title|Published in', 'publisher', 'URL', 'DOI')
 }
 $FieldLabels = @{ 'title' = 'Title'; 'authors' = 'Authors'; 'editors' = 'Editors'; 'year' = 'Year'; 'container-title' = 'Journal'; 'volume' = 'Volume';
   'issue' = 'Issue'; 'page' = 'Pages'; 'publisher' = 'Publisher'; 'publisher-place' = 'Place'; 'edition' = 'Edition'; 'ISBN' = 'ISBN';
+  'collection-title' = 'Series'; 'genre' = 'Thesis type'; 'number' = 'Report number';
   'DOI' = 'DOI'; 'PMID' = 'PMID'; 'URL' = 'Web address'; 'accessed' = 'Accessed'; 'topics' = 'Topics' }
+# a short hint under a field's label (these rows are taller)
+$FieldHints = @{ 'authors' = 'One per line: Family, Given'; 'editors' = 'One per line: Family, Given'; 'topics' = 'One per line'; 'genre' = 'e.g. Ph.D. Thesis' }
 
 # Shows the form for one type; adds the reference. Returns its id, or $null if cancelled.
 # Editing (0.9.40): with -EditId the form opens filled with that reference of the library and Save changes it there
@@ -1090,8 +1096,13 @@ function Show-HandForm([string]$type, $prefill, $owner, [string]$EditId = '', [s
     $specs = @($HandFields[$formType]); $boxes = [ordered]@{}
     if ($EditId) { $specs += 'topics' }   # a reference of the library: its topics too (one per line)
     $multi = @('authors', 'editors', 'topics')
+    $rowH = { param($k) if ($multi -contains $k) { 58 } elseif ($FieldHints.ContainsKey($k)) { 44 } else { 32 } }
+    # the must fields of this type: a * by the label, and an amber edge round an empty must box
+    $musts = @(ConvertFrom-Json (Invoke-Reader 'rsMustFields' @([string]$formType)))
+    $mustKeys = @{}; foreach ($m in $musts) { foreach ($k in @($m.keys)) { $mustKeys[[string]$k] = $true } }
+    $edges = @{}
     $top = if ($editing) { 40 } else { 0 }
-    $h = 16 + $top; foreach ($sp in $specs) { $h += $(if ($multi -contains $sp.Split('|')[0]) { 58 } else { 32 }) }
+    $h = 36 + $top; foreach ($sp in $specs) { $h += (& $rowH $sp.Split('|')[0]) }
     $title = if ($editing) { 'RefSmith - edit reference' } else { 'RefSmith - add ' + $HandTypes[$type].ToLower() }
     $d = New-Dialog $title 520 ($h + 60)
     $typeBox = $null
@@ -1108,17 +1119,39 @@ function Show-HandForm([string]$type, $prefill, $owner, [string]$EditId = '', [s
     foreach ($sp in $specs) {
       $key = $sp.Split('|')[0]; $lab = if ($sp.Contains('|')) { $sp.Split('|')[1] } else { $FieldLabels[$key] }
       $l = New-Label $lab (Pt 14 ($y + 3)) $null; $d.Controls.Add($l)
+      if ($mustKeys.ContainsKey($key)) {
+        $star = New-Label '*' (New-Object System.Drawing.Point(($l.Left + $l.PreferredWidth), $l.Top)) $null; $star.ForeColor = $WarnText; $star.Font = $SemiBold; $d.Controls.Add($star)
+      }
       $t = New-Object System.Windows.Forms.TextBox
       $t.Location = (Pt 150 $y); $t.Width = [int](354 * $Scale)
-      if ($multi -contains $key) {
-        $t.Multiline = $true; $t.Height = [int](46 * $Scale); $t.ScrollBars = 'Vertical'
-        $hint = New-Label $(if ($key -eq 'topics') { 'One per line' } else { 'One per line: Family, Given' }) (Pt 14 ($y + 21)) $null; $hint.Font = $Small; $hint.ForeColor = $Muted; $d.Controls.Add($hint)
+      if ($multi -contains $key) { $t.Multiline = $true; $t.Height = [int](46 * $Scale); $t.ScrollBars = 'Vertical' }
+      if ($FieldHints.ContainsKey($key)) {
+        $hint = New-Label $FieldHints[$key] (Pt 14 ($y + 21)) $null; $hint.Font = $Small; $hint.ForeColor = $Muted; $d.Controls.Add($hint)
       }
       if ($key -eq 'accessed' -and -not $editing) { $t.Text = (Get-Date).ToString('yyyy-MM-dd') }
       if ($prefill.ContainsKey($key) -and $prefill[$key]) { $t.Text = [string]$prefill[$key] }
       $d.Controls.Add($t); $boxes[$key] = $t
-      $y += $(if ($multi -contains $key) { 58 } else { 32 })
+      if ($mustKeys.ContainsKey($key)) {
+        # the edge: an amber panel just behind the box (added after it, so it sits under it)
+        $edge = New-Object System.Windows.Forms.Panel; $edge.BackColor = $WarnText; $edge.Visible = $false
+        $edge.Location = New-Object System.Drawing.Point(($t.Left - [int](2 * $Scale)), ($t.Top - [int](2 * $Scale)))
+        $edge.Size = New-Object System.Drawing.Size(($t.Width + [int](4 * $Scale)), ($t.Height + [int](4 * $Scale)))
+        $d.Controls.Add($edge); $edges[$key] = $edge
+      }
+      $y += (& $rowH $key)
     }
+    # an empty must box gets its edge (for "Authors or Editors": both, until one is filled)
+    $showEdges = {
+      foreach ($m in $musts) {
+        $ks = @(@($m.keys) | ForEach-Object { [string]$_ } | Where-Object { $boxes.Contains($_) })
+        $empty = -not @($ks | Where-Object { $boxes[$_].Text.Trim() }).Count
+        foreach ($k in $ks) { if ($edges.ContainsKey($k)) { $edges[$k].Visible = $empty } }
+      }
+    }.GetNewClosure()
+    foreach ($k in @($edges.Keys)) { $boxes[$k].Add_TextChanged($showEdges) }
+    & $showEdges
+    $mustNote = New-Label '* must  -  an empty must box has an amber edge' (Pt 14 ($y + 4)) $null; $mustNote.Font = $Small; $mustNote.ForeColor = $Muted; $d.Controls.Add($mustNote)
+    $y += 20
     $ok = New-Btn $(if ($editing) { 'Save' } else { 'Add to library' }) (Pt 290 ($y + 12)) 120 'gold'
     $no = New-Btn 'Cancel' (Pt 416 ($y + 12)) 88 'normal'; $no.DialogResult = 'Cancel'
     $d.Controls.Add($ok); $d.Controls.Add($no); $d.CancelButton = $no
@@ -1370,6 +1403,12 @@ function Find-PdfPaper($r) {
       elseif ($cands.Count) { $c = @($cands | Sort-Object like -Descending)[0]; $tried.Add('title search: best was ' + $c.doi + ' (' + $c.like + ' alike, ' + $c.verdict + ', ' + $c.family + ' ' + $c.year + ', "' + $c.title + '")'); if (-not $best -and $c.like -ge 0.6 -and $c.verdict -ne 'disagrees') { $best = $c; $how = 'title search (not sure)' } }
       elseif ($m) { $tried.Add('title search: nothing') }
     }
+  }
+  # a search gives a short record (title, names, dates): the reference is made from the paper's full record, by its DOI
+  if ($best -and $how -ne 'DOI' -and $best.doi) {
+    $full = Get-Crossref ('https://api.crossref.org/works/' + (ConvertTo-UrlDoi $best.doi))
+    if ($full -and -not ($full -is [string])) { $best.work = $full; $tried.Add('full record: fetched by DOI ' + $best.doi) }
+    else { $tried.Add('full record: ' + $best.doi + $(if ($full -is [string]) { ': Crossref could not be reached' } else { ': Crossref does not know it' }) + ' (the short record from the search is used)') }
   }
   if ($best -and @('article', 'book', 'supplement') -notcontains $r.Kind) { $best.verdict = 'found by DOI only (no text to compare)' }
   if ($best -and $r.Kind -eq 'supplement') { $best.verdict = 'supplement of: ' + $best.family + ' ' + $best.year + $(if ($how -ne 'DOI') { ' (by ' + $how + ')' } else { '' }); $how = 'DOI' }
@@ -1712,7 +1751,7 @@ function Show-PdfReview($findings, [string]$heading, [string]$subheading) {
   # one group: a tinted heading with an "All" box, then its rows
   $R.groupDefs = @(
     @{ key = 'ready'; title = 'Ready'; text = 'Found with confidence'; bg = $OkBg; fg = $OkText; tint = (Rgb 248 250 252); all = $true }
-    @{ key = 'need'; title = 'Needs you'; text = 'Not sure which paper: click a row to fix it'; bg = (Rgb 254 243 199); fg = $WarnDark; tint = $WarnBg; all = $true }
+    @{ key = 'need'; title = 'Needs you'; text = 'Not sure, or details missing: click a row to fix it'; bg = (Rgb 254 243 199); fg = $WarnDark; tint = $WarnBg; all = $true }
     @{ key = 'skip'; title = 'Skipped'; text = 'Nothing to do'; bg = $Slate; fg = $Navy; tint = (Rgb 248 250 252); all = $false }
     @{ key = 'added'; title = 'Added'; text = 'Filed in Papers, in their folders'; bg = $Slate; fg = $Navy; tint = (Rgb 248 250 252); all = $false }
   )
@@ -1857,6 +1896,7 @@ function Invoke-CheckAgain($g) {
       try {
         $nf = Get-PdfFinding $rs.f.path $libText $hashes
         if (@('add', 'attach') -notcontains $nf.action) { continue }
+        if (Get-Missing $nf) { continue }   # found, but must fields are empty: it still needs you
         $nf.name = $rs.f.name; $nf.folders = @($rs.f.folders)
         if ($rs.f.waiting) { $nf | Add-Member -NotePropertyName waiting -NotePropertyValue $rs.f.waiting -Force }
         $rs.f = $nf
@@ -1969,9 +2009,16 @@ function Set-GroupRows($g) {
   $g.fold.Left = $g.fold.Parent.Width - $g.fold.PreferredWidth - [int](12 * $Scale)
 }
 
-function Get-ReviewGroup($f) {
-  switch ($f.action) { 'add' { 'ready' } 'attach' { 'ready' } 'choose' { 'need' } 'none' { 'need' } default { 'skip' } }
+# The must fields a new reference lacks ("Journal, Volume, Pages"; "" when none, or when nothing new is made)
+function Get-Missing($f) {
+  if ($f.action -ne 'add' -or -not $f.itemJson) { return '' }
+  return [string](Invoke-Reader 'rsMissing' @([string]$f.itemJson))
 }
+function Get-ReviewGroup($f) {
+  switch ($f.action) { 'add' { if (Get-Missing $f) { 'need' } else { 'ready' } } 'attach' { 'ready' } 'choose' { 'need' } 'none' { 'need' } default { 'skip' } }
+}
+# a row's own height: two lines, or three with "Missing: ..."
+function Get-RowBase($rs) { if ($rs.miss -and $rs.miss.Visible) { return [int](62 * $Scale) } else { return [int](46 * $Scale) } }
 
 # the thin edge round each row (the rows of a group read as one box)
 $Script:PaintRowEdge = { param($s, $e)
@@ -2023,6 +2070,8 @@ function New-ReviewRow($f, [string]$group, $g) {
     foreach ($c in $row, $title) { $c.Cursor = $HandCursor; $c.Add_Click({ Switch-Fix $this.Tag }) }
   }
   $row.Controls.Add($sub)
+  $miss = New-Label '' (Pt 32 43) $null; $miss.Font = $SemiBold; $miss.ForeColor = $WarnText; $miss.Visible = $false; $miss.Tag = $rs
+  $row.Controls.Add($miss); $rs.miss = $miss
   Set-RowText $rs
   $R.flow.Controls.Add($row)
   $R.rows += $rs; $g.rows += $rs
@@ -2045,6 +2094,14 @@ function Set-RowText($rs) {
   if ($rs.group -eq 'skip') { $fileText += '  -  ' + $f.note }
   $rs.file.Text = $fileText
   $rs.file.Width = [Math]::Min($rs.file.PreferredWidth + [int](2 * $Scale), [int]($rs.row.Width * 0.55))
+  # a new reference that lacks must fields says which (a third line); the row and its open panel make room for it
+  if ($rs.miss) {
+    $m = $(if ($rs.group -ne 'added') { Get-Missing $f } else { '' })
+    $rs.miss.Text = 'Missing: ' + $m; $rs.miss.Visible = [bool]$m
+    $base = Get-RowBase $rs
+    if ($rs.fix) { $rs.fix.Top = $base }
+    if (-not ($rs.fix -and $rs.fix.Visible)) { $rs.row.Height = $base }
+  }
   $Script:Tips.SetToolTip($rs.file, $fileText)
   if ($fixed -and $f.supp) { Set-Chip $rs.chip $(if ($f.paperPdf) { 'supplement' } else { 'supplement  -  no paper PDF' }) $SuppBg $SuppFg }
   else { switch ($f.action) {
@@ -2102,7 +2159,7 @@ function Switch-Fix($rs) {
 }
 function Close-Fix($rs) {
   if ($rs.fix) { $rs.fix.Visible = $false }
-  $rs.row.Height = [int](46 * $Scale)
+  $rs.row.Height = Get-RowBase $rs
   if ($rs.toggle) { $rs.toggle.Text = $(if ($rs.group -eq 'need' -and @('add', 'attach') -notcontains $rs.f.action) { 'Fix' } else { 'Change' }) }
   if ($Script:FixTarget -eq $rs) { $Script:FixTarget = $null }
 }
@@ -2110,7 +2167,7 @@ function Close-Fix($rs) {
 function New-FixPanel($rs) {
   $fw = [int]($rs.row.Width - 44 * $Scale)
   $p = New-Object System.Windows.Forms.Panel
-  $p.Location = (Pt 32 46); $p.Width = $fw; $p.BackColor = $FixBg; $p.Anchor = 'Top, Left, Right'
+  $p.Location = New-Object System.Drawing.Point([int](32 * $Scale), (Get-RowBase $rs)); $p.Width = $fw; $p.BackColor = $FixBg; $p.Anchor = 'Top, Left, Right'
   $p.Add_Paint({ param($s, $e) $pen = New-Object System.Drawing.Pen($FixLine, [single]$Px); $e.Graphics.DrawRectangle($pen, 0, 0, $s.Width - $Px, $s.Height - $Px); $pen.Dispose() })
   $mk = { param($t) $l = New-Label $t (Pt 10 0) (Sz ($fw / $Scale - 20) 16); $l.Font = New-Object System.Drawing.Font('Segoe UI', 7.8, [System.Drawing.FontStyle]::Bold); $l.ForeColor = $FixLabel; $l.Anchor = 'Top, Left, Right'; $l }
   $rs.lblKind = & $mk 'This PDF is'
@@ -2255,7 +2312,7 @@ function Format-ItemDetails([string]$json) {
   $names = { param($list) @(@($list) | Where-Object { $_ } | ForEach-Object { if ($_.literal) { [string]$_.literal } else { (@([string]$_.family, [string]$_.given) | Where-Object { $_ }) -join ', ' } }) }
   $first = { param($v) $x = @($v | Where-Object { $_ }); if ($x.Count) { [string]$x[0] } else { '' } }
   $types = @{ 'article-journal' = 'Journal article'; 'chapter' = 'Book chapter'; 'book' = 'Book'; 'report' = 'Report'; 'webpage' = 'Web page'
-    'paper-conference' = 'Conference paper'; 'thesis' = 'Thesis'; 'posted-content' = 'Preprint'; 'dataset' = 'Dataset'; 'review' = 'Review' }
+    'paper-conference' = 'Conference paper'; 'thesis' = 'Thesis'; 'document' = 'Other'; 'dataset' = 'Dataset'; 'review' = 'Review' }
   $t = [string]$it.type; $kind = if ($types[$t]) { $types[$t] } elseif ($t) { $t } else { 'Reference' }
   $lines = @()
   $title = & $first $it.title; if ($title) { $lines += $title }
@@ -2264,6 +2321,11 @@ function Format-ItemDetails([string]$json) {
   $ed = @(& $names $it.editor); if ($ed.Count) { $lines += 'Editors: ' + ($ed -join '; ') }
   $in = & $first $it.'container-title'
   $lines += $kind + $(if ($in) { ' in: ' + $in } else { '' })
+  $more = @()
+  if ($it.genre) { $more += [string]$it.genre }
+  if ($it.number) { $more += 'Report number ' + $it.number }
+  if ($it.'collection-title') { $more += 'Series: ' + [string]$it.'collection-title' }
+  if ($more.Count) { $lines += ($more -join '  -  ') }
   $year = ''; try { $dp = $it.issued.'date-parts'; if ($dp) { $year = [string]$dp[0][0] } } catch { }
   if (-not $year -and $it.issued.raw) { $year = [string]$it.issued.raw }
   $where = @()
@@ -2348,11 +2410,20 @@ function Set-FixLayout($rs) {
   foreach ($c in $rs.btnHand, $rs.btnRemove) { $c.Top = $y }
   $y += $rs.btnHand.Height + [int](8 * $Scale)
   $rs.fix.Height = $y
-  if ($rs.fix.Visible) { $rs.row.Height = [int](46 * $Scale) + $y + [int](8 * $Scale) }
+  if ($rs.fix.Visible) { $rs.row.Height = (Get-RowBase $rs) + $y + [int](8 * $Scale) }
 }
 
 # The row is fixed: it is ticked and closes.
 function Complete-RowFix($rs) {
+  $m = Get-Missing $rs.f
+  if ($m) {
+    # the paper is chosen, but must fields are empty: the panel stays open and the row is not ticked
+    Set-RowText $rs
+    Set-FixMessage $rs ('Still missing: ' + $m + '. Use Edit to fill them in, or tick the row to add it as it is.') $WarnText
+    if ($rs.chk) { $rs.chk.Enabled = $true }
+    Update-ReviewCounts
+    return
+  }
   Close-Fix $rs
   Set-RowText $rs
   if ($rs.chk) { $rs.chk.Enabled = $true; $rs.chk.Checked = $true }
@@ -2522,8 +2593,10 @@ function Finish-Pdfs($found, [string]$mode, [string]$lib) {
     # downloaded PDFs: confident ones are added (or asked about); unsure ones wait quietly in To check;
     # PDFs with nothing that looks like a paper (receipts, forms) are left alone
     foreach ($f in @($found | Where-Object { @('none', 'dupe', 'haspdf') -contains $_.action })) { Add-Log ('Downloaded PDF left alone (' + $f.note + '): ' + $f.name) }
-    $ready = @($found | Where-Object { @('attach', 'add') -contains $_.action })
+    $ready = @($found | Where-Object { @('attach', 'add') -contains $_.action -and -not (Get-Missing $_) })
     $later = @($found | Where-Object { $_.action -eq 'choose' })
+    # found, but must fields are empty: it waits in To check (not added by itself)
+    foreach ($f in @($found | Where-Object { $_.action -eq 'add' -and (Get-Missing $_) })) { $later += $f; Add-Log ('Downloaded PDF waits in To check (missing: ' + (Get-Missing $f) + '): ' + $f.name) }
     if ($ready.Count) {
       if ($rbAuto.Checked) { $todo = $ready }
       else {

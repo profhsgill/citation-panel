@@ -522,22 +522,61 @@
   }
 
   // --------------------------------------------------- Crossref (DOI lookup)
-  function fromCrossref(msg) {
-    var it = newItem(msg.type === "journal-article" ? "article-journal" :
-      msg.type === "book-chapter" ? "chapter" : msg.type === "proceedings-article" ? "paper-conference" :
-      msg.type === "book" ? "book" : msg.type === "posted-content" ? "article" : "article-journal");
-    (msg.author || []).forEach(function (a) {
-      it.author.push(a.family ? { family: a.family, given: a.given } : { literal: a.name });
+  // Crossref's types -> RefSmith's: anything not listed is Other ("document")
+  var CROSSREF_TYPES = {
+    "journal-article": "article-journal",
+    "book": "book", "edited-book": "book", "monograph": "book", "reference-book": "book",
+    "book-chapter": "chapter", "book-section": "chapter", "book-part": "chapter", "reference-entry": "chapter",
+    "proceedings-article": "paper-conference", "report": "report", "dissertation": "thesis"
+  };
+  function crossrefPeople(list) {
+    var out = [];
+    (list || []).forEach(function (a) {
+      if (a && a.family) out.push(a.given ? { family: a.family, given: a.given } : { family: a.family });
+      else if (a && a.name) out.push({ literal: a.name });
     });
+    return out;
+  }
+  function fromCrossref(msg) {
+    var type = CROSSREF_TYPES[msg.type] || "document";
+    var it = newItem(type);
+    it.author = crossrefPeople(msg.author);
+    var eds = crossrefPeople(msg.editor); if (eds.length) it.editor = eds;
     set(it, "title", (msg.title || [])[0]);
-    set(it, "container-title", (msg["container-title"] || [])[0]);
-    set(it, "container-title-short", (msg["short-container-title"] || [])[0]);
+    var ct = (msg["container-title"] || []).filter(function (x) { return clean(x); });
+    if (type === "book") {
+      set(it, "collection-title", ct[0]);                  // a book's container is its series
+    } else if (type === "chapter") {
+      set(it, "container-title", ct[ct.length - 1]);       // [series, book title]: the book is the last
+      if (ct.length > 1) set(it, "collection-title", ct[0]);
+    } else if (type === "paper-conference") {
+      set(it, "container-title", ct[0] || (msg.event && msg.event.name));
+    } else if (type !== "thesis" && type !== "report") {
+      set(it, "container-title", ct[0]);
+    }
+    if (type === "article-journal") set(it, "container-title-short", (msg["short-container-title"] || [])[0]);
     var ji = msg["journal-issue"] || {};
-    var dp = (msg["published-print"] || ji["published-print"] || ji["published-online"] || msg.issued || {})["date-parts"];
-    if (dp && dp[0] && dp[0][0]) it.issued = { "date-parts": [dp[0]] };
+    // the first date that has a year (a thesis's year is when it was approved)
+    [msg["published-print"], ji["published-print"], ji["published-online"], msg.issued, msg.approved].some(function (d) {
+      var dp = d && d["date-parts"];
+      if (dp && dp[0] && dp[0][0]) { it.issued = { "date-parts": [dp[0]] }; return true; }
+      return false;
+    });
     set(it, "volume", msg.volume); set(it, "issue", msg.issue);
     set(it, "page", msg.page || msg["article-number"]);
-    set(it, "DOI", msg.DOI); set(it, "publisher", msg.publisher);
+    set(it, "DOI", msg.DOI);
+    var inst = (msg.institution || [])[0] || {};
+    if (type === "thesis") {
+      set(it, "publisher", inst.name || msg.publisher);    // the university
+      set(it, "publisher-place", (inst.place || [])[0]);
+      var deg = clean((msg.degree || [])[0]);
+      if (deg) set(it, "genre", /thesis|dissertation/i.test(deg) ? deg : deg + " Thesis");
+    } else {
+      set(it, "publisher", msg.publisher);
+    }
+    set(it, "publisher-place", msg["publisher-location"]);
+    if (type === "paper-conference" && msg.event) set(it, "publisher-place", msg.event.location);
+    if (type === "book" || type === "chapter") set(it, "ISBN", (msg.ISBN || [])[0]);
     set(it, "ISSN", (msg.ISSN || [])[0]);
     it._format = "crossref";
     return finalize(it);

@@ -162,7 +162,7 @@
     var a = names(f.authors), e = names(f.editors);
     if (a.length) it.author = a;
     if (e.length) it.editor = e;
-    ["title", "container-title", "volume", "issue", "publisher", "publisher-place", "edition", "URL", "PMID", "ISBN"].forEach(function (k) {
+    ["title", "container-title", "collection-title", "volume", "issue", "publisher", "publisher-place", "edition", "genre", "number", "URL", "PMID", "ISBN"].forEach(function (k) {
       if (trim(f[k])) it[k] = trim(f[k]);
     });
     if (trim(f.page)) it.page = P.expandPages(trim(f.page));
@@ -196,7 +196,8 @@
     }
     return out.length ? out.join("-") : str(d.raw || d.literal);
   }
-  var EDIT_TEXT = ["title", "container-title", "volume", "issue", "page", "publisher", "publisher-place", "edition", "URL", "PMID", "ISBN", "DOI"];
+  var EDIT_TEXT = ["title", "container-title", "collection-title", "volume", "issue", "page", "publisher", "publisher-place", "edition", "genre", "number",
+    "URL", "PMID", "ISBN", "DOI"];
   function fieldsOf(it) {
     var f = { type: str(it.type) || "article-journal", authors: nameLines(it.author), editors: nameLines(it.editor),
       year: dateText(it.issued), accessed: dateText(it.accessed),
@@ -263,6 +264,36 @@
       var it = applyFields(JSON.parse(itemJson), JSON.parse(fieldsJson));
       return JSON.stringify({ itemJson: JSON.stringify(it), label: label(it) });
     } catch (e) { return asError(e); }
+  }
+
+  // ================================================================ must fields
+  // What each type must have (the form's field names; "authors|editors": one of them is enough), with the
+  // form's label. A type not listed is Other ("document").
+  var MUSTS = {
+    "article-journal": [["title", "Title"], ["authors", "Authors"], ["year", "Year"], ["container-title", "Journal"], ["volume", "Volume"], ["page", "Pages"]],
+    "book": [["title", "Title"], ["authors|editors", "Authors or Editors"], ["year", "Year"], ["publisher", "Publisher"]],
+    "chapter": [["title", "Chapter title"], ["authors", "Authors"], ["container-title", "Book title"], ["year", "Year"], ["publisher", "Publisher"], ["page", "Pages"]],
+    "paper-conference": [["title", "Title"], ["authors", "Authors"], ["container-title", "Conference or proceedings"], ["year", "Year"]],
+    "thesis": [["title", "Title"], ["authors", "Author"], ["year", "Year"], ["genre", "Thesis type"], ["publisher", "University"]],
+    "report": [["title", "Title"], ["authors", "Authors or organisation"], ["year", "Year"], ["publisher", "Institution"]],
+    "webpage": [["title", "Page title"], ["URL", "Web address"], ["accessed", "Accessed"]],
+    "document": [["title", "Title"], ["year", "Year"]]
+  };
+  function mustsOf(type) { return MUSTS[type] || MUSTS.document; }
+  // the labels of the must fields a reference lacks
+  function missingOf(it) {
+    var f = fieldsOf(it), out = [];
+    mustsOf(str(it.type)).forEach(function (m) {
+      var any = m[0].split("|").some(function (k) { return trim(f[k]); });
+      if (!any) out.push(m[1]);
+    });
+    return out;
+  }
+  // a reference (JSON) -> the must fields it lacks, as "Journal, Volume, Pages" ("" when none)
+  function rsMissing(itemJson) { try { return missingOf(JSON.parse(itemJson)).join(", "); } catch (e) { return ""; } }
+  // a type -> its must fields for the form: [{keys: ["authors", "editors"], label}]
+  function rsMustFields(type) {
+    return JSON.stringify(mustsOf(str(type)).map(function (m) { return { keys: m[0].split("|"), label: m[1] }; }));
   }
 
   // A Crossref record (the whole answer for one DOI) -> [item] (JSON)
@@ -607,10 +638,10 @@
   root.rsFindMatch = rsFindMatch; root.rsCrossrefCandidates = rsCrossrefCandidates; root.rsSetPdf = rsSetPdf;
   root.rsDoiVariants = rsDoiVariants; root.rsFindPdf = rsFindPdf; root.rsItemInfo = rsItemInfo; root.rsLabel = rsLabel; root.rsFromCrossrefChecked = rsFromCrossrefChecked;
   root.rsDelete = rsDelete; root.rsAddFolders = rsAddFolders; root.rsParsedCandidates = rsParsedCandidates; root.rsAddSupp = rsAddSupp; root.rsItemByDoi = rsItemByDoi;
-  root.rsItemFields = rsItemFields; root.rsFieldsOfItem = rsFieldsOfItem; root.rsUpdateItem = rsUpdateItem; root.rsEditItem = rsEditItem;
+  root.rsItemFields = rsItemFields; root.rsFieldsOfItem = rsFieldsOfItem; root.rsUpdateItem = rsUpdateItem; root.rsEditItem = rsEditItem; root.rsMissing = rsMissing; root.rsMustFields = rsMustFields;
   if (typeof module !== "undefined" && module.exports)
     module.exports = { rsParse: rsParse, rsAddParsed: rsAddParsed, rsLastLibrary: rsLastLibrary, rsSelfTest: rsSelfTest, rsCount: rsCount, rsNewLibrary: rsNewLibrary, rsAdd: rsAdd, rsList: rsList, rsDelete: rsDelete,
       rsMakeItem: rsMakeItem, rsFromCrossref: rsFromCrossref, rsPdfClues: rsPdfClues, rsFindMatch: rsFindMatch,
       rsCrossrefCandidates: rsCrossrefCandidates, rsSetPdf: rsSetPdf, rsDoiVariants: rsDoiVariants, rsFindPdf: rsFindPdf, rsItemInfo: rsItemInfo, rsLabel: rsLabel, rsFromCrossrefChecked: rsFromCrossrefChecked, rsAddFolders: rsAddFolders, rsParsedCandidates: rsParsedCandidates, rsAddSupp: rsAddSupp, rsItemByDoi: rsItemByDoi,
-      rsItemFields: rsItemFields, rsFieldsOfItem: rsFieldsOfItem, rsUpdateItem: rsUpdateItem, rsEditItem: rsEditItem };
+      rsItemFields: rsItemFields, rsFieldsOfItem: rsFieldsOfItem, rsUpdateItem: rsUpdateItem, rsEditItem: rsEditItem, rsMissing: rsMissing, rsMustFields: rsMustFields };
 })(typeof window !== "undefined" ? window : this);

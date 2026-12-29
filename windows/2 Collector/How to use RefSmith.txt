@@ -56,8 +56,20 @@ THE WINDOW, STEP BY STEP
                               it there with the Word panel's Edit.
    Add from citation file...  citation files already on your computer.
    Add by hand                type in a journal article, book, book chapter,
-                              web page, report or other reference.
+                              conference paper, thesis, report, web page or
+                              other reference.
                               Authors and editors: one per line, "Family, Given".
+                              Fields marked * are musts; an empty must box has
+                              an amber edge. Musts: journal article - title,
+                              authors, year, journal, volume, pages; book -
+                              title, authors or editors, year, publisher;
+                              chapter - chapter title, authors, book title,
+                              year, publisher, pages; conference paper - title,
+                              authors, conference or proceedings, year; thesis -
+                              title, author, year, thesis type, university;
+                              report - title, authors or organisation, year,
+                              institution; web page - title, web address,
+                              accessed; other - title, year.
    PMID / DOI...              fetch references from PubMed or Crossref.
 
 4  Find citation from a PDF
@@ -68,8 +80,11 @@ THE WINDOW, STEP BY STEP
      - if not, it fetches the reference from Crossref and adds it.
    You always see a review first, even for one PDF; nothing is added until
    you click "Add ticked":
-     Ready      found with confidence (ticked). "All" ticks or unticks them.
-     Needs you  not sure which paper. Click a row to fix it: pick a possible
+     Ready      found with confidence, and its must fields are filled (ticked).
+                "All" ticks or unticks them.
+     Needs you  not sure which paper, or found but must fields are empty
+                (the row says "Missing: ..."; use Edit to fill them in, then
+                Confirm). Click a row to fix it: pick a possible
                 paper, paste a DOI, PMID, link or title, drop a citation file,
                 or type it in. The chosen paper's details show in full (with
                 "Open at DOI"): read them, then Confirm (ticks the row), Edit...
