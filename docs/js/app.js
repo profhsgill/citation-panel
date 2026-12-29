@@ -13,9 +13,8 @@
     { id: "modern-language-association", name: "MLA (9th)", file: "csl/modern-language-association.csl" },
     { id: "vancouver", name: "Vancouver (NLM)", file: "csl/vancouver.csl" }
   ];
-  var TYPES = [["article-journal", "Journal article"], ["book", "Book"], ["chapter", "Book chapter"],
-    ["paper-conference", "Conference paper"], ["report", "Report"], ["thesis", "Thesis"],
-    ["webpage", "Web page"], ["patent", "Patent"], ["dataset", "Dataset"], ["document", "Other"]];
+  // the types of reference: ONE shared list (parsers.js refTypes), the same as both collectors'
+  var TYPES = P.refTypes().map(function (t) { return [t.type, t.label]; });
 
   var S = {
     lib: emptyLibrary(), locale: null, styleCache: {}, selected: {}, open: {}, editing: null,
@@ -1018,34 +1017,19 @@
       '<button class="link danger" data-act="delete">' + (S.confirmDelete === it.id ? "Click again to delete" : "Delete") + "</button></div></div>";
   }
 
-  // Which fields the edit form shows for each type of reference (label, field, half = side by side).
+  // Which fields the edit form shows for each type: the shared list (parsers.js refTypes), the same as both collectors'.
+  // -> { title, author: [label, field, half, rows], main: [...], more: [...] } (a field's hint goes after its label)
   function formFields(type) {
-    var J = /^article-(journal|magazine|newspaper)$/.test(type), W = /^(webpage|post|post-weblog)$/.test(type);
-    if (J) return { main: [["Journal", "container-title"], ["Journal abbreviation (e.g. J. Am. Chem. Soc.)", "container-title-short"], ["#hint"],
-        ["Year", "year", 1], ["Month (1-12)", "month", 1], ["Volume", "volume", 1], ["Issue", "issue", 1],
-        ["Pages / article no.", "page", 1], ["DOI", "DOI", 1]],
-      more: [["Publisher", "publisher"], ["URL", "URL"]] };
-    if (W) return { main: [["Website name (e.g. WHO)", "container-title"], ["URL", "URL"],
-        ["Accessed on", "accessed", 1], ["Published (year)", "year", 1]],
-      more: [["Published (month 1-12)", "month"], ["DOI", "DOI"]] };
-    if (type === "book") return { main: [["Editors (one per line: Family, Given)", "editor", 0, 2],
-        ["Publisher", "publisher", 1], ["Place", "publisher-place", 1], ["Year", "year", 1], ["Edition", "edition", 1],
-        ["ISBN", "ISBN", 1], ["DOI", "DOI", 1]],
-      more: [["URL", "URL"]] };
-    if (type === "chapter" || type === "paper-conference") return { main: [
-        [type === "chapter" ? "Book title" : "Conference / proceedings title", "container-title"],
-        ["Editors (one per line: Family, Given)", "editor", 0, 2],
-        ["Publisher", "publisher", 1], ["Place", "publisher-place", 1], ["Year", "year", 1], ["Pages", "page", 1],
-        ["DOI", "DOI", 1], ["ISBN", "ISBN", 1]],
-      more: [["URL", "URL"]] };
-    if (type === "report" || type === "thesis") return { main: [
-        [type === "thesis" ? "University" : "Institution", "publisher", 1], ["Place", "publisher-place", 1],
-        ["Year", "year", 1], ["Month (1-12)", "month", 1],
-        [type === "thesis" ? "Thesis type (e.g. PhD thesis)" : "Report number", type === "thesis" ? "genre" : "number", 1], ["DOI", "DOI", 1],
-        ["URL", "URL"]],
-      more: [] };
-    return { main: [["Year", "year", 1], ["Month (1-12)", "month", 1], ["Publisher", "publisher", 1], ["DOI", "DOI", 1], ["URL", "URL"]],
-      more: [["Journal / book / website", "container-title"]] };
+    var t = P.refType(type), out = { title: ["Title", "title", 0, 2], author: ["Authors", "author", 0, 3], main: [], more: [] };
+    t.fields.forEach(function (f) {
+      var label = f.hint ? f.label + " (" + f.hint + ")" : f.label;
+      var def = [label, f.key, f.half ? 1 : 0, f.lines || 0];
+      if (f.key === "title") { out.title = def; return; }
+      if (f.key === "author") { out.author = def; return; }
+      (f.more ? out.more : out.main).push(def);
+      if (f.abbrHint) out.main.push(["#hint"]);
+    });
+    return out;
   }
 
   function fieldValue(src, f) {
@@ -1094,9 +1078,6 @@
     var isNew = S.newRef === it.id;
     var buttons = '<button data-act="cancelEdit" title="Esc">Cancel</button>' +
       '<button class="primary" data-act="saveEdit" title="Ctrl+Enter">Save</button>';
-    var authorLabel = /^(webpage|post|post-weblog|report)$/.test(type)
-      ? "Authors (one per line: Family, Given \u2014 or an organisation, e.g. World Health Organization)"
-      : "Authors (one per line: Family, Given)";
     // Topics: each a pill with x; type a topic and press Enter to add it (topics other references have are suggested)
     var all = {}; Object.keys(S.lib.items).forEach(function (k) { (S.lib.items[k].cpFolders || []).forEach(function (x) { all[String(x)] = true; }); });
     var topics = '<div><label>Topics</label><div class="topics-edit">' + topicPills(val("topics")) +
@@ -1104,7 +1085,7 @@
       '<datalist id="topicList">' + Object.keys(all).sort().map(function (x) { return '<option value="' + esc(x) + '">'; }).join("") + "</datalist>" +
       '<input type="hidden" data-f="topics" value="' + esc(val("topics")) + '"></div>';
     return '<div class="edit-bar"><b>' + (isNew ? "New reference" : "Edit reference") + "</b>" + buttons + "</div>" +
-      '<div class="edit">' + typeSel + field("Title", "title", 2) + field(authorLabel, "author", 3) +
+      '<div class="edit">' + typeSel + field(spec.title[0], "title", spec.title[3]) + field(spec.author[0], "author", spec.author[3]) +
       list(spec.main) + topics +
       (spec.more.length ? '<details class="more"><summary>More fields</summary>' + list(spec.more) + "</details>" : "") +
       (isNew ? "" : '<div class="danger-zone"><button class="danger" data-act="delete">Delete reference</button></div>') + "</div>";
@@ -1201,8 +1182,8 @@
     if (S.editDraft) delete S.editDraft[id];
     it.type = v.type;
     // only fields that are in the form are changed; fields hidden for this type keep their values
-    ["title", "container-title", "container-title-short", "volume", "issue", "page", "publisher", "publisher-place",
-     "URL", "edition", "ISBN", "genre", "number"].forEach(function (k) {
+    ["title", "container-title", "container-title-short", "collection-title", "volume", "issue", "page", "publisher", "publisher-place",
+     "URL", "edition", "ISBN", "genre", "number", "PMID"].forEach(function (k) {
       if (!(k in v)) return;
       if (v[k]) it[k] = v[k]; else delete it[k];
     });
@@ -1509,6 +1490,8 @@
 
   // ---------------------------------------------------------------- wiring
   function wire() {
+    // the New reference menu: the shared list of types (the same as the edit form's and both collectors')
+    $("typeMenu").innerHTML = TYPES.map(function (t) { return '<button data-new="' + t[0] + '">' + esc(t[1]) + "</button>"; }).join("");
     // "From files" looks pressed while the file window is open; afterwards no focus ring is left on it.
     // "Library" and "Citation files" look pressed while their file window is open; afterwards no focus ring is left.
     var importDone = function () { S.filePending = false; ["btnImport", "btnLib", "btnAdd"].forEach(function (id) { var b = $(id); b.classList.remove("on"); b.blur(); }); };

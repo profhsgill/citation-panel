@@ -617,6 +617,92 @@
     return filled;
   }
 
+  // ================================================================ reference types and their fields
+  // ONE list for every RefSmith form: the Word panel, the Windows collector and the Mac collector. Change it here only.
+  // A field: [key, label, options]. Keys are the reference's own field names (author and editor: one per line,
+  // "Family, Given"; year and month: the date published; accessed: a full date).
+  // options: must (the reference needs it), hint (shown inside the empty box; the Word panel shows it after the label),
+  //   lines (a box of several lines), half (the Word panel puts it beside the next one), more (the Word panel puts it
+  //   under "More fields"), abbrHint (the Word panel shows its journal-abbreviation hint after it)
+  // mustOne: fields of which one is enough (book: authors or editors), with the label the "missing" note uses.
+  var NAMES_HINT = "One per line: Family, Given";
+  var REF_TYPES = [
+    { type: "article-journal", label: "Journal article", fields: [
+      ["title", "Title", { must: 1, lines: 2 }], ["author", "Authors", { must: 1, lines: 3, hint: NAMES_HINT }],
+      ["container-title", "Journal", { must: 1 }], ["container-title-short", "Journal abbreviation", { hint: "e.g. J. Am. Chem. Soc.", abbrHint: 1 }],
+      ["year", "Year", { must: 1, half: 1 }], ["month", "Month", { half: 1, hint: "1-12" }], ["volume", "Volume", { must: 1, half: 1 }],
+      ["issue", "Issue", { half: 1 }], ["page", "Pages / article no.", { must: 1, half: 1 }], ["DOI", "DOI", { half: 1 }],
+      ["PMID", "PMID", { half: 1 }], ["publisher", "Publisher", { more: 1 }], ["URL", "URL", { more: 1 }]] },
+    { type: "book", label: "Book", mustOne: [["author|editor", "Authors or Editors"]], fields: [
+      ["title", "Title", { must: 1, lines: 2 }], ["author", "Authors", { lines: 3, hint: NAMES_HINT }], ["editor", "Editors", { lines: 2, hint: NAMES_HINT }],
+      ["publisher", "Publisher", { must: 1, half: 1 }], ["publisher-place", "Place", { half: 1 }], ["year", "Year", { must: 1, half: 1 }],
+      ["month", "Month", { half: 1, hint: "1-12" }], ["edition", "Edition", { half: 1 }], ["collection-title", "Series", { half: 1 }],
+      ["ISBN", "ISBN", { half: 1 }], ["DOI", "DOI", { half: 1 }], ["URL", "URL", { more: 1 }]] },
+    { type: "chapter", label: "Book chapter", fields: [
+      ["title", "Chapter title", { must: 1, lines: 2 }], ["author", "Authors", { must: 1, lines: 3, hint: NAMES_HINT }],
+      ["editor", "Editors", { lines: 2, hint: NAMES_HINT }], ["container-title", "Book title", { must: 1 }], ["collection-title", "Series", {}],
+      ["publisher", "Publisher", { must: 1, half: 1 }], ["publisher-place", "Place", { half: 1 }], ["year", "Year", { must: 1, half: 1 }],
+      ["month", "Month", { half: 1, hint: "1-12" }], ["page", "Pages", { half: 1 }], ["edition", "Edition", { half: 1 }],
+      ["DOI", "DOI", { half: 1 }], ["ISBN", "ISBN", { half: 1 }], ["URL", "URL", { more: 1 }]] },
+    { type: "paper-conference", label: "Conference paper", fields: [
+      ["title", "Title", { must: 1, lines: 2 }], ["author", "Authors", { must: 1, lines: 3, hint: NAMES_HINT }],
+      ["editor", "Editors", { lines: 2, hint: NAMES_HINT }], ["container-title", "Conference or proceedings", { must: 1 }],
+      ["publisher", "Publisher", { half: 1 }], ["publisher-place", "Place", { half: 1 }], ["year", "Year", { must: 1, half: 1 }],
+      ["month", "Month", { half: 1, hint: "1-12" }], ["page", "Pages", { half: 1 }], ["DOI", "DOI", { half: 1 }],
+      ["ISBN", "ISBN", { half: 1 }], ["URL", "URL", { more: 1 }]] },
+    { type: "report", label: "Report", fields: [
+      ["title", "Title", { must: 1, lines: 2 }], ["author", "Authors or organisation", { must: 1, lines: 3, hint: NAMES_HINT + ", or an organisation" }],
+      ["publisher", "Institution", { must: 1, half: 1 }], ["publisher-place", "Place", { half: 1 }], ["year", "Year", { must: 1, half: 1 }],
+      ["month", "Month", { half: 1, hint: "1-12" }], ["number", "Report number", { half: 1 }], ["DOI", "DOI", { half: 1 }], ["URL", "URL", {}]] },
+    { type: "thesis", label: "Thesis", fields: [
+      ["title", "Title", { must: 1, lines: 2 }], ["author", "Author", { must: 1, lines: 2, hint: NAMES_HINT }],
+      ["publisher", "University", { must: 1, half: 1 }], ["publisher-place", "Place", { half: 1 }], ["year", "Year", { must: 1, half: 1 }],
+      ["month", "Month", { half: 1, hint: "1-12" }], ["genre", "Thesis type", { must: 1, half: 1, hint: "e.g. Ph.D. Thesis" }],
+      ["DOI", "DOI", { half: 1 }], ["URL", "URL", {}]] },
+    { type: "webpage", label: "Web page", fields: [
+      ["title", "Page title", { must: 1, lines: 2 }], ["author", "Authors or organisation", { lines: 3, hint: NAMES_HINT + ", or an organisation" }],
+      ["container-title", "Website", { hint: "e.g. WHO" }], ["URL", "URL", { must: 1 }], ["accessed", "Accessed", { must: 1, half: 1 }],
+      ["year", "Year published", { half: 1 }], ["month", "Month published", { more: 1, hint: "1-12" }], ["DOI", "DOI", { more: 1 }]] },
+    { type: "patent", label: "Patent", fields: [
+      ["title", "Title", { must: 1, lines: 2 }], ["author", "Authors", { lines: 3, hint: NAMES_HINT }],
+      ["year", "Year", { must: 1, half: 1 }], ["month", "Month", { half: 1, hint: "1-12" }], ["publisher", "Publisher", { half: 1 }],
+      ["DOI", "DOI", { half: 1 }], ["URL", "URL", {}], ["container-title", "Journal / book / website", { more: 1 }]] },
+    { type: "dataset", label: "Dataset", fields: [
+      ["title", "Title", { must: 1, lines: 2 }], ["author", "Authors", { lines: 3, hint: NAMES_HINT }],
+      ["year", "Year", { must: 1, half: 1 }], ["month", "Month", { half: 1, hint: "1-12" }], ["publisher", "Publisher", { half: 1 }],
+      ["DOI", "DOI", { half: 1 }], ["URL", "URL", {}], ["container-title", "Journal / book / website", { more: 1 }]] },
+    { type: "document", label: "Other", fields: [
+      ["title", "Title", { must: 1, lines: 2 }], ["author", "Authors", { lines: 3, hint: NAMES_HINT }],
+      ["container-title", "Published in", {}], ["year", "Year", { must: 1, half: 1 }], ["month", "Month", { half: 1, hint: "1-12" }],
+      ["publisher", "Publisher", { half: 1 }], ["DOI", "DOI", { half: 1 }], ["URL", "URL", {}]] }
+  ];
+  function copy(x) { return JSON.parse(JSON.stringify(x)); }
+  // every type: [{type, label, fields: [{key, label, must, hint, lines, half, more, abbrHint}]}]
+  function refTypes() {
+    return REF_TYPES.map(function (t) {
+      return { type: t.type, label: t.label, fields: t.fields.map(function (f) { var o = copy(f[2]); o.key = f[0]; o.label = f[1]; return o; }) };
+    });
+  }
+  // one type (a type the list does not have: Other's fields)
+  function refType(type) {
+    var all = refTypes();
+    for (var i = 0; i < all.length; i++) if (all[i].type === type) return all[i];
+    return all[all.length - 1];
+  }
+  // a type's must fields: [{keys: ["author", "editor"], label}] (one of the keys is enough)
+  function mustsOf(type) {
+    var t = refType(type), out = [], raw = null;
+    for (var i = 0; i < REF_TYPES.length; i++) if (REF_TYPES[i].type === t.type) raw = REF_TYPES[i];
+    t.fields.forEach(function (f) { if (f.must) out.push({ keys: [f.key], label: f.label }); });
+    (raw.mustOne || []).forEach(function (m) {
+      // placed where its first field is
+      var at = 0; t.fields.forEach(function (f, i) { if (f.key === m[0].split("|")[0]) at = i; });
+      var before = out.filter(function (o) { return t.fields.map(function (f) { return f.key; }).indexOf(o.keys[0]) < at; }).length;
+      out.splice(before, 0, { keys: m[0].split("|"), label: m[1] });
+    });
+    return out;
+  }
+
   // When a reference was added to a library: one field (_collected, ISO time) for the Word panel and both collectors.
   function stampAdded(it) { it._collected = new Date().toISOString(); return it; }
   function addedTime(it) { var t = Date.parse((it && it._collected) || ""); return isNaN(t) ? 0 : t; }
@@ -625,7 +711,7 @@
     dotAbbrev: dotAbbrev, cleanDOI: cleanDOI, fromCrossref: fromCrossref, keysOf: keysOf,
     mergeInto: mergeInto, expandPages: expandPages,
     journalTitleCase: journalTitleCase, nlmJournal: nlmJournal,
-    stampAdded: stampAdded, addedTime: addedTime };
+    stampAdded: stampAdded, addedTime: addedTime, refTypes: refTypes, refType: refType, mustsOf: mustsOf };
   root.CPParsers = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof window !== "undefined" ? window : globalThis);

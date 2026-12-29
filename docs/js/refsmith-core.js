@@ -170,22 +170,30 @@
       str(text).split(/\r?\n|;/).forEach(function (l) { var n = P.parseName(l); if (n) out.push(n); });
       return out;
     }
-    var a = names(f.authors), e = names(f.editors);
+    var a = names(f.author), e = names(f.editor);
     if (a.length) it.author = a;
     if (e.length) it.editor = e;
-    ["title", "container-title", "collection-title", "volume", "issue", "publisher", "publisher-place", "edition", "genre", "number", "URL", "PMID", "ISBN"].forEach(function (k) {
+    ["title", "container-title", "container-title-short", "collection-title", "volume", "issue", "publisher", "publisher-place", "edition", "genre", "number", "URL", "PMID", "ISBN"].forEach(function (k) {
       if (trim(f[k])) it[k] = trim(f[k]);
     });
     if (trim(f.page)) it.page = P.expandPages(trim(f.page));
     if (trim(f.DOI)) it.DOI = P.cleanDOI(f.DOI) || trim(f.DOI);
-    if (trim(f.year)) { var d = P.parseDate(trim(f.year)); if (d) it.issued = d; }
+    var ym = yearMonth(f.year, f.month); if (ym) it.issued = { "date-parts": [ym] };
     if (trim(f.accessed)) { var ad = P.parseDate(trim(f.accessed)); if (ad) it.accessed = ad; }
     if (!it.title) throw new Error("a title is needed");
     return JSON.stringify([it]);
   }
 
+  // The form's Year and Month -> [year] or [year, month] (null without a year)
+  function yearMonth(year, month) {
+    var y = parseInt(trim(year), 10), m = parseInt(trim(month), 10);
+    if (!(y >= 1000 && y <= 9999)) return null;
+    return (m >= 1 && m <= 12) ? [y, m] : [y];
+  }
+
   // ================================================================ editing a reference
-  // The form's fields for a reference (authors and editors one per line "Family, Given"; the date as 2005 or 2005-03-15),
+  // The form's fields for a reference (author and editor one per line "Family, Given"; the date published as Year and
+  // Month; accessed as 2005-03-15). Which fields a type has: the shared list (parsers.js refTypes).
   // and the form's fields put back: only a field whose text was changed is changed; every other field of the
   // reference (its PDF, supplements, folders, note, and fields the form does not show) stays as it was.
   function isArr(v) { return Object.prototype.toString.call(v) === "[object Array]"; }
@@ -207,11 +215,12 @@
     }
     return out.length ? out.join("-") : str(d.raw || d.literal);
   }
-  var EDIT_TEXT = ["title", "container-title", "collection-title", "volume", "issue", "page", "publisher", "publisher-place", "edition", "genre", "number",
-    "URL", "PMID", "ISBN", "DOI"];
+  var EDIT_TEXT = ["title", "container-title", "container-title-short", "collection-title", "volume", "issue", "page", "publisher", "publisher-place",
+    "edition", "genre", "number", "URL", "PMID", "ISBN", "DOI"];
+  function datePart(d, i) { var p = (d && isArr(d["date-parts"]) && isArr(d["date-parts"][0])) ? d["date-parts"][0] : []; return p[i] ? String(+p[i]) : ""; }
   function fieldsOf(it) {
-    var f = { type: str(it.type) || "article-journal", authors: nameLines(it.author), editors: nameLines(it.editor),
-      year: dateText(it.issued), accessed: dateText(it.accessed),
+    var f = { type: str(it.type) || "article-journal", author: nameLines(it.author), editor: nameLines(it.editor),
+      year: datePart(it.issued, 0) || str((it.issued || {}).raw || (it.issued || {}).literal), month: datePart(it.issued, 1), accessed: dateText(it.accessed),
       topics: (isArr(it.cpFolders) ? it.cpFolders : []).join("\r\n") };   // topics: kept in cpFolders, one per line
     EDIT_TEXT.forEach(function (k) { var v = it[k]; if (isArr(v)) v = v[0]; f[k] = str(v); });
     return f;
@@ -225,9 +234,18 @@
     var it = JSON.parse(JSON.stringify(old)), was = fieldsOf(old);
     function changed(k) { return f.hasOwnProperty(k) && trim(f[k]) !== trim(was[k]); }
     if (trim(f.type) && trim(f.type) !== str(old.type)) it.type = trim(f.type);
-    if (changed("authors")) { var a = nameList(f.authors); if (a.length) it.author = a; else delete it.author; }
-    if (changed("editors")) { var e = nameList(f.editors); if (e.length) it.editor = e; else delete it.editor; }
-    if (changed("year")) { var d = trim(f.year) ? P.parseDate(trim(f.year)) : null; if (d) it.issued = d; else delete it.issued; }
+    if (changed("author")) { var a = nameList(f.author); if (a.length) it.author = a; else delete it.author; }
+    if (changed("editor")) { var e = nameList(f.editor); if (e.length) it.editor = e; else delete it.editor; }
+    // the date published: Year and Month (a day it had is kept while its year and month stay the same)
+    if (changed("year") || changed("month")) {
+      var ym = yearMonth(f.hasOwnProperty("year") ? f.year : was.year, f.hasOwnProperty("month") ? f.month : was.month);
+      if (!ym) delete it.issued;
+      else {
+        var prev = (old.issued && isArr(old.issued["date-parts"]) && isArr(old.issued["date-parts"][0])) ? old.issued["date-parts"][0] : [];
+        if (ym.length === 2 && +prev[0] === ym[0] && +prev[1] === ym[1] && prev[2]) ym.push(+prev[2]);
+        it.issued = { "date-parts": [ym] };
+      }
+    }
     if (changed("topics")) {
       var seen = {}, tl = [];
       str(f.topics).split(/\r?\n/).forEach(function (x) { x = trim(x); if (x && !seen[x.toLowerCase()]) { seen[x.toLowerCase()] = true; tl.push(x); } });
@@ -278,19 +296,9 @@
   }
 
   // ================================================================ must fields
-  // What each type must have (the form's field names; "authors|editors": one of them is enough), with the
-  // form's label. A type not listed is Other ("document").
-  var MUSTS = {
-    "article-journal": [["title", "Title"], ["authors", "Authors"], ["year", "Year"], ["container-title", "Journal"], ["volume", "Volume"], ["page", "Pages"]],
-    "book": [["title", "Title"], ["authors|editors", "Authors or Editors"], ["year", "Year"], ["publisher", "Publisher"]],
-    "chapter": [["title", "Chapter title"], ["authors", "Authors"], ["container-title", "Book title"], ["year", "Year"], ["publisher", "Publisher"]],
-    "paper-conference": [["title", "Title"], ["authors", "Authors"], ["container-title", "Conference or proceedings"], ["year", "Year"]],
-    "thesis": [["title", "Title"], ["authors", "Author"], ["year", "Year"], ["genre", "Thesis type"], ["publisher", "University"]],
-    "report": [["title", "Title"], ["authors", "Authors or organisation"], ["year", "Year"], ["publisher", "Institution"]],
-    "webpage": [["title", "Page title"], ["URL", "Web address"], ["accessed", "Accessed"]],
-    "document": [["title", "Title"], ["year", "Year"]]
-  };
-  function mustsOf(type) { return MUSTS[type] || MUSTS.document; }
+  // What each type must have: the shared list (parsers.js mustsOf), the same for the Word panel and both collectors.
+  // -> [["author|editor", "Authors or Editors"], ...] (form field names; one of them is enough)
+  function mustsOf(type) { return P.mustsOf(type).map(function (m) { return [m.keys.join("|"), m.label]; }); }
   // the labels of the must fields a reference lacks
   function missingOf(it) {
     var f = fieldsOf(it), out = [];
@@ -320,10 +328,10 @@
       return JSON.stringify({ itemJson: JSON.stringify(it), label: label(it), filled: filled.join(", ") });
     } catch (e) { return asError(e); }
   }
-  // a type -> its must fields for the form: [{keys: ["authors", "editors"], label}]
-  function rsMustFields(type) {
-    return JSON.stringify(mustsOf(str(type)).map(function (m) { return { keys: m[0].split("|"), label: m[1] }; }));
-  }
+  // a type -> its must fields for the form: [{keys: ["author", "editor"], label}]
+  function rsMustFields(type) { return JSON.stringify(P.mustsOf(str(type))); }
+  // the shared list of types and their fields (parsers.js refTypes), for the collectors' forms
+  function rsRefTypes() { return JSON.stringify(P.refTypes()); }
 
   // A Crossref record (the whole answer for one DOI) -> [item] (JSON)
   function rsFromCrossref(jsonText) {
@@ -770,10 +778,10 @@
   root.rsFindMatch = rsFindMatch; root.rsCrossrefCandidates = rsCrossrefCandidates; root.rsSetPdf = rsSetPdf;
   root.rsDoiVariants = rsDoiVariants; root.rsFindPdf = rsFindPdf; root.rsItemInfo = rsItemInfo; root.rsLabel = rsLabel; root.rsFromCrossrefChecked = rsFromCrossrefChecked;
   root.rsDelete = rsDelete; root.rsAddFolders = rsAddFolders; root.rsParsedCandidates = rsParsedCandidates; root.rsAddSupp = rsAddSupp; root.rsItemByDoi = rsItemByDoi;
-  root.rsPreview = rsPreview; root.rsItemFields = rsItemFields; root.rsFieldsOfItem = rsFieldsOfItem; root.rsUpdateItem = rsUpdateItem; root.rsEditItem = rsEditItem; root.rsMissing = rsMissing; root.rsSplitRecords = rsSplitRecords; root.rsAttachRecordText = rsAttachRecordText; root.rsRecordTexts = rsRecordTexts; root.rsNameParts = rsNameParts; root.rsStampRecord = rsStampRecord; root.rsSetRecord = rsSetRecord; root.rsExisting = rsExisting; root.rsFillFromPubMed = rsFillFromPubMed; root.rsMustFields = rsMustFields;
+  root.rsPreview = rsPreview; root.rsItemFields = rsItemFields; root.rsFieldsOfItem = rsFieldsOfItem; root.rsUpdateItem = rsUpdateItem; root.rsEditItem = rsEditItem; root.rsMissing = rsMissing; root.rsSplitRecords = rsSplitRecords; root.rsAttachRecordText = rsAttachRecordText; root.rsRecordTexts = rsRecordTexts; root.rsNameParts = rsNameParts; root.rsStampRecord = rsStampRecord; root.rsSetRecord = rsSetRecord; root.rsExisting = rsExisting; root.rsFillFromPubMed = rsFillFromPubMed; root.rsRefTypes = rsRefTypes; root.rsMustFields = rsMustFields; root.rsRefTypes = rsRefTypes;
   if (typeof module !== "undefined" && module.exports)
     module.exports = { rsParse: rsParse, rsAddParsed: rsAddParsed, rsLastLibrary: rsLastLibrary, rsSelfTest: rsSelfTest, rsCount: rsCount, rsNewLibrary: rsNewLibrary, rsAdd: rsAdd, rsList: rsList, rsDelete: rsDelete,
       rsMakeItem: rsMakeItem, rsFromCrossref: rsFromCrossref, rsPdfClues: rsPdfClues, rsFindMatch: rsFindMatch,
       rsCrossrefCandidates: rsCrossrefCandidates, rsSetPdf: rsSetPdf, rsDoiVariants: rsDoiVariants, rsFindPdf: rsFindPdf, rsItemInfo: rsItemInfo, rsLabel: rsLabel, rsFromCrossrefChecked: rsFromCrossrefChecked, rsAddFolders: rsAddFolders, rsParsedCandidates: rsParsedCandidates, rsAddSupp: rsAddSupp, rsItemByDoi: rsItemByDoi,
-      rsPreview: rsPreview, rsItemFields: rsItemFields, rsFieldsOfItem: rsFieldsOfItem, rsUpdateItem: rsUpdateItem, rsEditItem: rsEditItem, rsMissing: rsMissing, rsSplitRecords: rsSplitRecords, rsAttachRecordText: rsAttachRecordText, rsRecordTexts: rsRecordTexts, rsNameParts: rsNameParts, rsStampRecord: rsStampRecord, rsSetRecord: rsSetRecord, rsExisting: rsExisting, rsFillFromPubMed: rsFillFromPubMed, rsMustFields: rsMustFields };
+      rsPreview: rsPreview, rsItemFields: rsItemFields, rsFieldsOfItem: rsFieldsOfItem, rsUpdateItem: rsUpdateItem, rsEditItem: rsEditItem, rsMissing: rsMissing, rsSplitRecords: rsSplitRecords, rsAttachRecordText: rsAttachRecordText, rsRecordTexts: rsRecordTexts, rsNameParts: rsNameParts, rsStampRecord: rsStampRecord, rsSetRecord: rsSetRecord, rsExisting: rsExisting, rsFillFromPubMed: rsFillFromPubMed, rsMustFields: rsMustFields, rsRefTypes: rsRefTypes };
 })(typeof window !== "undefined" ? window : this);

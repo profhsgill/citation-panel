@@ -36,14 +36,8 @@
         <input id="idInput" type="text" placeholder="e.g. 40696115  10.1038/s41551-025-01451-3">
         <button id="btnIdAdd">Add</button>
       </div>
-      <div id="typeMenu" class="add-menu" hidden>
-        <button data-new="article-journal">Journal article</button>
-        <button data-new="book">Book</button>
-        <button data-new="chapter">Book chapter</button>
-        <button data-new="webpage">Web page</button>
-        <button data-new="report">Report or thesis</button>
-        <button data-new="document">Other</button>
-      </div>
+      <!-- filled from the shared list of types (parsers.js refTypes) -->
+      <div id="typeMenu" class="add-menu" hidden></div>
       <div class="search-row">
         <input id="search" type="search" placeholder="Search title, author, year, journal, DOI, PMID, note, topic&hellip;">
         <button id="btnSort" class="sort-btn" title="Sort the list"><svg class="sort-ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 3v10M1.8 10.8 4 13l2.2-2.2M8 4h6M8 8h4.5M8 12h3"/></svg><span id="sortLabel">Recently added</span><span class="sort-arrow">&#9662;</span></button>

@@ -52,11 +52,17 @@ Styles included: ACS, RSC, APA 7th, Chicago author-date, IEEE, MLA 9th, Vancouve
 - Crossref text is cleaned of web marks and codes (`crText` in parsers.js); abbreviation dots are not added after "&".
 - Each place has its own choice (settings `dlCiteMode`, `dlPdfMode`, `addMode`: auto = Add without asking, review = Review
   before adding); one reference under Review before adding opens `Show-HandForm -ReviewItemJson` (with a Library choice).
+- Reference types and their fields (labels, hints, must fields): ONE list, `refTypes` / `mustsOf` in parsers.js. The Word
+  panel's edit form and New menu, the Windows collector's forms and must checks (refsmith-core.js), and the Mac
+  collector all use it. The date published is kept as Year and Month (a day it came with stays while those are unchanged).
 - When a reference went into a library: `_collected` (ISO time), set and read only through `stampAdded` / `addedTime` in
   parsers.js, by the panel and both collectors.
-- One look for every window of the Windows collector, in RefSmith.ps1: `$PaintBtn` (buttons, bar items, tabs: hover grey
-  with a gold line that follows the rounded corners, click darker grey, open tab pale gold), `New-Bar` / `New-BarItem`,
-  `New-HeadBand` (navy band, gold line), `Set-MenuTheme` (menus) and `Show-Message` (in place of Windows' message box).
+- One look for every window of the Windows collector, in one file: `windows/2 Collector/files/RefSmith-theme.ps1`
+  (loaded first by RefSmith.ps1). It holds every colour, font and size (`$Ui`) and every drawing part: `$PaintBtn`
+  (buttons, bar items, tabs: hover grey with a gold line that follows the rounded corners, click darker grey, open tab
+  pale gold), `New-Btn`, `New-Bar` / `New-BarItem`, `New-HeadBand` / `$PaintNavyBand` (navy band, gold line), `New-Footer`,
+  `New-Card` / `New-Step`, `New-Link` / `New-IconLink`, `Add-BoxHint`, `Set-MenuTheme` (menus) and `Show-Message` (in
+  place of Windows' message box). RefSmith.ps1 uses these names and has no colours or fonts of its own.
   C# only where PowerShell cannot do it (scaled screens, the Windows hand cursor and taskbar identity, the list that does
   not jump, the column headings' sort arrow, hand and tip); shared logic in the JavaScript files, so the Mac has it too.
 - Topics are kept in each reference's `cpFolders` field (name kept so libraries and documents keep working).

@@ -30,8 +30,8 @@ Choose "More info" -> "Run anyway".
 
 THE WINDOW
 ----------
-At the top: the folder monitored and the library in use, and "Monitoring" (or
-"Paused"). Under it, four tabs. RefSmith opens on Library while no library is
+At the top: the folder monitored and the library in use (with how many
+references it has), and "Monitoring" (or "Paused"). Under it, four tabs. RefSmith opens on Library while no library is
 chosen, otherwise on References.
   Library                 the library RefSmith collects into, with Open...,
                           Switch (your recent libraries) and New... (a small
@@ -49,23 +49,26 @@ chosen, otherwise on References.
      Store file in library  citation files: always copied (greyed). PDFs: keep
                             a copy in Papers.
   References              what you do:
-     Needs your attention   how many references or PDFs wait for you, with
-                            "Check now..." (opens the review).
-     The dashed box takes PDFs, folders of PDFs and citation files dropped on
-     it; RefSmith works out which is which. While many PDFs are read, click it
-     to stop and review what is read so far.
-     PMID / DOI             type or paste PubMed IDs or DOIs.
-     Citation file          choose citation files already on your computer
+     Add references         the dashed box takes PDFs, folders of PDFs and
+                            citation files dropped on it; RefSmith works out
+                            which is which. While many PDFs are read, click it
+                            to stop and review what is read so far. Under it:
+       PMID / DOI           type or paste PubMed IDs or DOIs.
+       Citation file        choose citation files already on your computer
                             (or drag them onto the box).
-     PDF                    choose PDF files, or a whole folder (folders inside
+       PDF                  choose PDF files, or a whole folder (folders inside
                             it are included).
-     By hand                type in a journal article, book, book chapter,
-                            conference paper, thesis, report, web page or other
-                            reference.
-     Add without asking / Review before adding   for what you add (all four
-                            buttons and the box).
-     Store PDF in library   PDFs you add: keep a copy in Papers.
-     Show / edit references...
+       By hand              type in a reference (any type: journal article,
+                            book, chapter, conference paper, report, thesis,
+                            web page, patent, dataset, other).
+       Add without asking / Review before adding   for what you add (all four
+                            buttons and the box); Store PDF in library: PDFs
+                            you add are copied into Papers.
+     Needs your attention   (left, amber while something waits) how many
+                            references or PDFs wait for you, with "Check
+                            now..." (opens the review).
+     Your references        (right) how many references the library has, with
+                            "Show / edit references...":
                             the library's references, with columns PDF, Cite
                             (it has its citation file) and Added (the day it
                             went into the library). It opens newest added
