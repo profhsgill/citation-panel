@@ -28,108 +28,132 @@ The first time, Windows may warn that the file came from the internet.
 Choose "More info" -> "Run anyway".
 
 
-THE WINDOW, STEP BY STEP
-------------------------
-1  Folder to monitor
-   Normally your Downloads folder. "Change folder..." if your browser saves
-   downloads somewhere else.
+THE WINDOW
+----------
+Left, what you set once:
+  Library                 the library RefSmith collects into, with Open...,
+                          Switch (your recent libraries) and New....
+  Folder to monitor for downloads
+                          normally your Downloads folder ("Select..." if your
+                          browser saves downloads somewhere else).
+     Also monitor PDFs      when you download the PDF of a paper, RefSmith
+                            finds its reference too. PDFs that are not papers
+                            (forms, receipts) are left alone.
+     Store PDF in library   downloaded PDFs: keep a copy in Papers.
+     When a citation file arrives:
+       "Add without asking" (straight into the library), or
+       "Ask me which library" (RefSmith asks each time).
+Right, what you do:
+  Add references          four tiles:
+     PMID / DOI             type or paste PubMed IDs or DOIs.
+     Citation file          choose citation files already on your computer
+                            (or drag them onto the box below).
+     PDF                    choose PDF files, or a whole folder (folders inside
+                            it are included).
+     By hand                type in a journal article, book, book chapter,
+                            conference paper, thesis, report, web page or other
+                            reference. Authors and editors: one per line,
+                            "Family, Given".
+     The dashed box takes PDFs, folders of PDFs and citation files dropped on
+     it; RefSmith works out which is which. While many PDFs are read, click it
+     to stop and review what is read so far.
+     Store PDF in library   PDFs you add: keep a copy in Papers.
+  Need verification       how many references or PDFs wait for you, with
+                          "Check now..." (opens the review).
+  Show / edit references...
+                          the library's references: search; select and "Delete
+                          selected"; "Edit..." (or double-click) to correct a
+                          reference: only the fields you change are changed,
+                          its PDF stays with it; "Attach PDF..." to give a
+                          reference its PDF; "Open PDF" to open it. Documents
+                          that already cite a reference keep their own copy:
+                          correct it there with the Word panel's Edit.
+Bottom: the activity log ("Full log" opens all of it), Pause and Close.
 
-2  Library to use
-   Left: the library RefSmith collects into, with Open..., Switch (your recent
-   libraries) and New....
-   Right: what happens when a citation file arrives:
-     - "Ask me which library" (RefSmith asks each time), or
-     - "Add without asking" (it goes straight into the library; a notice next
-       to the clock says what was added).
-   "Also look up downloaded PDFs": when you download the PDF of a paper,
-   RefSmith finds its reference too. PDFs that are not papers (forms, receipts)
-   are left alone.
 
-3  Edit library
-   Show references...         the library's references: search; select and
-                              "Delete selected"; "Edit..." (or double-click)
-                              to correct a reference: only the fields you
-                              change are changed, its PDF stays with it;
-                              "Attach PDF..." to give a reference its PDF;
-                              "Open PDF" to open it. Documents that already
-                              cite a reference keep their own copy: correct
-                              it there with the Word panel's Edit.
-   Add from citation file...  citation files already on your computer.
-   Add by hand                type in a journal article, book, book chapter,
-                              conference paper, thesis, report, web page or
-                              other reference.
-                              Authors and editors: one per line, "Family, Given".
-                              Fields marked * are musts; an empty must box has
-                              an amber edge. Musts: journal article - title,
-                              authors, year, journal, volume, pages; book -
-                              title, authors or editors, year, publisher;
-                              chapter - chapter title, authors, book title,
-                              year, publisher, pages; conference paper - title,
-                              authors, conference or proceedings, year; thesis -
-                              title, author, year, thesis type, university;
-                              report - title, authors or organisation, year,
-                              institution; web page - title, web address,
-                              accessed; other - title, year.
-   PMID / DOI...              fetch references from PubMed or Crossref.
+ONE WAY IN
+----------
+Every reference, from any source (PMID / DOI, citation files, PDFs, typed in,
+or the monitored Downloads folder), goes through the same steps:
+  1  Already in the library?  Not added again; it only gains fields it lacked
+     (a PDF is attached to it).
+  2  A must field empty?  If it has a DOI, PubMed is asked, and fills only the
+     empty fields (Crossref's are never replaced).
+  3  All must fields filled?  It is added; a notice next to the clock says how
+     many. If not, it waits in "Need verification" and the review opens.
+PDFs you add always open the review first (see below). Typed in: Save with an
+empty must box asks "Missing: ... Add it anyway?" (No goes back to the form).
 
-4  Find citation from a PDF
-   "Add PDF" -> choose PDF files, or a whole folder (folders inside it are
-   included). Or drop PDF files or folders on the dashed box.
-   RefSmith reads the DOI (or the title) inside each PDF, then:
-     - if the paper is already in the library, it attaches the PDF to it;
-     - if not, it fetches the reference from Crossref and adds it.
-   You always see a review first, even for one PDF; nothing is added until
-   you click "Add ticked":
-     Ready      found with confidence, and its must fields are filled (ticked).
-                "All" ticks or unticks them.
-     Needs you  not sure which paper, or found but must fields are empty
-                (the row says "Missing: ..."; use Edit to fill them in, then
-                Confirm). Click a row to fix it: pick a possible
-                paper, paste a DOI, PMID, link or title, drop a citation file,
-                or type it in. The chosen paper's details show in full (with
-                "Open at DOI"): read them, then Confirm (ticks the row), Edit...
-                (correct it first; the library is changed only when it is added) or
-                Cancel. Tip: click "Open PDF", go to the journal page and
-                download its citation file - it fills in the open row.
-                "Check again" in its heading reads these PDFs again.
-     Skipped    already in the library, or the same file twice.
-   "Add ticked" adds what is ticked; the window stays open and the added ones
-   move to "Added" at the bottom. Anything not added waits in "To check",
-   so closing the window loses nothing.
+MUST FIELDS (marked * in the forms; an empty must box has an amber edge)
+  Journal article   title, authors, year, journal, volume, pages
+  Book              title, authors or editors, year, publisher
+  Book chapter      chapter title, authors, book title, year, publisher
+  Conference paper  title, authors, conference or proceedings, year
+  Thesis            title, author, year, thesis type, university
+  Report            title, authors or organisation, year, institution
+  Web page          title, web address, accessed
+  Other             title, year
+  (Crossref types RefSmith does not list, such as preprints, are Other.)
 
-   SUPPLEMENTS
-   A supplement ("Supplementary Information") is kept with its paper's
-   reference, next to the paper's PDF: "Kong 2026 - Microneedle - Supplement.pdf"
-   (then "Supplement 2", ...). When RefSmith finds the paper's DOI it goes to
-   Ready under its paper (chip "supplement"; "no paper PDF" if the paper's own
-   PDF is not kept yet - add it later and it joins the same reference).
-   Otherwise fix it: choose "a supplement to a paper", find the paper, and
-   "Confirm as supplement". Show references shows "PDF +1"; Word shows
-   "+1 supplement" on the card, and searching "supplement" lists them. While many PDFs are read, click the
-   dashed box to stop and review what is read so far.
 
-   PDFs TO CHECK
-   Step 4 shows "N PDFs waiting to be checked" with "Check now...". They are
-   kept in Papers\To check and listed in "<library> - PDFs to check.json".
-   In the review, "Check again" (in the Needs you heading) reads only those
-   PDFs again - useful after an update to RefSmith. Ones now found move up
-   into Ready, ticked and marked "found now". A downloaded PDF that RefSmith is not sure about
-   goes there quietly, with a notice you can click.
-   The same PDF is never kept twice.
-   "Keep PDF in library" (ticked): a copy of each PDF goes into a folder named
-   Papers next to the library, named like "Kong 2026 - Microneedle.pdf".
-   Folders inside the folder you chose are kept: a PDF from "Asthma\Mouse
-   models" goes into Papers\Asthma\Mouse models, and its reference gets
-   both folder names as topics. In Word, the topics show on the card;
-   click one to list the papers on that topic, click it again to show all.
-   To change topics: in Word, point at a topic and click its x to remove it,
-   or click "+ topic" (or Edit) to add one. In RefSmith, "Show references"
-   -> Edit -> Topics box, one topic per line.
-   PDF link in Word: a reference with a kept PDF shows "PDF" next to Library.
-   Clicking it opens the PDF on this PC (the first time, the browser asks to
-   open RefSmith: choose Open, and tick Always allow). This needs "Set up
-   RefSmith" run once on this PC (run it again after updating RefSmith),
-   and the library among RefSmith's recent ones.
+PDFs AND THE REVIEW
+-------------------
+RefSmith reads the DOI (or the title) inside each PDF, then:
+  - if the paper is already in the library, it attaches the PDF to it;
+  - if not, it fetches the reference from Crossref and adds it.
+You always see a review first, even for one PDF; nothing is added until
+you click "Add ticked":
+  Ready      found with confidence, and its must fields are filled (ticked).
+             "All" ticks or unticks them.
+  Needs you  not sure which paper, or found but must fields are empty
+             (the row says "Missing: ..."; use Edit to fill them in, then
+             Confirm). Click a row to fix it: pick a possible paper, paste a
+             DOI, PMID, link or title, drop a citation file, or type it in.
+             The chosen paper's details show in full (with "Open at DOI"):
+             read them, then Confirm (ticks the row), Edit... (correct it
+             first; the library is changed only when it is added) or Cancel.
+             Tip: click "Open PDF", go to the journal page and download its
+             citation file - it fills in the open row.
+             "Check again" in its heading reads these PDFs again.
+  Skipped    already in the library, or the same file twice.
+"Add ticked" adds what is ticked; the window stays open and the added ones
+move to "Added" at the bottom. Anything not added waits in "Need
+verification", so closing the window loses nothing. References that are not
+PDFs (from PMID / DOI or a citation file) show in the same review, without
+"Open PDF".
+
+SUPPLEMENTS
+A supplement ("Supplementary Information") is kept with its paper's
+reference, next to the paper's PDF: "Kong 2026 - Microneedle - Supplement.pdf"
+(then "Supplement 2", ...). When RefSmith finds the paper's DOI it goes to
+Ready under its paper (chip "supplement"; "no paper PDF" if the paper's own
+PDF is not kept yet - add it later and it joins the same reference).
+Otherwise fix it: choose "a supplement to a paper", find the paper, and
+"Confirm as supplement". Show references shows "PDF +1"; Word shows
+"+1 supplement" on the card, and searching "supplement" lists them.
+
+NEED VERIFICATION
+What waits is listed in "<library> - PDFs to check.json"; the PDFs among it
+are kept in Papers\To check. In the review, "Check again" (in the Needs you
+heading) reads only those PDFs again - useful after an update to RefSmith.
+Ones now found move up into Ready, ticked and marked "found now". The same
+PDF, or the same reference, is never listed twice.
+
+KEPT PDFs, TOPICS AND THE PDF LINK
+"Store PDF in library" (ticked): a copy of each PDF goes into a folder named
+Papers next to the library, named like "Kong 2026 - Microneedle.pdf".
+Folders inside the folder you chose are kept: a PDF from "Asthma\Mouse
+models" goes into Papers\Asthma\Mouse models, and its reference gets
+both folder names as topics. In Word, the topics show on the card;
+click one to list the papers on that topic, click it again to show all.
+To change topics: in Word, point at a topic and click its x to remove it,
+or click "+ topic" (or Edit) to add one. In RefSmith, "Show / edit
+references" -> Edit -> Topics box, one topic per line.
+PDF link in Word: a reference with a kept PDF shows "PDF" next to Library.
+Clicking it opens the PDF on this PC (the first time, the browser asks to
+open RefSmith: choose Open, and tick Always allow). This needs "Set up
+RefSmith" run once on this PC (run it again after updating RefSmith),
+and the library among RefSmith's recent ones.
 
 
 WHERE THINGS GO
@@ -144,7 +168,7 @@ If a paper is already in the library (same DOI, PubMed ID, or same title and
 year), it is not added twice; any missing details are filled in.
 
 Files that were in Downloads before RefSmith started are left alone. To add
-them, use "Add from citation file..." or "Add PDF".
+them, use the "Citation file" or "PDF" tile (or drop them on the dashed box).
 
 
 THE ACTIVITY LOG

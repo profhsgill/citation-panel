@@ -96,6 +96,17 @@
     return JSON.stringify(out);
   }
 
+  // Which of these references (JSON array) are already in the library (same DOI, PMID, or title and year,
+  // as rsAdd decides) -> JSON array, one per reference: the existing id, or "" for a new one
+  function rsExisting(libText, itemsJson) {
+    var lib = readLibrary(libText); if (!lib) throw new Error("not a library");
+    var idx = {};
+    Object.keys(lib.items).forEach(function (id) { P.keysOf(lib.items[id]).forEach(function (k) { idx[k] = id; }); });
+    return JSON.stringify(JSON.parse(itemsJson).map(function (it) {
+      var hit = ""; P.keysOf(it).forEach(function (k) { if (!hit && idx[k]) hit = idx[k]; }); return hit;
+    }));
+  }
+
   // Adds what rsParse read last (saves passing the references back and forth).
   // The new library text is kept apart (rsLastLibrary), so the summary stays small.
   var lastLibrary = "";
@@ -272,7 +283,7 @@
   var MUSTS = {
     "article-journal": [["title", "Title"], ["authors", "Authors"], ["year", "Year"], ["container-title", "Journal"], ["volume", "Volume"], ["page", "Pages"]],
     "book": [["title", "Title"], ["authors|editors", "Authors or Editors"], ["year", "Year"], ["publisher", "Publisher"]],
-    "chapter": [["title", "Chapter title"], ["authors", "Authors"], ["container-title", "Book title"], ["year", "Year"], ["publisher", "Publisher"], ["page", "Pages"]],
+    "chapter": [["title", "Chapter title"], ["authors", "Authors"], ["container-title", "Book title"], ["year", "Year"], ["publisher", "Publisher"]],
     "paper-conference": [["title", "Title"], ["authors", "Authors"], ["container-title", "Conference or proceedings"], ["year", "Year"]],
     "thesis": [["title", "Title"], ["authors", "Author"], ["year", "Year"], ["genre", "Thesis type"], ["publisher", "University"]],
     "report": [["title", "Title"], ["authors", "Authors or organisation"], ["year", "Year"], ["publisher", "Institution"]],
@@ -291,6 +302,24 @@
   }
   // a reference (JSON) -> the must fields it lacks, as "Journal, Volume, Pages" ("" when none)
   function rsMissing(itemJson) { try { return missingOf(JSON.parse(itemJson)).join(", "); } catch (e) { return ""; } }
+  // PubMed's record (MEDLINE text) for a reference that lacks must fields: only its empty fields are filled
+  // (Crossref's are never replaced), and only when PubMed's record has the same DOI. -> {itemJson, label, filled}
+  var PUBMED_FILL = [["title", "Title"], ["container-title", "Journal"], ["volume", "Volume"], ["issue", "Issue"], ["page", "Pages"],
+    ["issued", "Year"], ["PMID", "PMID"], ["_abbrNLM", ""]];
+  function rsFillFromPubMed(itemJson, medlineText) {
+    try {
+      var it = JSON.parse(itemJson), r = P.parseAny(str(medlineText)), pm = r.items[0];
+      if (!pm) throw new Error("PubMed's record could not be read");
+      if (!it.DOI || str(pm.DOI).toLowerCase() !== str(it.DOI).toLowerCase()) throw new Error("PubMed's record has another DOI (" + (str(pm.DOI) || "none") + ")");
+      var filled = [];
+      function empty(v) { return v === undefined || v === null || v === "" || (isArr(v) && !v.length); }
+      PUBMED_FILL.forEach(function (f) {
+        if (empty(it[f[0]]) && !empty(pm[f[0]])) { it[f[0]] = pm[f[0]]; if (f[1]) filled.push(f[1]); }
+      });
+      if (empty(it.author) && !empty(pm.author)) { it.author = pm.author; filled.push("Authors"); }
+      return JSON.stringify({ itemJson: JSON.stringify(it), label: label(it), filled: filled.join(", ") });
+    } catch (e) { return asError(e); }
+  }
   // a type -> its must fields for the form: [{keys: ["authors", "editors"], label}]
   function rsMustFields(type) {
     return JSON.stringify(mustsOf(str(type)).map(function (m) { return { keys: m[0].split("|"), label: m[1] }; }));
@@ -638,10 +667,10 @@
   root.rsFindMatch = rsFindMatch; root.rsCrossrefCandidates = rsCrossrefCandidates; root.rsSetPdf = rsSetPdf;
   root.rsDoiVariants = rsDoiVariants; root.rsFindPdf = rsFindPdf; root.rsItemInfo = rsItemInfo; root.rsLabel = rsLabel; root.rsFromCrossrefChecked = rsFromCrossrefChecked;
   root.rsDelete = rsDelete; root.rsAddFolders = rsAddFolders; root.rsParsedCandidates = rsParsedCandidates; root.rsAddSupp = rsAddSupp; root.rsItemByDoi = rsItemByDoi;
-  root.rsItemFields = rsItemFields; root.rsFieldsOfItem = rsFieldsOfItem; root.rsUpdateItem = rsUpdateItem; root.rsEditItem = rsEditItem; root.rsMissing = rsMissing; root.rsMustFields = rsMustFields;
+  root.rsItemFields = rsItemFields; root.rsFieldsOfItem = rsFieldsOfItem; root.rsUpdateItem = rsUpdateItem; root.rsEditItem = rsEditItem; root.rsMissing = rsMissing; root.rsExisting = rsExisting; root.rsFillFromPubMed = rsFillFromPubMed; root.rsMustFields = rsMustFields;
   if (typeof module !== "undefined" && module.exports)
     module.exports = { rsParse: rsParse, rsAddParsed: rsAddParsed, rsLastLibrary: rsLastLibrary, rsSelfTest: rsSelfTest, rsCount: rsCount, rsNewLibrary: rsNewLibrary, rsAdd: rsAdd, rsList: rsList, rsDelete: rsDelete,
       rsMakeItem: rsMakeItem, rsFromCrossref: rsFromCrossref, rsPdfClues: rsPdfClues, rsFindMatch: rsFindMatch,
       rsCrossrefCandidates: rsCrossrefCandidates, rsSetPdf: rsSetPdf, rsDoiVariants: rsDoiVariants, rsFindPdf: rsFindPdf, rsItemInfo: rsItemInfo, rsLabel: rsLabel, rsFromCrossrefChecked: rsFromCrossrefChecked, rsAddFolders: rsAddFolders, rsParsedCandidates: rsParsedCandidates, rsAddSupp: rsAddSupp, rsItemByDoi: rsItemByDoi,
-      rsItemFields: rsItemFields, rsFieldsOfItem: rsFieldsOfItem, rsUpdateItem: rsUpdateItem, rsEditItem: rsEditItem, rsMissing: rsMissing, rsMustFields: rsMustFields };
+      rsItemFields: rsItemFields, rsFieldsOfItem: rsFieldsOfItem, rsUpdateItem: rsUpdateItem, rsEditItem: rsEditItem, rsMissing: rsMissing, rsExisting: rsExisting, rsFillFromPubMed: rsFillFromPubMed, rsMustFields: rsMustFields };
 })(typeof window !== "undefined" ? window : this);

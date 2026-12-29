@@ -37,7 +37,10 @@ Styles included: ACS, RSC, APA 7th, Chicago author-date, IEEE, MLA 9th, Vancouve
 - Crossref types map to RefSmith's (journal article, book, book chapter, conference paper, thesis, report); anything else is Other.
   Editors, ISBN, series (`collection-title`) and a thesis's degree (`genre`) and university come from Crossref too. A PDF found by a
   Crossref title or ISBN search gets its full record by DOI before the reference is made.
-- Must fields per type (refsmith-core.js `MUSTS`): a found paper that lacks one goes to Needs you with "Missing: ...".
+- One way in (`Submit-References` in RefSmith.ps1): every source (PMID / DOI, citation files, typed in; PDFs through their
+  review) goes through it: already in the library -> merged; must field empty and a DOI -> PubMed fills only empty fields;
+  complete -> added (notice); still incomplete -> waits in Need verification (To check list, entries without a PDF are
+  "ref:...") and the review opens. Must fields per type: refsmith-core.js `MUSTS`.
 - Topics are kept in each reference's `cpFolders` field (name kept so libraries and documents keep working).
 - Word styles created in documents: "Citation Panel Citation" and "Citation Panel Bibliography"
   (names kept so existing documents keep working).
