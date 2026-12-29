@@ -54,6 +54,11 @@ Styles included: ACS, RSC, APA 7th, Chicago author-date, IEEE, MLA 9th, Vancouve
   before adding); one reference under Review before adding opens `Show-HandForm -ReviewItemJson` (with a Library choice).
 - When a reference went into a library: `_collected` (ISO time), set and read only through `stampAdded` / `addedTime` in
   parsers.js, by the panel and both collectors.
+- One look for every window of the Windows collector, in RefSmith.ps1: `$PaintBtn` (buttons, bar items, tabs: hover grey
+  with a gold line that follows the rounded corners, click darker grey, open tab pale gold), `New-Bar` / `New-BarItem`,
+  `New-HeadBand` (navy band, gold line), `Set-MenuTheme` (menus) and `Show-Message` (in place of Windows' message box).
+  C# only where PowerShell cannot do it (scaled screens, the Windows hand cursor and taskbar identity, the list that does
+  not jump, the column headings' sort arrow, hand and tip); shared logic in the JavaScript files, so the Mac has it too.
 - Topics are kept in each reference's `cpFolders` field (name kept so libraries and documents keep working).
 - Word styles created in documents: "Citation Panel Citation" and "Citation Panel Bibliography"
   (names kept so existing documents keep working).

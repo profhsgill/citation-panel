@@ -30,13 +30,16 @@ Choose "More info" -> "Run anyway".
 
 THE WINDOW
 ----------
-Left, what you set once:
+At the top: the folder monitored and the library in use, and "Monitoring" (or
+"Paused"). Under it, four tabs. RefSmith opens on Library while no library is
+chosen, otherwise on References.
   Library                 the library RefSmith collects into, with Open...,
-                          Switch (your recent libraries) and New....
-  Folder to monitor for downloads
-                          normally your Downloads folder ("Select..." if your
-                          browser saves downloads somewhere else). A grid, with
-                          citation files and PDFs side by side:
+                          Switch (your recent libraries) and New... (a small
+                          window: the library's name and its folder).
+  Monitor                 the folder monitored for downloads: normally your
+                          Downloads folder ("Select..." if your browser saves
+                          downloads somewhere else). A grid, with citation
+                          files and PDFs side by side:
      Monitor                citation files: always (greyed). PDFs: when you
                             download the PDF of a paper, RefSmith finds its
                             reference too; PDFs that are not papers (forms,
@@ -45,44 +48,51 @@ Left, what you set once:
      Review before adding
      Store file in library  citation files: always copied (greyed). PDFs: keep
                             a copy in Papers.
-Right, what you do:
-  Add references          four tiles:
+  References              what you do:
+     Needs your attention   how many references or PDFs wait for you, with
+                            "Check now..." (opens the review).
+     The dashed box takes PDFs, folders of PDFs and citation files dropped on
+     it; RefSmith works out which is which. While many PDFs are read, click it
+     to stop and review what is read so far.
      PMID / DOI             type or paste PubMed IDs or DOIs.
      Citation file          choose citation files already on your computer
-                            (or drag them onto the box below).
+                            (or drag them onto the box).
      PDF                    choose PDF files, or a whole folder (folders inside
                             it are included).
      By hand                type in a journal article, book, book chapter,
                             conference paper, thesis, report, web page or other
-                            reference. Authors and editors: one per line,
-                            "Family, Given".
-     The dashed box takes PDFs, folders of PDFs and citation files dropped on
-     it; RefSmith works out which is which. While many PDFs are read, click it
-     to stop and review what is read so far.
+                            reference.
      Add without asking / Review before adding   for what you add (all four
-                            tiles and the box).
+                            buttons and the box).
      Store PDF in library   PDFs you add: keep a copy in Papers.
-  Needs your attention    how many references or PDFs wait for you, with
-                          "Check now..." (opens the review).
-  Show / edit references...
-                          the library's references, with columns PDF, Cite
-                          (it has its citation file) and Added (the day it
-                          went into the library). It opens newest added
-                          first; click a column heading to sort by it, click
-                          it again to reverse. The bar at the top: "Edit" (or
-                          double-click) to correct a reference: only the
-                          fields you change are changed, its files stay with
-                          it; "Attach PDF" / "Open PDF"; "Attach citation
-                          file" / "Open citation file"; "Delete" (the
-                          selected ones). Search under the bar. On the right,
-                          the Preview: the clicked reference (title in bold,
-                          authors, journal or book, DOI and links, topics,
-                          files); it shows a change as soon as you save it.
-                          Documents that already cite a reference keep their
-                          own copy: correct it there with the Word panel's
-                          Edit.
-Bottom: the activity log ("Full log" opens all of it), Pause and Close.
+     Show / edit references...
+                            the library's references, with columns PDF, Cite
+                            (it has its citation file) and Added (the day it
+                            went into the library). It opens newest added
+                            first; click a column heading to sort by it, click
+                            it again to reverse. The bar at the top: "Edit" (or
+                            double-click) to correct a reference: only the
+                            fields you change are changed, its files stay with
+                            it; "Attach PDF" / "Open PDF"; "Attach citation
+                            file" / "Open citation file"; "Delete" (the
+                            selected ones). Search under the bar. On the right,
+                            the Preview: the clicked reference (title in bold,
+                            authors, journal or book, DOI and links, topics,
+                            files); it shows a change as soon as you save it.
+                            Documents that already cite a reference keep their
+                            own copy: correct it there with the Word panel's
+                            Edit.
+  About                   what RefSmith is, and its version.
+Under the tabs: the activity log ("Hide" folds it away and makes the window
+shorter, "Show" brings it back; "Full log" opens all of it, newest first, with
+Find, Copy all and Open log file). Bottom: Pause and Close.
 
+THE REFERENCE FORM (By hand, Edit)
+The fields come in groups: What, Who, Where published, Identifiers (and
+Topics when you edit a library reference). Hints such as "One per line:
+Family, Given" show inside a box while it is empty. Must fields have a *; an
+empty one has an amber edge. The bottom line says which must fields are still
+empty, and the button then reads "Add anyway".
 
 ONE WAY IN
 ----------
@@ -126,23 +136,32 @@ RefSmith reads the DOI (or the title) inside each PDF, then:
   - if the paper is already in the library, it attaches the PDF to it;
   - if not, it fetches the reference from Crossref and adds it.
 With "Review before adding" you see the review first, even for one PDF, and
-nothing is added until you click "Add ticked" (with "Add without asking"
+nothing is added until you click "Add selected" (with "Add without asking"
 only what needs your attention is shown):
-  Ready      found with confidence, and its must fields are filled (ticked).
-             "All" ticks or unticks them.
+  Ready      found with confidence, and its must fields are filled (selected).
+             "All" selects or clears them.
   Needs your attention
              not sure which paper, or found but must fields are empty
-             (the row says "Missing: ..."; use Edit to fill them in, then
-             Confirm). Click a row to fix it: pick a possible paper, paste a
-             DOI, PMID, link or title, drop a citation file, or type it in.
-             The chosen paper's details show in full (with "Open at DOI"):
-             read them, then Confirm (ticks the row), Edit... (correct it
-             first; the library is changed only when it is added) or Cancel.
-             Tip: click "Open PDF", go to the journal page and download its
+             (the row says "Missing: ..."). Click anywhere on a row to open
+             it; it starts with one card:
+               Details missing   only the empty must fields: fill them in and
+                                 Save (or "Edit all fields...").
+               Is this the paper?  the possible paper in full (with "Open at
+                                 DOI"): "Yes, that's it" (selects the row),
+                                 "No" (the next possible paper) or "Edit..."
+                                 (correct it first; the library is changed
+                                 only when it is added).
+               Nothing found     paste a DOI, PMID, link or title, and Find.
+             "Other ways to fix" opens everything else: the list of possible
+             papers, the paper or a supplement, a citation file (drop or
+             choose), Type by hand, and "Not a paper: remove".
+             The small icons on a row: open the PDF, search Google Scholar,
+             open / close the row (point at one for its name).
+             Tip: click the PDF icon, go to the journal page and download its
              citation file - it fills in the open row.
              "Check again" in its heading reads these PDFs again.
   Skipped    already in the library, or the same file twice.
-"Add ticked" adds what is ticked; the window stays open and the added ones
+"Add selected" adds what is selected; the window stays open and the added ones
 move to "Added" at the bottom. Anything not added waits in "Needs your
 attention", so closing the window loses nothing. References that are not
 PDFs (from PMID / DOI or a citation file) show in the same review, without
@@ -162,11 +181,11 @@ NEEDS YOUR ATTENTION
 What waits is listed in "<library> - PDFs to check.json"; the PDFs among it
 are kept in Papers\To check. In the review, "Check again" (in the Needs your
 attention heading) reads only those PDFs again - useful after an update to RefSmith.
-Ones now found move up into Ready, ticked and marked "found now". The same
+Ones now found move up into Ready, selected and marked "found now". The same
 PDF, or the same reference, is never listed twice.
 
 KEPT PDFs, TOPICS AND THE PDF LINK
-"Store PDF in library" (ticked): a copy of each PDF goes into a folder named
+"Store PDF in library" (on): a copy of each PDF goes into a folder named
 Papers next to the library, named like "Kong 2026 - Microneedle.pdf".
 Folders inside the folder you chose are kept: a PDF from "Asthma\Mouse
 models" goes into Papers\Asthma\Mouse models, and its reference gets
@@ -177,7 +196,7 @@ or click "+ topic" (or Edit) to add one. In RefSmith, "Show / edit
 references" -> Edit -> Topics box, one topic per line.
 PDF link in Word: a reference with a kept PDF shows "PDF" next to Library.
 Clicking it opens the PDF on this PC (the first time, the browser asks to
-open RefSmith: choose Open, and tick Always allow). This needs "Set up
+open RefSmith: choose Open, and select Always allow). This needs "Set up
 RefSmith" run once on this PC (run it again after updating RefSmith),
 and the library among RefSmith's recent ones.
 

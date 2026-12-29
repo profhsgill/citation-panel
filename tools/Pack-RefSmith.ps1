@@ -5,7 +5,8 @@
 #   1. copies each master into the Windows and Mac collectors (Windows copies get Windows line endings),
 #      with a first line saying it is a copy;
 #   2. compares every copy with its master and stops, naming the file, if any copy differs;
-#   3. makes RefSmith-<version>.zip (version from docs/version.json) in the folder given, by default
+#   3. writes that version into each collector's files\version.txt (shown on the collector's About tab);
+#   4. makes RefSmith-<version>.zip (version from docs/version.json) in the folder given, by default
 #      the folder that holds the citation-panel folder.
 #
 # Run:  powershell -ExecutionPolicy Bypass -File tools\Pack-RefSmith.ps1 [-OutDir <folder>]
@@ -55,9 +56,12 @@ foreach ($name in $masters) {
 }
 if ($bad.Count) { throw ("Not packed. These copies do not match their master:`n  " + ($bad -join "`n  ")) }
 
-# 3. zip
+# 3. the version, for the collectors' About tab
 $version = (Get-Content -LiteralPath (Join-Path $repo 'docs/version.json') -Raw | ConvertFrom-Json).version
 if (-not $version) { throw 'No version in docs/version.json' }
+foreach ($t in $targets) { [System.IO.File]::WriteAllText((Join-Path $t.dir 'version.txt'), $version, $noBom) }
+
+# 4. zip
 $zip = Join-Path $OutDir "RefSmith-$version.zip"
 if (Test-Path -LiteralPath $zip) { throw "Not packed. $zip already exists." }
 Add-Type -AssemblyName System.IO.Compression.FileSystem

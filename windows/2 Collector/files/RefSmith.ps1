@@ -126,8 +126,10 @@ $Extensions = @('.nbib', '.ris', '.bib', '.enw', '.xml', '.txt')
 $Navy = [System.Drawing.Color]::FromArgb(18, 32, 56)
 $Muted = [System.Drawing.Color]::FromArgb(91, 104, 125)
 
+# A problem: in RefSmith's own message window once its look is loaded; before that (while starting) in Windows' box.
 function Show-Error([string]$msg) {
-  [void][System.Windows.Forms.MessageBox]::Show($msg, $AppName, 'OK', 'Error')
+  if (Get-Command Show-Message -ErrorAction SilentlyContinue) { [void](Show-Message @($msg, $AppName, 'OK', 'Error')) }
+  else { [void][System.Windows.Forms.MessageBox]::Show($msg, $AppName, 'OK', 'Error') }
 }
 
 # ---------------------------------------------------------------- one copy only
@@ -152,7 +154,7 @@ if (-not (Test-Path -LiteralPath $SettingsFile) -and $OldSettings) {
 # dlCiteMode / dlPdfMode / addMode: 'auto' (Add without asking) or 'review' (Review before adding), for downloaded
 # citation files, downloaded PDFs, and what you add; '' until set (then they follow the old "auto" choice)
 $Settings = [pscustomobject]@{ recent = @(); watch = ''; auto = $false; pdfWatch = $true; keepPdf = $true; keepDlPdf = $null
-  dlCiteMode = ''; dlPdfMode = ''; addMode = '' }
+  dlCiteMode = ''; dlPdfMode = ''; addMode = ''; activityHidden = $false }
 try {
   if (Test-Path -LiteralPath $SettingsFile) {
     $s = Get-Content -LiteralPath $SettingsFile -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -162,6 +164,7 @@ try {
     if ($null -ne $s.pdfWatch) { $Settings.pdfWatch = [bool]$s.pdfWatch }
     if ($null -ne $s.keepPdf) { $Settings.keepPdf = [bool]$s.keepPdf }
     if ($null -ne $s.keepDlPdf) { $Settings.keepDlPdf = [bool]$s.keepDlPdf }
+    if ($s.activityHidden) { $Settings.activityHidden = $true }
     foreach ($k in 'dlCiteMode', 'dlPdfMode', 'addMode') { if (@('auto', 'review') -contains [string]$s.$k) { $Settings.$k = [string]$s.$k } }
   }
 } catch { }
@@ -542,25 +545,63 @@ function Choose-ExistingLibrary($owner) {
   if ($o.ShowDialog($owner) -ne 'OK') { return $null }
   $txt = Read-TextFile $o.FileName
   if ([int](Invoke-Reader 'rsCount' @($txt)) -lt 0) {
-    [void][System.Windows.Forms.MessageBox]::Show($owner, 'That file is not a citation library. Choose a library file, or create a new library.', $AppName)
+    [void](Show-Message @($owner, 'That file is not a citation library. Choose a library file, or create a new library.', $AppName))
     return $null
   }
   Add-Log ('Library: "' + (Get-LibraryName $o.FileName) + '"')
   return $o.FileName
 }
 
+# New library: RefSmith's own window (name and folder); the file is "<name> - citation library.json" in that folder.
 function Create-NewLibrary($owner) {
-  $s = New-Object System.Windows.Forms.SaveFileDialog
-  $s.Title = 'Create a new citation library: choose its folder and name'
-  $s.Filter = 'Citation library (*.json)|*.json'
-  $s.FileName = 'My project - citation library.json'
-  $s.InitialDirectory = [Environment]::GetFolderPath('MyDocuments')
-  $s.OverwritePrompt = $true
-  if ($s.ShowDialog($owner) -ne 'OK') { return $null }
-  $name = Get-LibraryName $s.FileName
-  Write-Library $s.FileName (Invoke-Reader 'rsNewLibrary' @($name))
-  Add-Log ('Created library "' + $name + '" in ' + (Split-Path -Parent $s.FileName))
-  return $s.FileName
+  $d = New-Object System.Windows.Forms.Form
+  $d.Text = 'RefSmith - new library'; $d.Font = $Font; $d.AutoScaleMode = 'None'; $d.BackColor = [System.Drawing.Color]::White
+  $d.FormBorderStyle = 'FixedDialog'; $d.MaximizeBox = $false; $d.MinimizeBox = $false
+  $d.StartPosition = 'CenterParent'; $d.ShowInTaskbar = $false; $d.ClientSize = (Sz 460 248)
+  if ($Form.Icon) { $d.Icon = $Form.Icon }
+  $band = New-HeadBand $d 'New library' '' ''
+  $y = $band.height + 14
+  $l1 = New-Label 'Name' (Pt 16 $y) $null; $l1.ForeColor = $Muted; $d.Controls.Add($l1)
+  $tName = New-Object System.Windows.Forms.TextBox; $tName.Location = (Pt 16 ($y + 18)); $tName.Size = (Sz 428 24); $tName.Text = 'My project'
+  $d.Controls.Add($tName)
+  $l2 = New-Label 'Folder' (Pt 16 ($y + 52)) $null; $l2.ForeColor = $Muted; $d.Controls.Add($l2)
+  $tDir = New-Object System.Windows.Forms.TextBox; $tDir.Location = (Pt 16 ($y + 70)); $tDir.Size = (Sz 336 24)
+  $tDir.Text = [Environment]::GetFolderPath('MyDocuments'); $d.Controls.Add($tDir)
+  $bDir = New-Btn 'Choose...' (Pt 360 ($y + 67)) 84 'normal'; $d.Controls.Add($bDir)
+  $note = New-Label '' (Pt 16 ($y + 104)) (Sz 428 34); $note.ForeColor = $Muted; $note.AutoEllipsis = $false; $d.Controls.Add($note)
+  $setNote = { $note.Text = 'Creates "' + $tName.Text.Trim() + ' - citation library.json" in that folder. Papers and CitationFiles are made next to it when needed.' }
+  & $setNote; $tName.Add_TextChanged($setNote)
+  $bDir.Add_Click({
+    $fb = New-Object System.Windows.Forms.FolderBrowserDialog
+    $fb.Description = 'Choose the folder for the new library'; $fb.SelectedPath = $tDir.Text
+    if ($fb.ShowDialog($d) -eq 'OK') { $tDir.Text = $fb.SelectedPath }
+  })
+  $foot = New-Object System.Windows.Forms.Panel
+  $foot.BackColor = Rgb 244 244 244; $foot.Location = New-Object System.Drawing.Point(0, ($d.ClientSize.Height - [int](50 * $Scale))); $foot.Size = (Sz 460 50)
+  $foot.Add_Paint({ param($s, $e) $pen = New-Object System.Drawing.Pen($Line, [single]$Px); $e.Graphics.DrawLine($pen, 0, 0, $s.Width, 0); $pen.Dispose() })
+  $d.Controls.Add($foot)
+  $no = New-Btn 'Cancel' (Pt 264 10) 84 'normal'; $no.DialogResult = 'Cancel'; $foot.Controls.Add($no); $d.CancelButton = $no
+  $ok = New-Btn 'Create' (Pt 360 10) 84 'gold'; $foot.Controls.Add($ok); $d.AcceptButton = $ok
+  $Script:NewLibPath = $null
+  $ok.Add_Click({
+    $name = $tName.Text.Trim(); $dir = $tDir.Text.Trim()
+    if (-not $name) { [void](Show-Message @($d, 'Type a name for the library.', $AppName)); return }
+    if ($name.IndexOfAny([IO.Path]::GetInvalidFileNameChars()) -ge 0) { [void](Show-Message @($d, 'A name cannot contain any of these: \ / : * ? " < > |', $AppName)); return }
+    if (-not $dir -or -not (Test-Path -LiteralPath $dir -PathType Container)) { [void](Show-Message @($d, 'That folder does not exist. Choose a folder.', $AppName)); return }
+    $file = Join-Path $dir ($name + ' - citation library.json')
+    if (Test-Path -LiteralPath $file) {
+      $a = Show-Message @($d, ('A library named "' + $name + '" is already in that folder. Replace it with a new, empty one?'), $AppName, 'YesNo', 'Warning', 'Button2')
+      if ($a -ne 'Yes') { return }
+    }
+    $Script:NewLibPath = $file; $d.DialogResult = 'OK'; $d.Close()
+  })
+  $d.Add_Shown({ $tName.SelectAll(); $tName.Focus() })
+  $r = $d.ShowDialog($owner); $d.Dispose()
+  if ($r -ne 'OK' -or -not $Script:NewLibPath) { return $null }
+  $path = $Script:NewLibPath; $name = Get-LibraryName $path
+  Write-Library $path (Invoke-Reader 'rsNewLibrary' @($name))
+  Add-Log ('Created library "' + $name + '" in ' + (Split-Path -Parent $path))
+  return $path
 }
 
 $ChooseOther = 'Choose another library...'
@@ -595,7 +636,8 @@ $HoverGrey = Rgb 241 241 241; $DownGrey = Rgb 228 228 228; $OpenGold = Rgb 254 2
 # Bar icons: Windows' own icon font (Windows 10 and 11); without it the items show their words only.
 $IconFont = New-Object System.Drawing.Font('Segoe MDL2 Assets', 10)
 if ($IconFont.Name -ne 'Segoe MDL2 Assets') { $IconFont = $null }
-$Icons = @{ edit = [char]0xE70F; attach = [char]0xE723; doc = [char]0xE8A5; add = [char]0xE710; page = [char]0xE7C3; delete = [char]0xE74D }
+$Icons = @{ edit = [char]0xE70F; attach = [char]0xE723; doc = [char]0xE8A5; add = [char]0xE710; page = [char]0xE7C3; delete = [char]0xE74D
+  find = [char]0xE721; copy = [char]0xE8C8; library = [char]0xE8F1; monitor = [char]0xE890; refs = [char]0xE8FD; about = [char]0xE946 }
 $BtnColors = @{
   normal  = @{ bg = [System.Drawing.Color]::White; hover = $HoverGrey; down = $DownGrey; fg = $Ink; line = $Line }
   cmd       = @{ bg = $null; hover = $HoverGrey; down = $DownGrey; fg = $Navy; line = $null }
@@ -623,8 +665,12 @@ $PaintBtn = {
   $path = Get-RoundPath $w $h (6 * $Scale) ($Px / 2.0)
   $br = New-Object System.Drawing.SolidBrush($bg); $g.FillPath($br, $path); $br.Dispose()
   if ($s.Enabled -and ($st.open -or ($st.hover -and -not $st.down)) -and $st.kind -ne 'primary' -and $st.kind -ne 'gold') {
-    $g.SetClip($path); $gb = New-Object System.Drawing.SolidBrush($Gold)
-    $g.FillRectangle($gb, 0, $h - 3 * $Px, $w, 3 * $Px); $gb.Dispose(); $g.ResetClip()
+    # the gold line as the Word panel draws it (inset 0 -3px 0 gold): the rounded shape minus the same shape moved up
+    # 3 px, so the line bends up around the bottom corners
+    $up = Get-RoundPath $w $h (6 * $Scale) ($Px / 2.0)
+    $mx = New-Object System.Drawing.Drawing2D.Matrix; $mx.Translate(0, [single](-3 * $Scale)); $up.Transform($mx); $mx.Dispose()
+    $rg = New-Object System.Drawing.Region($path); $rg.Exclude($up)
+    $gb = New-Object System.Drawing.SolidBrush($Gold); $g.FillRegion($gb, $rg); $gb.Dispose(); $rg.Dispose(); $up.Dispose()
   }
   if (-not $flat) {
     $edge = if ($s.Focused -and $s.Enabled -and $st.kind -eq 'normal') { $Gold } else { $ln }
@@ -692,7 +738,8 @@ function New-BarItem([string]$text, [string]$icon, [string]$kind = 'cmd') {
 # A white bar across a window (commands, or tabs), with a line under it. Items go in with Add-BarItem.
 function New-Bar($parent, [int]$y) {
   $p = New-Object System.Windows.Forms.Panel
-  $p.Location = (Pt 0 $y); $p.Size = New-Object System.Drawing.Size($parent.ClientSize.Width, [int](38 * $Scale))
+  # the same space above and below each item (4 units); the line under the bar comes after that space
+  $p.Location = (Pt 0 $y); $p.Size = New-Object System.Drawing.Size($parent.ClientSize.Width, (2 * [int](4 * $Scale) + [int](30 * $Scale) + $Px))
   $p.BackColor = [System.Drawing.Color]::White; $p.Anchor = 'Top, Left, Right'
   $p.Tag = @{ x = [int](8 * $Scale); rx = $p.Width - [int](8 * $Scale) }
   $p.Add_Paint({ param($s, $e) $pen = New-Object System.Drawing.Pen($Line, [single]$Px); $e.Graphics.DrawLine($pen, 0, $s.Height - $Px, $s.Width, $s.Height - $Px); $pen.Dispose() })
@@ -732,6 +779,71 @@ function New-HeadBand($parent, [string]$title, [string]$note, [string]$right) {
   $gl.Location = (Pt 0 40); $gl.Size = New-Object System.Drawing.Size($parent.ClientSize.Width, [int](2 * $Scale)); $gl.BackColor = $Gold; $gl.Anchor = 'Top, Left, Right'
   $parent.Controls.Add($gl)
   return @{ height = 42; note = $n; right = $r }
+}
+# Menus in the theme (as the Word panel's): white, no picture margin; hover = light grey with a 3 px gold bar on the left.
+# Each item is painted over after Windows draws it, so the look is the same however Windows would draw a menu.
+$PaintMenuItem = {
+  param($s, $e)
+  $g = $e.Graphics; $w = $s.Width; $h = $s.Height
+  $bg = if ($s.Selected -and $s.Enabled) { Rgb 244 244 244 } else { [System.Drawing.Color]::White }
+  $br = New-Object System.Drawing.SolidBrush($bg); $g.FillRectangle($br, 0, 0, $w, $h); $br.Dispose()
+  if ($s.Selected -and $s.Enabled) { $gb = New-Object System.Drawing.SolidBrush($Gold); $g.FillRectangle($gb, 0, 0, [int](3 * $Scale), $h); $gb.Dispose() }
+  $fg = if ($s.Enabled) { $Ink } else { $Muted }
+  $text = $s.Text; if ($s.DropDownItems.Count) { $text += '  ' + [char]0x25B8 }
+  [System.Windows.Forms.TextRenderer]::DrawText($g, $text, $s.Font, (New-Object System.Drawing.Rectangle([int](12 * $Scale), 0, ($w - [int](16 * $Scale)), $h)), $fg, [System.Windows.Forms.TextFormatFlags]'Left, VerticalCenter, SingleLine, EndEllipsis')
+}
+function Set-MenuTheme($m) {
+  $m.ShowImageMargin = $false; $m.ShowCheckMargin = $false
+  $m.BackColor = [System.Drawing.Color]::White; $m.Font = $Font
+  foreach ($it in $m.Items) {
+    if ($it -is [System.Windows.Forms.ToolStripMenuItem]) {
+      $it.Padding = New-Object System.Windows.Forms.Padding([int](8 * $Scale), [int](4 * $Scale), [int](8 * $Scale), [int](4 * $Scale))
+      $it.Add_Paint($PaintMenuItem)
+    }
+  }
+}
+# RefSmith's message window, in place of Windows' message box (same words, same answers):
+# Show-Message @([owner,] text, title, buttons 'OK' or 'YesNo', icon, 'Button2' when No is the default)
+# -> 'OK', 'Yes' or 'No'. Yes is red when the icon is 'Warning' (an action that can't be undone).
+function Show-Message([object[]]$a) {
+  $owner = $null
+  # (by position, not through a pipeline: a pipeline would drop an owner that is $null and lose the text)
+  if (-not ($a[0] -is [string])) { $owner = $a[0]; $a = $(if ($a.Count -gt 1) { @($a[1..($a.Count - 1)]) } else { @('') }) }
+  $text = [string]$a[0]; $title = $(if ($a.Count -gt 1 -and $a[1]) { [string]$a[1] } else { $AppName })
+  $buttons = $(if ($a.Count -gt 2 -and $a[2]) { [string]$a[2] } else { 'OK' }); $icon = $(if ($a.Count -gt 3) { [string]$a[3] } else { '' })
+  $noFirst = ($a.Count -gt 4 -and [string]$a[4] -eq 'Button2')
+  $d = New-Object System.Windows.Forms.Form
+  $d.Text = $title; $d.Font = $Font; $d.AutoScaleMode = 'None'; $d.BackColor = [System.Drawing.Color]::White
+  $d.FormBorderStyle = 'FixedDialog'; $d.MaximizeBox = $false; $d.MinimizeBox = $false
+  $d.StartPosition = $(if ($owner) { 'CenterParent' } else { 'CenterScreen' }); $d.ShowInTaskbar = -not $owner; $d.TopMost = -not $owner
+  if ($Form -and $Form.Icon) { $d.Icon = $Form.Icon }
+  $w = 460; $d.ClientSize = (Sz $w 200)
+  $band = New-HeadBand $d $title '' ''
+  $tw = [int](($w - 32) * $Scale)
+  $th = [System.Windows.Forms.TextRenderer]::MeasureText($text, $Font, (New-Object System.Drawing.Size($tw, 0)), [System.Windows.Forms.TextFormatFlags]'WordBreak').Height
+  $l = New-Object System.Windows.Forms.Label
+  $l.Text = $text; $l.UseMnemonic = $false; $l.Location = (Pt 16 ($band.height + 16)); $l.Size = New-Object System.Drawing.Size($tw, $th)
+  $d.Controls.Add($l)
+  $foot = New-Object System.Windows.Forms.Panel
+  $foot.BackColor = Rgb 244 244 244; $foot.Size = (Sz $w 50)
+  $foot.Add_Paint({ param($s, $e) $pen = New-Object System.Drawing.Pen($Line, [single]$Px); $e.Graphics.DrawLine($pen, 0, 0, $s.Width, 0); $pen.Dispose() })
+  $d.Controls.Add($foot)
+  $d.ClientSize = New-Object System.Drawing.Size([int]($w * $Scale), ($l.Bottom + [int](18 * $Scale) + $foot.Height))
+  $foot.Location = New-Object System.Drawing.Point(0, ($d.ClientSize.Height - $foot.Height))
+  $mk = { param($t, $kind, $res, [int]$x) $b = New-Btn $t (Pt $x 10) 84 $kind; $b.DialogResult = $res; $foot.Controls.Add($b); $b }
+  if ($buttons -eq 'YesNo') {
+    $no = & $mk 'No' 'normal' 'No' ($w - 196)
+    $yes = & $mk 'Yes' $(if ($icon -eq 'Warning') { 'danger' } else { 'gold' }) 'Yes' ($w - 100)
+    $d.CancelButton = $no; $d.AcceptButton = $(if ($noFirst) { $no } else { $yes })
+    $first = $(if ($noFirst) { $no } else { $yes })
+  } else {
+    $ok = & $mk 'OK' 'gold' 'OK' ($w - 100); $d.AcceptButton = $ok; $d.CancelButton = $ok; $first = $ok
+  }
+  $d.Add_Shown({ $first.Focus() })
+  $r = if ($owner) { $d.ShowDialog($owner) } else { $d.ShowDialog() }
+  $d.Dispose()
+  if ($buttons -eq 'YesNo') { if ($r -eq 'Yes') { return 'Yes' } else { return 'No' } }
+  return 'OK'
 }
 function Get-RoundPath([double]$w, [double]$h, [double]$r, [double]$inset) {
   $p = New-Object System.Drawing.Drawing2D.GraphicsPath; $d = [single](2 * $r)
@@ -792,6 +904,10 @@ $Head.Controls.Add($lblTitle)
 $lblSub = New-Label 'Citation collector' (Pt 54 31) $null
 $lblSub.Font = $Small; $lblSub.ForeColor = Rgb 219 234 254; $lblSub.BackColor = [System.Drawing.Color]::Transparent
 $Head.Controls.Add($lblSub)
+$lblHeadInfo = New-Label '' (Pt 190 12) (Sz 330 34)
+$lblHeadInfo.Font = $Small; $lblHeadInfo.ForeColor = Rgb 219 234 254; $lblHeadInfo.BackColor = [System.Drawing.Color]::Transparent
+$lblHeadInfo.Anchor = 'Top, Left, Right'; $lblHeadInfo.AutoEllipsis = $true
+$Head.Controls.Add($lblHeadInfo)
 $Pill = New-Label 'Monitoring' (Pt 534 18) (Sz 90 20)
 $Pill.TextAlign = 'MiddleCenter'; $Pill.Font = New-Object System.Drawing.Font('Segoe UI Semibold', 8); $Pill.Anchor = 'Top, Right'; $Pill.AutoEllipsis = $false
 $Head.Controls.Add($Pill)
@@ -804,17 +920,32 @@ function Set-Pill([bool]$isPaused) {
   $Pill.Region = New-Object System.Drawing.Region($path)
 }
 
-# Two columns: on the left what you set once (library, folder to monitor); on the right what you do
-# (add references, verify, show and edit); the activity log under both.
+# Tabs (the theme's bar): Library, Monitor, References, About; under the open page, the activity log.
+# Opens on Library while no library is chosen, otherwise on References.
+$TabBar = New-Bar $Form 58
+$TabTop = [int]($TabBar.Bottom / $Scale)
+$PageH = 322
+$Pages = [ordered]@{}; $Tabs = @{}
+foreach ($t in @(@('library', 'Library'), @('monitor', 'Monitor'), @('refs', 'References'), @('about', 'About'))) {
+  $b = New-BarItem $t[1] $t[0] 'tab'; $b.Tag.page = $t[0]; Add-BarItem $TabBar $b; $Tabs[$t[0]] = $b
+  $p = New-Object System.Windows.Forms.Panel
+  $p.Location = (Pt 0 $TabTop); $p.Size = (Sz 640 $PageH); $p.Anchor = 'Top, Left, Right'; $p.BackColor = $Page; $p.Visible = $false
+  $Form.Controls.Add($p); $Pages[$t[0]] = $p
+  $b.Add_Click({ Show-Tab ([string]$this.Tag.page) })
+}
+function Show-Tab([string]$name) {
+  foreach ($k in @($Pages.Keys)) { $on = ($k -eq $name); $Pages[$k].Visible = $on; $Tabs[$k].Tag.open = $on; $Tabs[$k].Invalidate() }
+}
+function Add-ToPage([string]$name, $card) { $Pages[$name].Controls.Add($card); return $card }
 
-# -- left: library
-$Card2 = New-Card 70 112 12 236 'Top, Left'
+# -- Library tab
+$Card2 = Add-ToPage 'library' (New-Card 10 112 12 616 'Top, Left, Right')
 [void](New-Step 'Library' $Card2 16)
-$lblLibName = New-Label '' (Pt 10 26) (Sz 216 18)
+$lblLibName = New-Label '' (Pt 10 26) (Sz 596 18)
 $lblLibName.Font = $Bold
-$lblLibInfo = New-Label '' (Pt 10 44) (Sz 216 18)
+$lblLibInfo = New-Label '' (Pt 10 44) (Sz 596 18)
 $lblLibInfo.ForeColor = $Muted
-$lblNoLib = New-Label 'No library yet. Make one for your project, or open one you already have.' (Pt 10 26) (Sz 216 40)
+$lblNoLib = New-Label 'No library yet. Make one for your project, or open one you already have.' (Pt 10 26) (Sz 596 40)
 $lblNoLib.ForeColor = $Muted; $lblNoLib.AutoEllipsis = $false
 $btnNewLib = New-Btn 'New library...' (Pt 10 72) 106 'gold'
 $btnOpenLib = New-Btn 'Open library...' (Pt 120 72) 106 'normal'
@@ -823,10 +954,10 @@ $btnSwitch = New-Btn ('Switch ' + [char]0x25BE) (Pt 77 72) 76 'normal'
 $btnNewLib2 = New-Btn 'New...' (Pt 158 72) 62 'normal'
 foreach ($c in $lblLibName, $lblLibInfo, $lblNoLib, $btnNewLib, $btnOpenLib, $btnOpen2, $btnSwitch, $btnNewLib2) { $Card2.Controls.Add($c) }
 
-# -- left: folder to monitor for downloads (a grid: citation files and PDFs side by side)
-$Card1 = New-Card 190 224 12 236 'Top, Left'
+# -- Monitor tab: the folder monitored for downloads (a grid: citation files and PDFs side by side)
+$Card1 = Add-ToPage 'monitor' (New-Card 10 224 12 616 'Top, Left, Right')
 [void](New-Step 'Folder to monitor for downloads' $Card1 16)
-$lblFolder = New-Label $WatchFolder (Pt 10 26) (Sz 216 18)
+$lblFolder = New-Label $WatchFolder (Pt 10 26) (Sz 596 18)
 $lblFolder.Font = $Bold
 $btnFolder = New-Btn 'Select...' (Pt 10 48) 80 'normal'
 foreach ($c in $lblFolder, $btnFolder) { $Card1.Controls.Add($c) }
@@ -861,56 +992,85 @@ if (-not $Settings.addMode) { $Settings.addMode = 'review' }
 if ($Settings.dlCiteMode -eq 'auto') { $rbCiteAuto.Checked = $true } else { $rbCiteReview.Checked = $true }
 if ($Settings.dlPdfMode -eq 'auto') { $rbPdfAuto.Checked = $true } else { $rbPdfReview.Checked = $true }
 
-# -- right: add references (four tiles, and one drop box for PDFs, folders and citation files)
-$Card4 = New-Card 70 230 256 372 'Top, Left, Right'
+# -- References tab: what needs your attention; add references (drop area, four buttons); show / edit references
+$WaitBox = New-Object System.Windows.Forms.Panel
+$WaitBox.Location = (Pt 12 10); $WaitBox.Size = (Sz 616 34); $WaitBox.Anchor = 'Top, Left, Right'; $WaitBox.Tag = $Line
+$WaitBox.Add_Paint({ param($s, $e) $pen = New-Object System.Drawing.Pen($s.Tag, [single]$Px); $e.Graphics.DrawRectangle($pen, 0, 0, $s.Width - $Px, $s.Height - $Px); $pen.Dispose() })
+$WaitBox.Add_Resize({ $this.Invalidate() })
+$lblWait = New-Label '' (Pt 10 8) (Sz 480 18); $lblWait.Font = $Bold
+$btnCheck = New-Btn 'Check now...' (Pt 506 5) 104 'gold'; $btnCheck.Height = [int](24 * $Scale); $btnCheck.Anchor = 'Top, Right'
+$WaitBox.Controls.Add($lblWait); $WaitBox.Controls.Add($btnCheck); $Pages['refs'].Controls.Add($WaitBox)
+$Card4 = Add-ToPage 'refs' (New-Card 52 226 12 616 'Top, Left, Right')
 [void](New-Step 'Add references' $Card4 16)
-$btnById = New-Tile 'PMID / DOI' 'type or paste' (Pt 10 26) 83
-$btnAddCite = New-Tile 'Citation file' 'open or drag' (Pt 99 26) 83
-$btnAddPdf = New-Tile 'PDF' 'files or folder' (Pt 188 26) 83
-$btnHand = New-Tile 'By hand' 'type it in' (Pt 277 26) 83
 $Drop = New-Object System.Windows.Forms.Label
 $Drop.Text = "Drop PDFs, folders or citation files here`r`nRefSmith works out which is which"; $Drop.TextAlign = 'MiddleCenter'
-$Drop.Location = (Pt 10 80); $Drop.Size = (Sz 352 82); $Drop.ForeColor = Rgb 29 50 87; $Drop.BackColor = Rgb 248 250 252
+$Drop.Location = (Pt 10 26); $Drop.Size = (Sz 596 88); $Drop.ForeColor = Rgb 29 50 87; $Drop.BackColor = Rgb 248 250 252
 $Drop.Anchor = 'Top, Left, Right'
 $Drop.Add_Paint({ param($s, $e)
   $pen = New-Object System.Drawing.Pen((Rgb 29 50 87), [single]$Px); $pen.DashStyle = [System.Drawing.Drawing2D.DashStyle]::Dash
   $e.Graphics.DrawRectangle($pen, [int]($Px / 2), [int]($Px / 2), $s.Width - $Px, $s.Height - $Px); $pen.Dispose()
 })
 $Drop.Add_Resize({ $this.Invalidate() })
+$btnById = New-Tile 'PMID / DOI' 'type or paste' (Pt 10 122) 146
+$btnAddCite = New-Tile 'Citation file' 'open or drag' (Pt 160 122) 146
+$btnAddPdf = New-Tile ('PDF ' + [char]0x25BE) 'files or folder' (Pt 310 122) 146
+$btnHand = New-Tile ('By hand ' + [char]0x25BE) 'type it in' (Pt 460 122) 146
 $rbAddAuto = New-Object System.Windows.Forms.RadioButton
 $rbAddAuto.Text = 'Add without asking'; $rbAddAuto.Location = (Pt 10 178); $rbAddAuto.AutoSize = $true
 $rbAddReview = New-Object System.Windows.Forms.RadioButton
 $rbAddReview.Text = 'Review before adding'; $rbAddReview.Location = (Pt 164 178); $rbAddReview.AutoSize = $true
 if ($Settings.addMode -eq 'auto') { $rbAddAuto.Checked = $true } else { $rbAddReview.Checked = $true }
 $chkKeepPdf = New-Object System.Windows.Forms.CheckBox
-$chkKeepPdf.Text = 'Store PDF in library'; $chkKeepPdf.Location = (Pt 10 202); $chkKeepPdf.AutoSize = $true
+$chkKeepPdf.Text = 'Store PDF in library'; $chkKeepPdf.Location = (Pt 10 200); $chkKeepPdf.AutoSize = $true
 $chkKeepPdf.Checked = [bool]$Settings.keepPdf
 foreach ($c in $btnById, $btnAddCite, $btnAddPdf, $btnHand, $Drop, $rbAddAuto, $rbAddReview, $chkKeepPdf) { $Card4.Controls.Add($c) }
+$btnList = New-Btn 'Show / edit references...' (Pt 12 286) 616 'gold'; $btnList.Anchor = 'Top, Left, Right'
+$Pages['refs'].Controls.Add($btnList)
 
-# -- right: what needs your attention, and the library's references
-$Card3 = New-Card 308 106 256 372 'Top, Left, Right'
-$WaitBox = New-Object System.Windows.Forms.Panel
-$WaitBox.Location = (Pt 10 12); $WaitBox.Size = (Sz 352 34); $WaitBox.Anchor = 'Top, Left, Right'; $WaitBox.Tag = $Line
-$WaitBox.Add_Paint({ param($s, $e) $pen = New-Object System.Drawing.Pen($s.Tag, [single]$Px); $e.Graphics.DrawRectangle($pen, 0, 0, $s.Width - $Px, $s.Height - $Px); $pen.Dispose() })
-$WaitBox.Add_Resize({ $this.Invalidate() })
-$lblWait = New-Label '' (Pt 10 8) (Sz 228 18); $lblWait.Font = $Bold
-$btnCheck = New-Btn 'Check now...' (Pt 242 5) 104 'gold'; $btnCheck.Height = [int](24 * $Scale); $btnCheck.Anchor = 'Top, Right'
-$WaitBox.Controls.Add($lblWait); $WaitBox.Controls.Add($btnCheck); $Card3.Controls.Add($WaitBox)
-$btnList = New-Btn 'Show / edit references...' (Pt 10 62) 352 'gold'; $btnList.Anchor = 'Top, Left, Right'
-$Card3.Controls.Add($btnList)
+# -- About tab
+$Card6 = Add-ToPage 'about' (New-Card 10 150 12 616 'Top, Left, Right')
+$abTitle = New-Label 'RefSmith - citation collector' (Pt 12 12) $null; $abTitle.Font = $Bold; $Card6.Controls.Add($abTitle)
+$abText = New-Label ('RefSmith gathers references into a citation library for each project: it monitors your downloads for citation files and PDFs of papers, ' +
+  'and adds references you type in, paste (PMID or DOI) or drop. The RefSmith panel in Word cites them and makes the bibliography.') (Pt 12 36) (Sz 590 54)
+$abText.AutoEllipsis = $false; $Card6.Controls.Add($abText)
+$abVer = ''; try { $abVer = ([IO.File]::ReadAllText((Join-Path $Here 'version.txt'))).Trim() } catch { }
+$abVersion = New-Label ('Version ' + $(if ($abVer) { $abVer } else { '(unknown: version.txt is missing)' })) (Pt 12 100) $null; $abVersion.ForeColor = $Muted
+$Card6.Controls.Add($abVersion)
 
-# -- activity
-$Card5 = New-Card 422 139
+# -- activity (Show / Hide; Full log)
+$Card5 = New-Card ($TabTop + $PageH + 6) (569 - 8 - ($TabTop + $PageH + 6))
 $Card5.Anchor = 'Top, Bottom, Left, Right'
 [void](New-Step 'Activity' $Card5 16)
 $lnkLog = New-Object System.Windows.Forms.Label
 $lnkLog.Text = 'Full log'; $lnkLog.AutoSize = $true; $lnkLog.Font = New-Object System.Drawing.Font('Segoe UI', 8.25, [System.Drawing.FontStyle]::Underline)
 $lnkLog.Location = (Pt 560 8); $lnkLog.Anchor = 'Top, Right'; $lnkLog.ForeColor = Rgb 29 50 87; $lnkLog.Cursor = $HandCursor
 $Card5.Controls.Add($lnkLog); $lnkLog.BringToFront()
+$lnkAct = New-Object System.Windows.Forms.Label
+$lnkAct.Text = 'Hide'; $lnkAct.AutoSize = $true; $lnkAct.Font = $lnkLog.Font
+$lnkAct.Location = (Pt 520 8); $lnkAct.Anchor = 'Top, Right'; $lnkAct.ForeColor = Rgb 29 50 87; $lnkAct.Cursor = $HandCursor
+$Card5.Controls.Add($lnkAct); $lnkAct.BringToFront()
 $Log = New-Object System.Windows.Forms.ListBox
-$Log.Location = (Pt 10 26); $Log.Size = (Sz 596 105); $Log.BorderStyle = 'None'
+$Log.Location = (Pt 10 26); $Log.Size = (Sz 596 ([int]($Card5.Height / $Scale) - 34)); $Log.BorderStyle = 'None'
 $Log.Anchor = 'Top, Bottom, Left, Right'; $Log.HorizontalScrollbar = $true; $Log.IntegralHeight = $false
 $Card5.Controls.Add($Log)
+# Hide: the activity box keeps only its heading, and the window gets shorter by the rest (Show gives it back)
+$Script:ActHidden = $false; $Script:ActDelta = 0
+function Set-ActivityShown([bool]$show) {
+  if ($show -eq -not $Script:ActHidden) { return }
+  if ($show) {
+    $Form.MinimumSize = New-Object System.Drawing.Size($Form.MinimumSize.Width, ($Form.MinimumSize.Height + $Script:ActDelta))
+    $Form.Height += $Script:ActDelta
+    $Card5.Height += $Script:ActDelta; $Card5.Anchor = 'Top, Bottom, Left, Right'; $Log.Visible = $true; $lnkAct.Text = 'Hide'
+  } else {
+    $Script:ActDelta = $Card5.Height - [int](28 * $Scale)
+    $Log.Visible = $false; $Card5.Anchor = 'Top, Left, Right'; $Card5.Height = [int](28 * $Scale)
+    $Form.MinimumSize = New-Object System.Drawing.Size($Form.MinimumSize.Width, ($Form.MinimumSize.Height - $Script:ActDelta))
+    $Form.Height -= $Script:ActDelta; $lnkAct.Text = 'Show'
+  }
+  $Script:ActHidden = -not $show
+  $Settings.activityHidden = $Script:ActHidden; Save-Settings
+}
+$lnkAct.Add_Click({ Set-ActivityShown $Script:ActHidden })
 
 # -- bottom bar and status line
 $Foot = New-Object System.Windows.Forms.Panel
@@ -964,6 +1124,7 @@ $miShow = $TrayMenu.Items.Add('Show RefSmith')
 $miPause = $TrayMenu.Items.Add('Pause')
 [void]$TrayMenu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
 $miClose = $TrayMenu.Items.Add('Close RefSmith')
+Set-MenuTheme $TrayMenu
 $Tray.ContextMenuStrip = $TrayMenu
 
 function Show-Main {
@@ -1004,14 +1165,50 @@ function Add-Log([string]$msg) {
   try {
     $owner = [System.Windows.Forms.Form]::ActiveForm
     $text = "Something went wrong:`r`n`r`n" + $msg + "`r`n`r`nRefSmith keeps running. The details are in the log (Full log)."
-    if ($owner) { [void][System.Windows.Forms.MessageBox]::Show($owner, $text, $AppName, 'OK', 'Warning') }
-    else { [void][System.Windows.Forms.MessageBox]::Show($text, $AppName, 'OK', 'Warning') }
+    if ($owner) { [void](Show-Message @($owner, $text, $AppName, 'OK', 'Warning')) }
+    else { [void](Show-Message @($text, $AppName, 'OK', 'Warning')) }
   } catch { }
 })
-$lnkLog.Add_Click({
-  if (Test-Path -LiteralPath $LogFile) { Start-Process notepad.exe -ArgumentList ('"' + $LogFile + '"') }
-  else { [void][System.Windows.Forms.MessageBox]::Show($Form, 'Nothing has been logged yet.', $AppName) }
-})
+# Full log: RefSmith's own window with the log file (newest first); Find, Copy all, and Open log file (Notepad).
+function Show-FullLog {
+  if (-not (Test-Path -LiteralPath $LogFile)) { [void](Show-Message @($Form, 'Nothing has been logged yet.', $AppName)); return }
+  $lines = @([IO.File]::ReadAllLines($LogFile, $Utf8NoBom)); [array]::Reverse($lines)
+  $d = New-Object System.Windows.Forms.Form
+  $d.Text = 'RefSmith - activity log'; $d.Font = $Font; $d.AutoScaleMode = 'None'; $d.BackColor = [System.Drawing.Color]::White
+  $d.StartPosition = 'CenterParent'; $d.ShowInTaskbar = $false; $d.MinimizeBox = $false; $d.ClientSize = (Sz 760 500); $d.MinimumSize = (Sz 480 300)
+  if ($Form.Icon) { $d.Icon = $Form.Icon }
+  $band = New-HeadBand $d 'Activity log' '' ("$($lines.Count) lines, newest first")
+  $bar = New-Bar $d $band.height
+  $find = New-BarItem 'Find' 'find'; Add-BarItem $bar $find
+  $copy = New-BarItem 'Copy all' 'copy'; Add-BarItem $bar $copy
+  $open = New-BarItem 'Open log file' 'page'; Add-BarItem $bar $open
+  $q = New-Object System.Windows.Forms.TextBox
+  $q.Location = New-Object System.Drawing.Point($bar.Tag.x, [int](8 * $Scale)); $q.Size = (Sz 220 24); $q.Visible = $false
+  $bar.Controls.Add($q)
+  $top = [int]($bar.Bottom / $Scale)
+  $box = New-Object System.Windows.Forms.ListBox
+  $box.Location = (Pt 0 $top); $box.Size = (Sz 760 (500 - $top - 50)); $box.Anchor = 'Top, Bottom, Left, Right'
+  $box.BorderStyle = 'None'; $box.HorizontalScrollbar = $true; $box.IntegralHeight = $false; $box.SelectionMode = 'MultiExtended'
+  $d.Controls.Add($box)
+  $fill = {
+    $needle = $q.Text.Trim().ToLower()
+    $box.BeginUpdate(); $box.Items.Clear()
+    foreach ($l in $lines) { if (-not $needle -or $l.ToLower().Contains($needle)) { [void]$box.Items.Add($l) } }
+    $box.EndUpdate()
+  }
+  & $fill
+  $find.Add_Click({ $q.Visible = $true; $q.Focus() })
+  $q.Add_TextChanged($fill)
+  $copy.Add_Click({ try { [System.Windows.Forms.Clipboard]::SetText(($lines -join "`r`n")) } catch { [void](Show-Message @($d, ('Could not copy: ' + $_.Exception.Message), $AppName)) } })
+  $open.Add_Click({ Start-Process notepad.exe -ArgumentList ('"' + $LogFile + '"') })
+  $foot = New-Object System.Windows.Forms.Panel
+  $foot.BackColor = Rgb 244 244 244; $foot.Location = (Pt 0 450); $foot.Size = (Sz 760 50); $foot.Anchor = 'Bottom, Left, Right'
+  $foot.Add_Paint({ param($s, $e) $pen = New-Object System.Drawing.Pen($Line, [single]$Px); $e.Graphics.DrawLine($pen, 0, 0, $s.Width, 0); $pen.Dispose() })
+  $d.Controls.Add($foot)
+  $cl = New-Btn 'Close' (Pt 664 10) 84 'normal'; $cl.Anchor = 'Top, Right'; $cl.DialogResult = 'Cancel'; $foot.Controls.Add($cl); $d.CancelButton = $cl
+  [void]$d.ShowDialog($Form); $d.Dispose()
+}
+$lnkLog.Add_Click({ Show-FullLog })
 
 # ---------------------------------------------------------------- what the window shows
 $Script:Paused = $false
@@ -1022,6 +1219,7 @@ function Update-Status {
     elseif (-not $recent.Count) { "Monitoring $folder  -  choose a library to start collecting" }
     else { "Monitoring $folder  -  into " + (Get-LibraryName $recent[0]) + $(if ($rbCiteAuto.Checked) { '' } else { '  -  citation files reviewed first' }) }
   $Tray.Text = if ($Script:Paused) { 'RefSmith - paused' } else { 'RefSmith - monitoring for citation files' }
+  $lblHeadInfo.Text = 'Folder monitored: ' + $folder + "`r`n" + $(if ($recent.Count) { 'Library: ' + (Get-LibraryName $recent[0]) + $(if ($null -ne $Script:LibCount) { '  ' + [char]0x00B7 + '  ' + (Get-Plural $Script:LibCount 'reference') } else { '' }) } else { 'Library: none chosen yet' })
   if ($Script:WaitingCount) {
     $more = [string]$Script:WaitingCount + ' need your attention'
     $Status.Text += '  -  ' + $more
@@ -1040,7 +1238,7 @@ function Fill-LibraryBox {
     $info = @()
     try {
       $rows = ConvertFrom-Json (Invoke-Reader 'rsList' @((Read-TextFile $recent[0])))
-      $n = @($rows).Count; if (-not $rows) { $n = 0 }
+      $n = @($rows).Count; if (-not $rows) { $n = 0 }; $Script:LibCount = $n
       $pdfs = @($rows | Where-Object { $_.pdf }).Count
       $info += "$n reference" + $(if ($n -eq 1) { '' } else { 's' })
       if ($pdfs) { $info += "$pdfs PDF" + $(if ($pdfs -eq 1) { '' } else { 's' }) }
@@ -1076,6 +1274,7 @@ $btnSwitch.Add_Click({
   [void]$m.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
   $mo = $m.Items.Add('Open another library...')
   $mo.Add_Click({ Use-Library (Choose-ExistingLibrary $Form) })
+  Set-MenuTheme $m
   $m.Show($btnSwitch, (New-Object System.Drawing.Point(0, $btnSwitch.Height)))
 })
 
@@ -1132,7 +1331,7 @@ function Show-LibraryList {
   $del = New-BarItem 'Delete' 'delete' 'cmdDanger'; Add-BarItem $bar $del -Right
   foreach ($b in $del, $edit, $attach, $openPdf, $attachRec, $openRec) { $b.Enabled = $false }
 
-  $top = $band.height + 38 + 10
+  $top = [int]($bar.Bottom / $Scale) + 10
   $d.Controls.Add((New-Label 'Search:' (Pt 12 ($top + 4)) $null))
   $q = New-Object System.Windows.Forms.TextBox
   $q.Location = (Pt 64 $top); $q.Size = (Sz 420 24)
@@ -1158,53 +1357,76 @@ function Show-LibraryList {
   [void]$lv.Columns.Add('Added', [int](80 * $Scale))
   $sp.Panel1.Controls.Add($lv)
 
-  # the Preview: the clicked reference, laid out by rsPreview (refsmith-core.js), the same for every type
-  $pv = New-Object System.Windows.Forms.Panel
-  $pv.Dock = 'Fill'; $pv.BackColor = [System.Drawing.Color]::White; $pv.Padding = New-Object System.Windows.Forms.Padding([int](10 * $Scale))
+  # the Preview: the clicked reference, laid out by rsPreview (refsmith-core.js), the same for every type.
+  # Title, authors and journal line in one text box (bold title, italic journal); links, topics and files under it as
+  # labels styled as links, with RefSmith's hand cursor (a text box's own links show Windows Forms' tiny hand).
+  $pv = New-Object System.Windows.Forms.FlowLayoutPanel
+  $pv.Dock = 'Fill'; $pv.FlowDirection = 'TopDown'; $pv.WrapContents = $false; $pv.AutoScroll = $true
+  $pv.BackColor = [System.Drawing.Color]::White; $pv.Padding = New-Object System.Windows.Forms.Padding([int](10 * $Scale))
   $pv.Add_Paint({ param($s, $e) $pen = New-Object System.Drawing.Pen($Line, [single]$Px); $e.Graphics.DrawRectangle($pen, 0, 0, $s.Width - $Px, $s.Height - $Px); $pen.Dispose() })
   $sp.Panel2.Controls.Add($pv)
-  $files = New-Object System.Windows.Forms.FlowLayoutPanel
-  $files.Dock = 'Bottom'; $files.FlowDirection = 'TopDown'; $files.WrapContents = $false; $files.AutoSize = $true; $files.BackColor = [System.Drawing.Color]::White
-  $filesHead = New-Label 'FILES' (Pt 0 0) $null; $filesHead.Font = New-Object System.Drawing.Font('Segoe UI Semibold', 7.5); $filesHead.ForeColor = $Muted
-  $lnkPdf = New-Object System.Windows.Forms.LinkLabel; $lnkPdf.Text = 'Open PDF'; $lnkPdf.AutoSize = $true
-  $lnkRec = New-Object System.Windows.Forms.LinkLabel; $lnkRec.Text = 'Open citation file'; $lnkRec.AutoSize = $true
-  foreach ($c in $filesHead, $lnkPdf, $lnkRec) { $c.Visible = $false; $files.Controls.Add($c) }
-  $pv.Controls.Add($files)
-  $rt = New-Object System.Windows.Forms.RichTextBox
-  $rt.Dock = 'Fill'; $rt.ReadOnly = $true; $rt.BorderStyle = 'None'; $rt.BackColor = [System.Drawing.Color]::White
-  $rt.DetectUrls = $true; $rt.ScrollBars = 'Vertical'; $rt.TabStop = $false; $rt.Cursor = [System.Windows.Forms.Cursors]::Arrow
-  $pv.Controls.Add($rt); $rt.BringToFront()              # the text fills what the files leave
-  $rt.Add_LinkClicked({ param($s, $e) try { Start-Process -FilePath ([string]$e.LinkText) } catch { } })
   $pvHead = New-Object System.Drawing.Font('Segoe UI Semibold', 7.5)
   $pvTitle = New-Object System.Drawing.Font('Segoe UI', 9.4, [System.Drawing.FontStyle]::Bold)
   $pvItalic = New-Object System.Drawing.Font('Segoe UI', 9.4, [System.Drawing.FontStyle]::Italic)
-  $put = { param([string]$text, $font, $color)
-    $at = $rt.TextLength; $rt.AppendText($text); $rt.Select($at, $text.Length); $rt.SelectionFont = $font; $rt.SelectionColor = $color; $rt.Select($rt.TextLength, 0)
+  $pvLink = New-Object System.Drawing.Font('Segoe UI', 9.4, [System.Drawing.FontStyle]::Underline)
+  $pvWidth = { [Math]::Max([int](80 * $Scale), $pv.ClientSize.Width - $pv.Padding.Horizontal - [int](20 * $Scale)) }
+  # a line of the Preview: plain text, a small heading, or a link (url, or a script block to run)
+  $pvLine = { param([string]$text, $font, $color, $click, [int]$gapAfter = 0)
+    $l = New-Object System.Windows.Forms.Label
+    $l.Text = $text; $l.Font = $font; $l.ForeColor = $color; $l.AutoSize = $true; $l.UseMnemonic = $false
+    $l.MaximumSize = New-Object System.Drawing.Size((& $pvWidth), 0)
+    $l.Margin = New-Object System.Windows.Forms.Padding(0, 0, 0, [int]($gapAfter * $Scale))
+    if ($click) {
+      $l.Cursor = $HandCursor; $l.Tag = $click
+      $l.Add_Click({ $c = $this.Tag; if ($c -is [scriptblock]) { & $c } else { try { Start-Process -FilePath ([string]$c) } catch { } } })
+    }
+    $pv.Controls.Add($l)
   }
+  $linkBlue = Rgb 29 78 216
   $preview = {
-    $rt.Clear(); foreach ($c in $filesHead, $lnkPdf, $lnkRec) { $c.Visible = $false }
-    $n = $lv.SelectedItems.Count
-    & $put "PREVIEW`n" $pvHead $Muted
-    if ($n -ne 1) { & $put $(if ($n) { "$n references selected" } else { 'Click a reference to see it here.' }) $Font $Muted; return }
-    $p = ConvertFrom-Json (Invoke-Reader 'rsPreview' @([string]$Script:ListText, [string]$lv.SelectedItems[0].Tag))
-    if ($p.error) { & $put ('Could not show it: ' + [string]$p.error) $Font $Muted; return }
-    & $put ([string]$p.title + "`n`n") $pvTitle $Ink
-    if ($p.who) { & $put ([string]$p.who + "`n`n") $Font $Ink }
-    if ($p.container -or $p.rest) {
-      if ($p.container) { & $put ([string]$p.container) $pvItalic $Ink; if ($p.rest) { & $put ' ' $Font $Ink } }
-      & $put ([string]$p.rest + "`n`n") $Font $Ink
-    }
-    $links = @($p.links | Where-Object { $_ })
-    foreach ($l in $links) {
-      & $put ([string]$l.label + "`n") $Font $Ink
-      if ($l.url -and [string]$l.url -ne [string]$l.label) { & $put ([string]$l.url + "`n") $Font $Ink }
-    }
-    if ($links.Count) { & $put "`n" $Font $Ink }
-    $tops = @($p.topics | Where-Object { $_ })
-    if ($tops.Count) { & $put "TOPICS`n" $pvHead $Muted; & $put (($tops -join ', ') + "`n") $Font $Ink }
-    $lnkPdf.Visible = [bool]$p.pdf; $lnkRec.Visible = [bool]$p.rec; $filesHead.Visible = ($p.pdf -or $p.rec)
-    $rt.Select(0, 0)
+    $pv.SuspendLayout()
+    foreach ($c in @($pv.Controls)) { $pv.Controls.Remove($c); $c.Dispose() }
+    try {
+      & $pvLine 'PREVIEW' $pvHead $Muted $null 12            # a gap after the heading, so it stands out
+      $n = $lv.SelectedItems.Count
+      if ($n -ne 1) { & $pvLine $(if ($n) { "$n references selected" } else { 'Click a reference to see it here.' }) $Font $Muted $null; return }
+      $p = ConvertFrom-Json (Invoke-Reader 'rsPreview' @([string]$Script:ListText, [string]$lv.SelectedItems[0].Tag))
+      if ($p.error) { & $pvLine ('Could not show it: ' + [string]$p.error) $Font $Muted $null; return }
+      # title, authors, journal line: one text box, as tall as its text
+      $rt = New-Object System.Windows.Forms.RichTextBox
+      $rt.ReadOnly = $true; $rt.BorderStyle = 'None'; $rt.BackColor = [System.Drawing.Color]::White; $rt.ScrollBars = 'None'
+      $rt.DetectUrls = $false; $rt.TabStop = $false; $rt.WordWrap = $true; $rt.Cursor = [System.Windows.Forms.Cursors]::Arrow
+      $rt.Width = & $pvWidth; $rt.Height = [int](20 * $Scale); $rt.Margin = New-Object System.Windows.Forms.Padding(0, 0, 0, [int](8 * $Scale))
+      $rt.Add_ContentsResized({ param($s, $e) $s.Height = $e.NewRectangle.Height + [int](4 * $Scale) })
+      $put = { param([string]$text, $font) $at = $rt.TextLength; $rt.AppendText($text); $rt.Select($at, $text.Length); $rt.SelectionFont = $font; $rt.SelectionColor = $Ink }
+      & $put ([string]$p.title) $pvTitle
+      if ($p.who) { & $put ("`n`n" + [string]$p.who) $Font }
+      if ($p.container -or $p.rest) {
+        & $put "`n`n" $Font
+        if ($p.container) { & $put ([string]$p.container) $pvItalic; if ($p.rest) { & $put ' ' $Font } }
+        & $put ([string]$p.rest) $Font
+      }
+      $rt.Select(0, 0)
+      $pv.Controls.Add($rt)
+      $links = @($p.links | Where-Object { $_ })
+      for ($i = 0; $i -lt $links.Count; $i++) {
+        $l = $links[$i]; $last = ($i -eq $links.Count - 1)
+        if ($l.url -and [string]$l.url -ne [string]$l.label) {
+          & $pvLine ([string]$l.label) $Font $Ink $null 0
+          & $pvLine ([string]$l.url) $pvLink $linkBlue ([string]$l.url) $(if ($last) { 10 } else { 4 })
+        } elseif ($l.url) { & $pvLine ([string]$l.label) $pvLink $linkBlue ([string]$l.url) $(if ($last) { 10 } else { 4 }) }
+        else { & $pvLine ([string]$l.label) $Font $Ink $null $(if ($last) { 10 } else { 4 }) }
+      }
+      $tops = @($p.topics | Where-Object { $_ })
+      if ($tops.Count) { & $pvLine 'TOPICS' $pvHead $Muted $null 2; & $pvLine ($tops -join ', ') $Font $Ink $null 10 }
+      if ($p.pdf -or $p.rec) {
+        & $pvLine 'FILES' $pvHead $Muted $null 2
+        if ($p.pdf) { & $pvLine 'Open PDF' $pvLink $linkBlue $doOpen 2 }
+        if ($p.rec) { & $pvLine 'Open citation file' $pvLink $linkBlue $doOpenRec 2 }
+      }
+    } finally { $pv.ResumeLayout() }
   }
+  $pv.Add_SizeChanged({ & $preview })
 
   $close = New-Btn 'Close' (Pt 824 (540 - 40)) 84 'normal'; $close.Anchor = 'Bottom, Right'
   $close.DialogResult = 'Cancel'; $d.CancelButton = $close; $d.Controls.Add($close)
@@ -1265,7 +1487,7 @@ function Show-LibraryList {
     $file = & $pdfOf ([string]$lv.SelectedItems[0].Tag)
     if (-not $file) { return }
     if (Test-Path -LiteralPath $file) { Start-Process -FilePath $file }
-    else { [void][System.Windows.Forms.MessageBox]::Show($d, "The PDF is not where the library expects it:`r`n$file`r`n`r`nIf the library was moved, move its Papers folder with it.", $AppName) }
+    else { [void](Show-Message @($d, ("The PDF is not where the library expects it:`r`n$file`r`n`r`nIf the library was moved, move its Papers folder with it."), $AppName)) }
   }
   $openPdf.Add_Click($doOpen)
   # the reference's citation file: opened with the program Windows uses for it, else with Notepad
@@ -1274,17 +1496,16 @@ function Show-LibraryList {
     $row = @($Script:ListRows | Where-Object { $_.id -eq [string]$lv.SelectedItems[0].Tag })[0]
     if (-not $row -or -not $row.rec) { return }
     $file = Join-Path (Split-Path -Parent $path) ([string]$row.rec -replace '/', '\')
-    if (-not (Test-Path -LiteralPath $file)) { [void][System.Windows.Forms.MessageBox]::Show($d, "The citation file is not where the library expects it:`r`n$file`r`n`r`nIf the library was moved, move its $RecordsFolderName folder with it.", $AppName); return }
+    if (-not (Test-Path -LiteralPath $file)) { [void](Show-Message @($d, ("The citation file is not where the library expects it:`r`n$file`r`n`r`nIf the library was moved, move its $RecordsFolderName folder with it."), $AppName)); return }
     try { Start-Process -FilePath $file } catch { Start-Process notepad.exe -ArgumentList ('"' + $file + '"') }
   }
   $openRec.Add_Click($doOpenRec)
-  $lnkPdf.Add_LinkClicked($doOpen); $lnkRec.Add_LinkClicked($doOpenRec)
   # a citation file for the reference, chosen by hand: kept in CitationFiles under the reference's name, and recorded
   $attachRec.Add_Click({
     if ($lv.SelectedItems.Count -ne 1) { return }
     $id = [string]$lv.SelectedItems[0].Tag
     if ($lv.SelectedItems[0].SubItems[5].Text) {
-      $a = [System.Windows.Forms.MessageBox]::Show($d, 'This reference already has a citation file. Replace it with another one?', $AppName, 'YesNo', 'Question', 'Button2')
+      $a = (Show-Message @($d, 'This reference already has a citation file. Replace it with another one?', $AppName, 'YesNo', 'Question', 'Button2'))
       if ($a -ne 'Yes') { return }
     }
     $o = New-Object System.Windows.Forms.OpenFileDialog
@@ -1299,7 +1520,7 @@ function Show-LibraryList {
       Add-Log ('Citation file kept: ' + $rel + '  (' + [string]$info.label + ')')
       & $load; & $show
       foreach ($it in $lv.Items) { if ([string]$it.Tag -eq $id) { $it.Selected = $true; $it.EnsureVisible() } }
-    } catch { [void][System.Windows.Forms.MessageBox]::Show($d, 'Could not attach the citation file: ' + $_.Exception.Message, $AppName) }
+    } catch { [void](Show-Message @($d, ('Could not attach the citation file: ' + $_.Exception.Message), $AppName)) }
   })
   # Edit: the reference in the Add by hand form, filled in; Save changes it in the library
   $doEdit = {
@@ -1317,7 +1538,7 @@ function Show-LibraryList {
     if ($lv.SelectedItems.Count -ne 1) { return }
     $id = [string]$lv.SelectedItems[0].Tag
     if ($lv.SelectedItems[0].SubItems[4].Text) {
-      $a = [System.Windows.Forms.MessageBox]::Show($d, 'This reference already has a PDF. Replace it with another one?', $AppName, 'YesNo', 'Question', 'Button2')
+      $a = (Show-Message @($d, 'This reference already has a PDF. Replace it with another one?', $AppName, 'YesNo', 'Question', 'Button2'))
       if ($a -ne 'Yes') { return }
     }
     $o = New-Object System.Windows.Forms.OpenFileDialog
@@ -1327,13 +1548,13 @@ function Show-LibraryList {
       $f = [pscustomobject]@{ path = $o.FileName; name = (Split-Path -Leaf $o.FileName); hash = (Get-FileHash -LiteralPath $o.FileName -Algorithm SHA256).Hash.ToLower(); action = 'attach'; id = $id; label = $lv.SelectedItems[0].SubItems[2].Text }
       Complete-PdfFinding $f $path $true
       & $load; & $show
-    } catch { [void][System.Windows.Forms.MessageBox]::Show($d, 'Could not attach the PDF: ' + $_.Exception.Message, $AppName) }
+    } catch { [void](Show-Message @($d, ('Could not attach the PDF: ' + $_.Exception.Message), $AppName)) }
   })
   $doDelete = {
     $ids = @($lv.SelectedItems | ForEach-Object { [string]$_.Tag })
     if (-not $ids.Count) { return }
     $what = if ($ids.Count -eq 1) { '"' + $lv.SelectedItems[0].SubItems[2].Text + '"' } else { "these $($ids.Count) references" }
-    $a = [System.Windows.Forms.MessageBox]::Show($d, "Delete $what from the library `"$(Get-LibraryName $path)`"?`r`n`r`nThis can't be undone. Documents that already cite them keep their copy.", $AppName, 'YesNo', 'Warning', 'Button2')
+    $a = (Show-Message @($d, ("Delete $what from the library `"$(Get-LibraryName $path)`"?`r`n`r`nThis can't be undone. Documents that already cite them keep their copy."), $AppName, 'YesNo', 'Warning', 'Button2'))
     if ($a -ne 'Yes') { return }
     try {
       $r = ConvertFrom-Json (Invoke-Reader 'rsDelete' @((Read-TextFile $path), ($ids -join "`n")))
@@ -1341,7 +1562,7 @@ function Show-LibraryList {
       Write-Library $path ([string]$r.library)
       Add-Log ("Deleted $($r.removed) reference" + $(if ($r.removed -eq 1) { '' } else { 's' }) + ' from "' + (Get-LibraryName $path) + '"')
       & $load; & $show
-    } catch { [void][System.Windows.Forms.MessageBox]::Show($d, 'Could not delete: ' + $_.Exception.Message, $AppName) }
+    } catch { [void](Show-Message @($d, ('Could not delete: ' + $_.Exception.Message), $AppName)) }
   }
   $del.Add_Click($doDelete)
   $lv.Add_KeyDown({ param($s, $e) if ($e.KeyCode -eq 'Delete') { & $doDelete } })
@@ -1356,7 +1577,7 @@ $btnList.Add_Click({ Show-LibraryList })
 function Get-CurrentLibrary { $r = @(Get-RecentLibraries); if ($r.Count) { return $r[0] }; return $null }
 function Need-Library($owner) {
   $lib = Get-CurrentLibrary
-  if (-not $lib) { [void][System.Windows.Forms.MessageBox]::Show($owner, 'First choose a library in step 2 (New library, or Open library).', $AppName) }
+  if (-not $lib) { [void](Show-Message @($owner, 'First choose a library on the Library tab (New..., or Open...).', $AppName)) }
   return $lib
 }
 # Adds references (a JSON list) to the library; returns the reader's answer (added, already, ids).
@@ -1427,9 +1648,19 @@ $FieldLabels = @{ 'title' = 'Title'; 'authors' = 'Authors'; 'editors' = 'Editors
   'issue' = 'Issue'; 'page' = 'Pages'; 'publisher' = 'Publisher'; 'publisher-place' = 'Place'; 'edition' = 'Edition'; 'ISBN' = 'ISBN';
   'collection-title' = 'Series'; 'genre' = 'Thesis type'; 'number' = 'Report number';
   'DOI' = 'DOI'; 'PMID' = 'PMID'; 'URL' = 'Web address'; 'accessed' = 'Accessed'; 'topics' = 'Topics' }
-# a short hint under a field's label (these rows are taller)
+# a short hint shown inside a field's box while it is empty
 $FieldHints = @{ 'authors' = 'One per line: Family, Given'; 'editors' = 'One per line: Family, Given'; 'topics' = 'One per line'; 'genre' = 'e.g. Ph.D. Thesis' }
 
+# A hint inside an empty box (grey; gone as soon as something is typed). A label on the box: no C# needed.
+function Add-BoxHint($t, [string]$text) {
+  $h = New-Object System.Windows.Forms.Label
+  $h.Text = $text; $h.ForeColor = Rgb 148 163 184; $h.BackColor = [System.Drawing.Color]::White; $h.AutoSize = $true
+  $h.Location = New-Object System.Drawing.Point([int](1 * $Scale), [int](1 * $Scale)); $h.Cursor = [System.Windows.Forms.Cursors]::IBeam
+  $h.Tag = $t; $h.Add_Click({ $this.Tag.Focus() })
+  $t.Controls.Add($h)
+  $sync = { $h.Visible = -not $t.Text }.GetNewClosure()
+  $t.Add_TextChanged($sync); & $sync
+}
 # Shows the form for one type; adds the reference. Returns its id, or $null if cancelled.
 # Editing (0.9.40): with -EditId the form opens filled with that reference of the library and Save changes it there
 # (returns $true); with -EditItemJson it opens filled with a possible paper for a PDF and Save gives back the edited
@@ -1447,7 +1678,7 @@ function Show-HandForm([string]$type, $prefill, $owner, [string]$EditId = '', [s
   if ($editing) {
     $fj = if ($EditId) { Invoke-Reader 'rsItemFields' @([string](Read-TextFile $lib), [string]$EditId) } else { Invoke-Reader 'rsFieldsOfItem' @([string]$EditItemJson) }
     $fo = ConvertFrom-Json $fj
-    if ($fo.error) { [void][System.Windows.Forms.MessageBox]::Show($owner, 'Could not open the reference: ' + $fo.error, $AppName); return $null }
+    if ($fo.error) { [void](Show-Message @($owner, ('Could not open the reference: ' + $fo.error), $AppName)); return $null }
     $prefill = @{}; foreach ($p in $fo.PSObject.Properties) { $prefill[$p.Name] = [string]$p.Value }
     $type = [string]$prefill['type']
   }
@@ -1458,79 +1689,107 @@ function Show-HandForm([string]$type, $prefill, $owner, [string]$EditId = '', [s
     $specs = @($HandFields[$formType]); $boxes = [ordered]@{}
     if ($EditId) { $specs += 'topics' }   # a reference of the library: its topics too (one per line)
     $multi = @('authors', 'editors', 'topics')
-    $rowH = { param($k) if ($multi -contains $k) { 58 } elseif ($FieldHints.ContainsKey($k)) { 44 } else { 32 } }
     # the must fields of this type: a * by the label, and an amber edge round an empty must box
     $musts = @(ConvertFrom-Json (Invoke-Reader 'rsMustFields' @([string]$formType)))
     $mustKeys = @{}; foreach ($m in $musts) { foreach ($k in @($m.keys)) { $mustKeys[[string]$k] = $true } }
     $edges = @{}
-    $top = if ($editing) { 40 } else { 0 }
-    $h = 36 + $top + $(if ($reviewing) { 84 } else { 0 }); foreach ($sp in $specs) { $h += (& $rowH $sp.Split('|')[0]) }
+    # Grouped: What, Who, Where published, Identifiers (then Topics, and Library when reviewing). Hints show inside the
+    # boxes while they are empty. The footer says which must fields are empty; its button then reads "Add anyway".
+    $groupOrder = @('What', 'Who', 'Where published', 'Identifiers', 'Topics')
+    $groupOf = { param($k) switch ($k) { 'title' { 'What' } { $_ -in 'authors', 'editors' } { 'Who' } { $_ -in 'DOI', 'PMID', 'ISBN', 'URL', 'accessed' } { 'Identifiers' } 'topics' { 'Topics' } default { 'Where published' } } }
     $title = if ($reviewing) { 'RefSmith - add this to a citation library?' } elseif ($editing) { 'RefSmith - edit reference' } else { 'RefSmith - add ' + $HandTypes[$type].ToLower() }
-    $d = New-Dialog $title 520 ($h + 60)
+    $bandTitle = if ($reviewing) { 'Add this to a citation library?' } elseif ($editing) { 'Edit reference' } else { 'Add ' + $HandTypes[$type].ToLower() }
+    $d = New-Dialog $title 560 400
+    $d.BackColor = [System.Drawing.Color]::White
+    $band = New-HeadBand $d $bandTitle '' $(if ($formType -ne $type -and $editing) { 'type: ' + $type } else { '' })
+    $y = $band.height + 10
+    $addGroup = { param([string]$name)
+      $g = New-Label $name.ToUpper() (Pt 14 ($y + 6)) $null; $g.Font = New-Object System.Drawing.Font('Segoe UI Semibold', 7.5); $g.ForeColor = $Muted; $d.Controls.Add($g)
+      $script:formY = $y + 26
+    }
     $typeBox = $null
-    if ($editing) {
-      $d.Controls.Add((New-Label 'Type' (Pt 14 17) $null))
-      $typeBox = New-Object System.Windows.Forms.ComboBox; $typeBox.DropDownStyle = 'DropDownList'; $typeBox.Location = (Pt 150 14); $typeBox.Width = [int](200 * $Scale)
-      $keys = @($HandTypes.Keys)
-      foreach ($k in $keys) { [void]$typeBox.Items.Add($HandTypes[$k]) }
-      if ($HandFields.Contains($type)) { $typeBox.SelectedIndex = [array]::IndexOf($keys, $type) }
-      else { [void]$typeBox.Items.Add($type); $typeBox.SelectedIndex = $typeBox.Items.Count - 1 }   # its own type, shown as it is
-      $d.Controls.Add($typeBox)
+    foreach ($grp in $groupOrder) {
+      $inGroup = @($specs | Where-Object { (& $groupOf $_.Split('|')[0]) -eq $grp })
+      if (-not $inGroup.Count -and -not ($grp -eq 'What' -and $editing)) { continue }
+      & $addGroup $grp; $y = $script:formY
+      if ($grp -eq 'What' -and $editing) {
+        $d.Controls.Add((New-Label 'Type' (Pt 14 ($y + 3)) $null))
+        $typeBox = New-Object System.Windows.Forms.ComboBox; $typeBox.DropDownStyle = 'DropDownList'; $typeBox.Location = (Pt 150 $y); $typeBox.Width = [int](200 * $Scale)
+        $keys = @($HandTypes.Keys)
+        foreach ($k in $keys) { [void]$typeBox.Items.Add($HandTypes[$k]) }
+        if ($HandFields.Contains($type)) { $typeBox.SelectedIndex = [array]::IndexOf($keys, $type) }
+        else { [void]$typeBox.Items.Add($type); $typeBox.SelectedIndex = $typeBox.Items.Count - 1 }   # its own type, shown as it is
+        $d.Controls.Add($typeBox)
+        $y += 32
+      }
+      foreach ($sp in $inGroup) {
+        $key = $sp.Split('|')[0]; $lab = if ($sp.Contains('|')) { $sp.Split('|')[1] } else { $FieldLabels[$key] }
+        $l = New-Label $lab (Pt 14 ($y + 3)) $null; $d.Controls.Add($l)
+        if ($mustKeys.ContainsKey($key)) {
+          $star = New-Label '*' (New-Object System.Drawing.Point(($l.Left + $l.PreferredWidth), $l.Top)) $null; $star.ForeColor = $WarnText; $star.Font = $SemiBold; $d.Controls.Add($star)
+        }
+        $t = New-Object System.Windows.Forms.TextBox
+        $t.Location = (Pt 150 $y); $t.Width = [int](394 * $Scale)
+        if ($multi -contains $key) { $t.Multiline = $true; $t.Height = [int](46 * $Scale); $t.ScrollBars = 'Vertical' }
+        if ($key -eq 'accessed' -and -not $editing) { $t.Text = (Get-Date).ToString('yyyy-MM-dd') }
+        if ($prefill.ContainsKey($key) -and $prefill[$key]) { $t.Text = [string]$prefill[$key] }
+        if ($FieldHints.ContainsKey($key)) { Add-BoxHint $t $FieldHints[$key] }
+        $d.Controls.Add($t); $boxes[$key] = $t
+        if ($mustKeys.ContainsKey($key)) {
+          # the edge: an amber panel just behind the box (added after it, so it sits under it)
+          $edge = New-Object System.Windows.Forms.Panel; $edge.BackColor = $WarnText; $edge.Visible = $false
+          $edge.Location = New-Object System.Drawing.Point(($t.Left - [int](2 * $Scale)), ($t.Top - [int](2 * $Scale)))
+          $edge.Size = New-Object System.Drawing.Size(($t.Width + [int](4 * $Scale)), ($t.Height + [int](4 * $Scale)))
+          $d.Controls.Add($edge); $edges[$key] = $edge
+        }
+        $y += $(if ($multi -contains $key) { 54 } else { 30 })
+      }
     }
-    $y = 14 + $top
-    foreach ($sp in $specs) {
-      $key = $sp.Split('|')[0]; $lab = if ($sp.Contains('|')) { $sp.Split('|')[1] } else { $FieldLabels[$key] }
-      $l = New-Label $lab (Pt 14 ($y + 3)) $null; $d.Controls.Add($l)
-      if ($mustKeys.ContainsKey($key)) {
-        $star = New-Label '*' (New-Object System.Drawing.Point(($l.Left + $l.PreferredWidth), $l.Top)) $null; $star.ForeColor = $WarnText; $star.Font = $SemiBold; $d.Controls.Add($star)
-      }
-      $t = New-Object System.Windows.Forms.TextBox
-      $t.Location = (Pt 150 $y); $t.Width = [int](354 * $Scale)
-      if ($multi -contains $key) { $t.Multiline = $true; $t.Height = [int](46 * $Scale); $t.ScrollBars = 'Vertical' }
-      if ($FieldHints.ContainsKey($key)) {
-        $hint = New-Label $FieldHints[$key] (Pt 14 ($y + 21)) $null; $hint.Font = $Small; $hint.ForeColor = $Muted; $d.Controls.Add($hint)
-      }
-      if ($key -eq 'accessed' -and -not $editing) { $t.Text = (Get-Date).ToString('yyyy-MM-dd') }
-      if ($prefill.ContainsKey($key) -and $prefill[$key]) { $t.Text = [string]$prefill[$key] }
-      $d.Controls.Add($t); $boxes[$key] = $t
-      if ($mustKeys.ContainsKey($key)) {
-        # the edge: an amber panel just behind the box (added after it, so it sits under it)
-        $edge = New-Object System.Windows.Forms.Panel; $edge.BackColor = $WarnText; $edge.Visible = $false
-        $edge.Location = New-Object System.Drawing.Point(($t.Left - [int](2 * $Scale)), ($t.Top - [int](2 * $Scale)))
-        $edge.Size = New-Object System.Drawing.Size(($t.Width + [int](4 * $Scale)), ($t.Height + [int](4 * $Scale)))
-        $d.Controls.Add($edge); $edges[$key] = $edge
-      }
-      $y += (& $rowH $key)
-    }
-    # an empty must box gets its edge (for "Authors or Editors": both, until one is filled)
-    $showEdges = {
-      foreach ($m in $musts) {
-        $ks = @(@($m.keys) | ForEach-Object { [string]$_ } | Where-Object { $boxes.Contains($_) })
-        $empty = -not @($ks | Where-Object { $boxes[$_].Text.Trim() }).Count
-        foreach ($k in $ks) { if ($edges.ContainsKey($k)) { $edges[$k].Visible = $empty } }
-      }
-    }.GetNewClosure()
-    foreach ($k in @($edges.Keys)) { $boxes[$k].Add_TextChanged($showEdges) }
-    & $showEdges
-    $mustNote = New-Label '* must  -  an empty must box has an amber edge' (Pt 14 ($y + 4)) $null; $mustNote.Font = $Small; $mustNote.ForeColor = $Muted; $d.Controls.Add($mustNote)
-    $y += 20
     $libBox = $null
     if ($reviewing) {
       # where it came from, and which library it goes into
-      $src = New-Label ('From: ' + $SourceText) (Pt 14 ($y + 8)) (Sz 490 18); $src.ForeColor = $Muted; $d.Controls.Add($src)
-      $d.Controls.Add((New-Label 'Library' (Pt 14 ($y + 35)) $null))
-      $libBox = New-Object System.Windows.Forms.ComboBox; $libBox.DropDownStyle = 'DropDownList'; $libBox.Location = (Pt 150 ($y + 32)); $libBox.Width = [int](354 * $Scale)
+      & $addGroup 'Library'; $y = $script:formY
+      $d.Controls.Add((New-Label 'Library' (Pt 14 ($y + 3)) $null))
+      $libBox = New-Object System.Windows.Forms.ComboBox; $libBox.DropDownStyle = 'DropDownList'; $libBox.Location = (Pt 150 $y); $libBox.Width = [int](394 * $Scale)
       $libs = @(Get-RecentLibraries); foreach ($lp in $libs) { [void]$libBox.Items.Add((Get-LibraryName $lp)) }
       if ($libs.Count) { $libBox.SelectedIndex = 0 }
       $libBox.Tag = $libs
-      $libWhere = New-Label ('Folder: ' + (Split-Path -Parent $lib)) (Pt 150 ($y + 60)) (Sz 354 18); $libWhere.ForeColor = $Muted
+      $libWhere = New-Label ('Folder: ' + (Split-Path -Parent $lib)) (Pt 150 ($y + 28)) (Sz 394 18); $libWhere.ForeColor = $Muted
       $libBox.Add_SelectedIndexChanged({ if ($libBox.SelectedIndex -ge 0) { $libWhere.Text = 'Folder: ' + (Split-Path -Parent @($libBox.Tag)[$libBox.SelectedIndex]) } }.GetNewClosure())
-      $d.Controls.Add($libBox); $d.Controls.Add($libWhere)
-      $y += 84
+      $src = New-Label ('From: ' + $SourceText) (Pt 150 ($y + 46)) (Sz 394 18); $src.ForeColor = $Muted
+      $d.Controls.Add($libBox); $d.Controls.Add($libWhere); $d.Controls.Add($src)
+      $y += 68
     }
-    $ok = New-Btn $(if ($reviewing) { 'Add' } elseif ($editing) { 'Save' } else { 'Add to library' }) (Pt 290 ($y + 12)) 120 'gold'
-    $no = New-Btn $(if ($reviewing) { "Don't add" } else { 'Cancel' }) (Pt 416 ($y + 12)) 88 'normal'; $no.DialogResult = 'Cancel'
-    $d.Controls.Add($ok); $d.Controls.Add($no); $d.CancelButton = $no
+    # footer: which must fields are empty (amber), or that they are filled; the buttons
+    $y += 8
+    $foot = New-Object System.Windows.Forms.Panel
+    $foot.BackColor = Rgb 244 244 244; $foot.Location = (Pt 0 $y); $foot.Size = (Sz 560 50)
+    $foot.Add_Paint({ param($s, $e) $pen = New-Object System.Drawing.Pen($Line, [single]$Px); $e.Graphics.DrawLine($pen, 0, 0, $s.Width, 0); $pen.Dispose() })
+    $d.Controls.Add($foot)
+    $d.ClientSize = (Sz 560 ($y + 50))
+    $mustNote = New-Label '' (Pt 14 8) (Sz 320 34); $mustNote.AutoEllipsis = $false; $mustNote.Font = $Small; $foot.Controls.Add($mustNote)
+    $adding = -not $editing -or $reviewing
+    $okText = if ($reviewing) { 'Add' } elseif ($editing) { 'Save' } else { 'Add' }
+    $ok = New-Btn $okText (Pt 346 10) 110 'gold'
+    $no = New-Btn $(if ($reviewing) { "Don't add" } else { 'Cancel' }) (Pt 462 10) 84 'normal'; $no.DialogResult = 'Cancel'
+    $foot.Controls.Add($ok); $foot.Controls.Add($no); $d.CancelButton = $no
+    # an empty must box gets its edge (for "Authors or Editors": both, until one is filled); the footer says which
+    $showEdges = {
+      $empty = @()
+      foreach ($m in $musts) {
+        $ks = @(@($m.keys) | ForEach-Object { [string]$_ } | Where-Object { $boxes.Contains($_) })
+        $isEmpty = $ks.Count -and -not @($ks | Where-Object { $boxes[$_].Text.Trim() }).Count
+        foreach ($k in $ks) { if ($edges.ContainsKey($k)) { $edges[$k].Visible = $isEmpty } }
+        if ($isEmpty) { $empty += [string]$m.label }
+      }
+      if ($empty.Count) {
+        $mustNote.Text = $(if ($empty.Count -eq 1) { '1 must field empty: ' } else { "$($empty.Count) must fields empty: " }) + ($empty -join ', ')
+        $mustNote.ForeColor = $WarnText
+      } else { $mustNote.Text = 'All must fields (*) are filled.'; $mustNote.ForeColor = $Muted }
+      if ($adding) { $ok.Text = $(if ($empty.Count) { 'Add anyway' } else { 'Add' }); $ok.Invalidate() }
+    }.GetNewClosure()
+    foreach ($k in @($boxes.Keys)) { $boxes[$k].Add_TextChanged($showEdges) }
+    & $showEdges
     $Script:HandRetype = $null
     if ($typeBox) {
       # another type: the form is shown again with that type's fields; what was typed is kept
@@ -1543,7 +1802,7 @@ function Show-HandForm([string]$type, $prefill, $owner, [string]$EditId = '', [s
       })
     }
     $ok.Add_Click({
-      if (-not $boxes['title'].Text.Trim()) { [void][System.Windows.Forms.MessageBox]::Show($d, 'A title is needed.', $AppName); return }
+      if (-not $boxes['title'].Text.Trim()) { [void](Show-Message @($d, 'A title is needed.', $AppName)); return }
       $fields = [ordered]@{ type = $(if ($editing -and -not $HandFields.Contains($type)) { $keepType } else { $type }) }
       foreach ($k in $boxes.Keys) { $fields[$k] = $boxes[$k].Text }
       $fieldsJson = [string](ConvertTo-Json -InputObject $fields -Compress)
@@ -1558,11 +1817,9 @@ function Show-HandForm([string]$type, $prefill, $owner, [string]$EditId = '', [s
           # the reference as corrected here; an empty must field asks first; then it goes in, to the library chosen
           $r = ConvertFrom-Json (Invoke-Reader 'rsEditItem' @([string]$ReviewItemJson, $fieldsJson))
           if ($r.error) { throw [string]$r.error }
+          # "Add" with must fields the reader finds empty: the footer says which and the button becomes "Add anyway"
           $miss = [string](Invoke-Reader 'rsMissing' @([string]$r.itemJson))
-          if ($miss) {
-            $a = [System.Windows.Forms.MessageBox]::Show($d, ('Missing: ' + $miss + "`r`n`r`nAdd it anyway?`r`n`r`n(No: go back and fill it in)"), $AppName, 'YesNo', 'Warning')
-            if ($a -ne 'Yes') { return }
-          }
+          if ($miss -and $ok.Text -ne 'Add anyway') { $mustNote.Text = 'Must fields empty: ' + $miss; $mustNote.ForeColor = $WarnText; $ok.Text = 'Add anyway'; $ok.Invalidate(); return }
           $to = $(if ($libBox -and $libBox.SelectedIndex -ge 0) { @($libBox.Tag)[$libBox.SelectedIndex] } else { $lib })
           if ($to -ne $lib) { Set-RecentLibrary $to; Add-Log ('Library: "' + (Get-LibraryName $to) + '"') }
           [void](Submit-References @([string]$r.itemJson) $to $SourceText $true)
@@ -1574,16 +1831,13 @@ function Show-HandForm([string]$type, $prefill, $owner, [string]$EditId = '', [s
         } else {
           $arr = [string](Invoke-Reader 'rsMakeItem' @($fieldsJson)); $one = $arr.Substring(1, $arr.Length - 2)   # "[item]" -> item
           $miss = [string](Invoke-Reader 'rsMissing' @($one))
-          if ($miss) {
-            $a = [System.Windows.Forms.MessageBox]::Show($d, ('Missing: ' + $miss + "`r`n`r`nAdd it anyway?`r`n`r`n(No: go back and fill it in)"), $AppName, 'YesNo', 'Warning')
-            if ($a -ne 'Yes') { return }
-          }
+          if ($miss -and $ok.Text -ne 'Add anyway') { $mustNote.Text = 'Must fields empty: ' + $miss; $mustNote.ForeColor = $WarnText; $ok.Text = 'Add anyway'; $ok.Invalidate(); return }
           # the one way in, with "Add anyway" already said
           $res = Submit-References @($one) $lib 'Typed in' $true
           $Script:HandId = [string]@($res.ids)[0]
         }
         $d.DialogResult = 'OK'; $d.Close()
-      } catch { [void][System.Windows.Forms.MessageBox]::Show($d, $(if ($editing) { 'Could not save it: ' } else { 'Could not add it: ' }) + $_.Exception.Message, $AppName) }
+      } catch { [void](Show-Message @($d, ($(if ($editing) { 'Could not save it: ' } else { 'Could not add it: ' }) + $_.Exception.Message), $AppName)) }
     })
     $d.Add_Shown({ $boxes['title'].Focus() })
     if ($owner -ne $Form) { $d.TopMost = $true }
@@ -1659,14 +1913,21 @@ function New-RefFinding([string]$itemJson, [string]$source) {
 # ---------------------------------------------------------------- add by PMID or DOI
 function Show-AddById {
   $lib = Need-Library $Form; if (-not $lib) { return }
-  $d = New-Dialog 'RefSmith - add by PMID or DOI' 470 186
-  $d.Controls.Add((New-Label 'PubMed IDs (PMID) or DOIs, separated by spaces or new lines:' (Pt 14 14) $null))
+  $d = New-Dialog 'RefSmith - add by PMID or DOI' 470 222
+  $d.BackColor = [System.Drawing.Color]::White
+  $band = New-HeadBand $d 'Add by PMID or DOI' '' ''
+  $y = $band.height + 12
+  $d.Controls.Add((New-Label 'PubMed IDs (PMID) or DOIs, separated by spaces or new lines:' (Pt 14 $y) $null))
   $t = New-Object System.Windows.Forms.TextBox
-  $t.Multiline = $true; $t.Location = (Pt 14 38); $t.Size = (Sz 442 86); $t.ScrollBars = 'Vertical'
+  $t.Multiline = $true; $t.Location = (Pt 14 ($y + 22)); $t.Size = (Sz 442 86); $t.ScrollBars = 'Vertical'
   $d.Controls.Add($t)
-  $ok = New-Btn 'Fetch and add' (Pt 248 140) 120 'gold'; $ok.DialogResult = 'OK'
-  $no = New-Btn 'Cancel' (Pt 374 140) 82 'normal'; $no.DialogResult = 'Cancel'
-  $d.Controls.Add($ok); $d.Controls.Add($no); $d.CancelButton = $no
+  $foot = New-Object System.Windows.Forms.Panel
+  $foot.BackColor = Rgb 244 244 244; $foot.Location = (Pt 0 172); $foot.Size = (Sz 470 50)
+  $foot.Add_Paint({ param($s, $e) $pen = New-Object System.Drawing.Pen($Line, [single]$Px); $e.Graphics.DrawLine($pen, 0, 0, $s.Width, 0); $pen.Dispose() })
+  $d.Controls.Add($foot)
+  $no = New-Btn 'Cancel' (Pt 248 10) 82 'normal'; $no.DialogResult = 'Cancel'
+  $ok = New-Btn 'Fetch and add' (Pt 336 10) 120 'gold'; $ok.DialogResult = 'OK'
+  $foot.Controls.Add($no); $foot.Controls.Add($ok); $d.CancelButton = $no
   $answer = $d.ShowDialog($Form); $raw = $t.Text; $d.Dispose()
   if ($answer -ne 'OK' -or -not $raw.Trim()) { return }
   $pmids = @(); $dois = @(); $bad = @()
@@ -1701,7 +1962,7 @@ function Show-AddById {
     $msg = (Get-Plural $res.added 'reference') + ' added'
     if ($res.already) { $msg += ', ' + $res.already + ' already in the library' }
     if ($res.waiting) { $msg += ', ' + $res.waiting + ' need your attention' }
-    [void][System.Windows.Forms.MessageBox]::Show($Form, $msg + ".`r`n`r`nNot found: " + ($failed -join ', ') + '.', $AppName)
+    [void](Show-Message @($Form, ($msg + ".`r`n`r`nNot found: " + ($failed -join ', ') + '.'), $AppName))
   }
 }
 
@@ -2203,6 +2464,21 @@ $LinkFont = New-Object System.Drawing.Font('Segoe UI Semibold', 8.25, [System.Dr
 $Script:FixTarget = $null
 $Script:Tips = New-Object System.Windows.Forms.ToolTip
 
+# A row's small action as an icon (Windows' icon font), with its name as a tip; its words if the font is missing.
+function New-IconLink([string]$glyph, [string]$name) {
+  $l = New-Object System.Windows.Forms.Label
+  $l.AutoSize = $true; $l.Cursor = $HandCursor; $l.ForeColor = $Navy2
+  if ($IconFont) { $l.Text = [string]$glyph; $l.Font = $IconFont } else { $l.Text = $name; $l.Font = $LinkFont }
+  $l.Margin = New-Object System.Windows.Forms.Padding([int](10 * $Scale), 0, 0, 0)
+  $Script:Tips.SetToolTip($l, $name)
+  return $l
+}
+# The row's open / close icon: chevron down (Fix, or Change on a found one), chevron up (Close)
+function Set-Toggle($rs, [string]$state) {
+  if (-not $rs.toggle) { return }
+  if ($IconFont) { $rs.toggle.Text = $(if ($state -eq 'Close') { [string][char]0xE70E } else { [string][char]0xE70D }) } else { $rs.toggle.Text = $state }
+  $Script:Tips.SetToolTip($rs.toggle, $state)
+}
 function New-Link([string]$text) {
   $l = New-Object System.Windows.Forms.Label
   $l.Text = $text; $l.AutoSize = $true; $l.Font = $LinkFont; $l.ForeColor = $Navy2; $l.Cursor = $HandCursor
@@ -2229,9 +2505,14 @@ function Show-PdfReview($findings, [string]$heading, [string]$subheading, $keepP
 
   # header, footer, and the scrolling list
   $hd = New-Object System.Windows.Forms.Panel; $hd.Dock = 'Top'; $hd.Size = New-Object System.Drawing.Size($d.ClientSize.Width, [int](40 * $Scale)); $hd.BackColor = $Navy
+  $hd.Add_Paint({ param($s, $e)   # the theme's navy band (as New-HeadBand)
+    if ($s.Width -lt 2 -or $s.Height -lt 2) { return }
+    $gb = New-Object System.Drawing.Drawing2D.LinearGradientBrush($s.ClientRectangle, $Navy, $Navy2, [single]45, $true)
+    $e.Graphics.FillRectangle($gb, $s.ClientRectangle); $gb.Dispose() })
+  $hd.Add_Resize({ $this.Invalidate() })
   $ht = New-Label $heading (Pt 14 10) $null; $ht.AutoSize = $true; $ht.Font = New-Object System.Drawing.Font('Segoe UI', 10.5, [System.Drawing.FontStyle]::Bold); $ht.ForeColor = [System.Drawing.Color]::White
-  $hd.Controls.Add($ht)
-  $hs = New-Label $subheading (Pt 0 14) $null; $hs.AutoSize = $true; $hs.Font = $Small; $hs.ForeColor = Rgb 219 234 254
+  $ht.BackColor = [System.Drawing.Color]::Transparent; $hd.Controls.Add($ht)
+  $hs = New-Label $subheading (Pt 0 14) $null; $hs.AutoSize = $true; $hs.Font = $Small; $hs.ForeColor = Rgb 219 234 254; $hs.BackColor = [System.Drawing.Color]::Transparent
   $hd.Controls.Add($hs); $hs.Left = $ht.Left + $ht.PreferredWidth + [int](8 * $Scale)
   # the library it goes into: another can be chosen here (it becomes the library in use)
   $libs = @(Get-RecentLibraries); $R.libs = $libs   # (the list as shown: choosing one reorders the recent list)
@@ -2255,7 +2536,7 @@ function Show-PdfReview($findings, [string]$heading, [string]$subheading, $keepP
   $note.Font = $Small; $note.ForeColor = $Muted; $note.AutoEllipsis = $false; $note.Anchor = 'Top, Left, Right'
   $btnLater = New-Btn 'Close' (Pt 444 10) 100 'normal'; $btnLater.Anchor = 'Top, Right'
   $Script:Tips.SetToolTip($btnLater, 'Close this window. Anything not added waits in "Needs your attention".')
-  $btnAdd = New-Btn 'Add ticked' (Pt 552 10) 134 'gold'; $btnAdd.Anchor = 'Top, Right'
+  $btnAdd = New-Btn 'Add selected' (Pt 552 10) 134 'gold'; $btnAdd.Anchor = 'Top, Right'
   foreach ($c in $note, $btnLater, $btnAdd) { $ft.Controls.Add($c) }
   $flow = $null; try { $flow = New-Object RefSmith.StayList } catch { }
   if (-not $flow) { $flow = New-Object System.Windows.Forms.FlowLayoutPanel }
@@ -2282,7 +2563,7 @@ function Show-PdfReview($findings, [string]$heading, [string]$subheading, $keepP
   }
   $flow.Add_Resize({ $w = & $Script:Review.width; foreach ($c in $this.Controls) { $c.Width = $w } })
 
-  # Add ticked: added here and now; the window stays open (added rows move to "Added", problems stay with their reason)
+  # Add selected: added here and now; the window stays open (added rows move to "Added", problems stay with their reason)
   $btnAdd.Add_Click({
     $R = $Script:Review
     if ($R.checking) { $R.stopCheck = $true; return }   # finish checking again first
@@ -2346,7 +2627,7 @@ function New-GroupHeader($gd, [int]$at) {
     $ca = New-Object System.Windows.Forms.CheckBox
     $ca.Text = 'All'; $ca.AutoSize = $true; $ca.Location = (Pt 10 6); $ca.Font = $Small; $ca.ForeColor = $Muted; $ca.BackColor = $gd.tint
     $ca.Tag = $g; $g.all = $ca
-    $ca.Add_Click({ $g = $this.Tag; $off = @($g.rows | Where-Object { $_.chk -and $_.chk.Enabled -and $_.f.action -ne 'remove' -and -not $_.chk.Checked }).Count; Set-GroupTicks $g ($off -gt 0) })
+    $ca.Add_Click({ $g = $this.Tag; $off = @($g.rows | Where-Object { $_.chk -and $_.chk.Enabled -and $_.f.action -ne 'remove' -and -not $_.chk.Checked }).Count; Set-GroupSelected $g ($off -gt 0) })
     $gh.Controls.Add($ca); $x = 56
   }
   $pill = New-Label ($gd.title) (Pt $x 6) $null
@@ -2394,7 +2675,7 @@ function Set-GroupHeading($g, [string]$text) {
   if ($g.again) { $g.again.Visible = @($g.rows | Where-Object { @('add', 'attach', 'remove') -notcontains $_.f.action }).Count -gt 0 }
 }
 
-# Check again (Needs you): reads those PDFs again; ones now found move to Ready, ticked, marked "found now".
+# Check again (Needs you): reads those PDFs again; ones now found move to Ready, selected, marked "found now".
 function Invoke-CheckAgain($g) {
   $R = $Script:Review
   $todo = @($g.rows | Where-Object { @('add', 'attach', 'remove') -notcontains $_.f.action -and $_.f.path })   # only PDFs can be read again
@@ -2452,13 +2733,13 @@ function Move-RowToGroup($rs, [string]$key) {
     if ($rs.toggle) { $rs.toggle.Visible = $false }
     if ($rs.scholar) { $rs.scholar.Visible = $false }
     $rs.title.ForeColor = $Muted
-    foreach ($c in $rs.row, $rs.title) { $c.Cursor = [System.Windows.Forms.Cursors]::Default }
+    foreach ($c in $rs.row, $rs.title, $rs.file, $rs.miss) { if ($c) { $c.Cursor = [System.Windows.Forms.Cursors]::Default } }
     Set-Chip $rs.chip 'added' $OkBg $OkText
     $rs.chip.Left = $rs.row.Width - $rs.chip.PreferredWidth - [int](12 * $Scale)
   } finally { $flow.ResumeLayout($true) }
 }
 
-# Moves a row (now found) from Needs you to the top of Ready, ticked and marked "found now".
+# Moves a row (now found) from Needs you to the top of Ready, selected and marked "found now".
 function Move-RowToReady($rs) {
   $R = $Script:Review; $flow = $R.flow
   $ready = $R.groups['ready']
@@ -2477,7 +2758,7 @@ function Move-RowToReady($rs) {
     Set-RowText $rs
     if (-not $rs.f.supp) { Set-Chip $rs.chip 'found now' $OkBg $OkText }
     $rs.chip.Left = $rs.row.Width - $rs.chip.PreferredWidth - [int](12 * $Scale)
-    if ($rs.toggle) { $rs.toggle.Text = 'Change' }
+    Set-Toggle $rs 'Change'
     if ($rs.chk) { $rs.chk.Enabled = $true; $R.syncing = $true; $rs.chk.Checked = $true; $R.syncing = $false }
     if (@($ready.rows).Count -gt 6 -and -not $ready.more) { New-MorePanel $ready }
   } finally { $flow.ResumeLayout($true) }
@@ -2588,24 +2869,28 @@ function New-ReviewRow($f, [string]$group, $g) {
   $file.AutoSize = $false; $file.AutoEllipsis = $true; $file.Height = [int](16 * $Scale)
   $sub.Controls.Add($file); $rs.file = $file
   if ($f.path) {   # a reference with no PDF has nothing to open
-    $open = New-Link 'Open PDF'; $open.Tag = $rs
-    $open.Add_Click({ $p = $this.Tag.f.path; if (Test-Path -LiteralPath $p) { try { Start-Process -FilePath $p } catch { [void][System.Windows.Forms.MessageBox]::Show($Script:Review.dialog, 'Could not open it: ' + $_.Exception.Message, $AppName) } } })
+    $open = New-IconLink ([char]0xE8A5) 'Open PDF'; $open.Tag = $rs
+    $open.Add_Click({ $p = $this.Tag.f.path; if (Test-Path -LiteralPath $p) { try { Start-Process -FilePath $p } catch { [void](Show-Message @($Script:Review.dialog, ('Could not open it: ' + $_.Exception.Message), $AppName)) } } })
     $sub.Controls.Add($open)
   }
   if ($group -eq 'need') {
-    $sch = New-Link 'Search Google Scholar'; $sch.Tag = $rs; $rs.scholar = $sch
+    $sch = New-IconLink ([char]0xE721) 'Search Google Scholar'; $sch.Tag = $rs; $rs.scholar = $sch
     $sch.Add_Click({ Start-Process ('https://scholar.google.com/scholar?q=' + [Uri]::EscapeDataString((Get-ScholarQuery $this.Tag.f))) })
     $sub.Controls.Add($sch)
   }
   if ($group -ne 'skip') {
-    $tg = New-Link $(if ($group -eq 'need') { 'Fix' } else { 'Change' }); $tg.Tag = $rs
+    $tg = New-IconLink ([char]0xE70D) 'Fix'; $tg.Tag = $rs
     $tg.Add_Click({ Switch-Fix $this.Tag })
-    $sub.Controls.Add($tg); $rs.toggle = $tg
-    foreach ($c in $row, $title) { $c.Cursor = $HandCursor; $c.Add_Click({ Switch-Fix $this.Tag }) }
+    $sub.Controls.Add($tg); $rs.toggle = $tg; Set-Toggle $rs $(if ($group -eq 'need') { 'Fix' } else { 'Change' })
   }
   $row.Controls.Add($sub)
   $miss = New-Label '' (Pt 32 43) $null; $miss.Font = $SemiBold; $miss.ForeColor = $WarnText; $miss.Visible = $false; $miss.Tag = $rs
   $row.Controls.Add($miss); $rs.miss = $miss
+  if ($group -ne 'skip') {
+    # the whole row opens it (its words too), not only the icon
+    $sub.Tag = $rs; $file.Tag = $rs
+    foreach ($c in $row, $title, $sub, $file, $miss) { $c.Cursor = $HandCursor; $c.Add_Click({ Switch-Fix $this.Tag }) }
+  }
   Set-RowText $rs
   $R.flow.Controls.Add($row)
   $R.rows += $rs; $g.rows += $rs
@@ -2647,7 +2932,7 @@ function Set-RowText($rs) {
   if ($rs.chk) { $rs.chk.Enabled = $fixed }
 }
 
-function Set-GroupTicks($g, [bool]$on) {
+function Set-GroupSelected($g, [bool]$on) {
   $R = $Script:Review; $R.syncing = $true
   foreach ($rs in $g.rows) { if ($rs.chk -and $rs.chk.Enabled -and $rs.f.action -ne 'remove') { $rs.chk.Checked = $on } }
   $R.syncing = $false; Update-ReviewCounts
@@ -2657,7 +2942,7 @@ function Update-ReviewCounts {
   $R = $Script:Review; if (-not $R) { return }
   $n = 0
   foreach ($rs in $R.rows) { if ($rs.chk -and $rs.chk.Checked -and $rs.f.action -ne 'remove' -and @('add', 'attach') -contains $rs.f.action) { $n++ } }
-  $R.btnAdd.Text = $(if ($n) { 'Add ' + $n + ' ticked' } else { 'Add ticked' }); $R.btnAdd.Enabled = $n -gt 0
+  $R.btnAdd.Text = $(if ($n) { 'Add ' + $n + ' selected' } else { 'Add selected' }); $R.btnAdd.Enabled = $n -gt 0
   $R.syncing = $true
   foreach ($g in $R.groups.Values) {
     if (-not $g.all) { continue }
@@ -2684,7 +2969,7 @@ function Switch-Fix($rs) {
   }
   Set-Candidates $rs
   $rs.fix.Visible = $true; $Script:FixTarget = $rs
-  $rs.toggle.Text = 'Close'
+  Set-Toggle $rs 'Close'
   Set-FixLayout $rs
   $fl = $Script:Review.flow
   try { $fl.AllowJump = $true } catch { }
@@ -2694,7 +2979,7 @@ function Switch-Fix($rs) {
 function Close-Fix($rs) {
   if ($rs.fix) { $rs.fix.Visible = $false }
   $rs.row.Height = Get-RowBase $rs
-  if ($rs.toggle) { $rs.toggle.Text = $(if ($rs.group -eq 'need' -and @('add', 'attach') -notcontains $rs.f.action) { 'Fix' } else { 'Change' }) }
+  Set-Toggle $rs $(if ($rs.group -eq 'need' -and @('add', 'attach') -notcontains $rs.f.action) { 'Fix' } else { 'Change' })
   if ($Script:FixTarget -eq $rs) { $Script:FixTarget = $null }
 }
 
@@ -2745,7 +3030,18 @@ function New-FixPanel($rs) {
   $rs.btnCancel = New-Btn 'Cancel' (Pt 0 0) 80 'normal'; $rs.btnCancel.Height = [int](26 * $Scale); $rs.btnCancel.Anchor = 'Top, Right'; $rs.btnCancel.Left = [int]($dw - 256 * $Scale); $rs.btnCancel.Tag.rs = $rs
   $rs.btnEdit = New-Btn 'Edit...' (Pt 0 0) 80 'normal'; $rs.btnEdit.Height = [int](26 * $Scale); $rs.btnEdit.Anchor = 'Top, Right'; $rs.btnEdit.Left = [int]($dw - 342 * $Scale); $rs.btnEdit.Tag.rs = $rs
   foreach ($c in $rs.detText, $rs.detLinks, $rs.btnConfirm, $rs.btnCancel, $rs.btnEdit) { $rs.det.Controls.Add($c) }
-  foreach ($c in $rs.lblKind, $rs.kind, $rs.lblCands, $rs.cands, $rs.det, $rs.lblSearch, $rs.search, $rs.btnFind, $rs.msg, $rs.lblFile, $rs.drop, $rs.btnHand, $rs.btnRemove) { $p.Controls.Add($c) }
+  # The card for this row comes first (Update-QuickCard): missing details, "Is this the paper?", or nothing found.
+  # Every other way to fix it is under "Other ways to fix" (all of it, as before).
+  $rs.quick = New-Object System.Windows.Forms.Panel; $rs.quick.Location = (Pt 10 8); $rs.quick.Width = [int]($fw - 20 * $Scale); $rs.quick.Anchor = 'Top, Left, Right'
+  $rs.quick.BackColor = [System.Drawing.Color]::White
+  $rs.quick.Add_Paint({ param($s, $e) $pen = New-Object System.Drawing.Pen($FixLine, [single]$Px); $e.Graphics.DrawRectangle($pen, 0, 0, $s.Width - $Px, $s.Height - $Px); $pen.Dispose() })
+  $rs.lnkMore = New-Object System.Windows.Forms.Label; $rs.lnkMore.AutoSize = $true; $rs.lnkMore.Font = $LinkFont; $rs.lnkMore.ForeColor = $Navy2; $rs.lnkMore.Cursor = $HandCursor
+  $rs.lnkMore.Location = (Pt 10 0); $rs.lnkMore.Tag = $rs; $rs.lnkMore.BackColor = $FixBg
+  $rs.lnkMore.Add_Click({ $rs = $this.Tag; $rs.moreShown = -not $rs.moreShown; Set-FixLayout $rs })
+  $rs.more = New-Object System.Windows.Forms.Panel; $rs.more.Location = (Pt 0 0); $rs.more.Width = $fw; $rs.more.Anchor = 'Top, Left, Right'; $rs.more.BackColor = $FixBg
+  foreach ($c in $rs.lblKind, $rs.kind, $rs.lblCands, $rs.cands, $rs.det, $rs.lblSearch, $rs.search, $rs.btnFind, $rs.msg, $rs.lblFile, $rs.drop, $rs.btnHand, $rs.btnRemove) { $rs.more.Controls.Add($c) }
+  foreach ($c in $rs.quick, $rs.lnkMore, $rs.more) { $p.Controls.Add($c) }
+  $rs.moreShown = $false
   $rs.fix = $p; $rs.row.Controls.Add($p)
   Set-KindWords $rs
   if ($rs.f.clues -and $rs.f.clues.title -and $rs.group -eq 'need') { $rs.search.Text = [string]$rs.f.clues.title }
@@ -2760,41 +3056,9 @@ function New-FixPanel($rs) {
   })
   $rs.drop.Add_DragEnter({ param($s, $e) if ($e.Data.GetDataPresent([System.Windows.Forms.DataFormats]::FileDrop)) { $e.Effect = [System.Windows.Forms.DragDropEffects]::Copy } })
   $rs.drop.Add_DragDrop({ param($s, $e) $files = @($e.Data.GetData([System.Windows.Forms.DataFormats]::FileDrop)); if ($files.Count) { Use-CitationFileForRow $s.Tag ([string]$files[0]) } })
-  $rs.btnConfirm.Add_Click({
-    $rs = $this.Tag.rs; $i = [int]$rs.detIndex
-    $c = @($rs.f.candidates)[$i]
-    if (-not $c) { return }
-    $rs.f.action = 'add'; $rs.f.itemJson = [string]$c.itemJson; $rs.f.label = [string]$c.label; $rs.f.id = ''
-    Set-RowSupp $rs
-    $rs.msg.Text = ''
-    Complete-RowFix $rs
-  })
-  # Edit: this paper in the Add by hand form, filled in. Save changes only this possible paper (not the library);
-  # Confirm then takes the edited one.
-  $rs.btnEdit.Add_Click({
-    $rs = $this.Tag.rs; $i = [int]$rs.detIndex
-    $c = @($rs.f.candidates | Where-Object { $_ })[$i]
-    if (-not $c) { return }
-    $e = Show-HandForm '' $null $Script:Review.dialog -EditItemJson ([string]$c.itemJson)
-    if ($e -and $e.itemJson) {
-      # a Ready row whose paper is this one: it takes the edited paper too, so Add ticked adds what was edited
-      if ($rs.f.action -eq 'add' -and [string]$rs.f.itemJson -eq [string]$c.itemJson) { $rs.f.itemJson = [string]$e.itemJson; $rs.f.label = [string]$e.label; Invoke-Gate $rs.f; Set-RowText $rs }
-      $c.itemJson = [string]$e.itemJson; $c.label = [string]$e.label
-      Show-Details $rs $i
-      try { $rb = $rs.cands.Controls[$i]; if ($rb -is [System.Windows.Forms.RadioButton]) { $rb.Text = [string]$e.label + '   (edited)' } } catch { }
-    }
-  })
-  # Cancel: this paper is not it. It leaves the list; a list from a file or search that is then empty
-  # gives back the papers there were before.
-  $rs.btnCancel.Add_Click({
-    $rs = $this.Tag.rs; $i = [int]$rs.detIndex
-    $list = @($rs.f.candidates | Where-Object { $_ }); $keep = @()
-    for ($k = 0; $k -lt $list.Count; $k++) { if ($k -ne $i) { $keep += $list[$k] } }
-    if (-not $keep.Count -and $rs.prevCands) { $keep = @($rs.prevCands); $rs.prevCands = $null }
-    $rs.f.candidates = $keep
-    $rs.msg.Text = ''
-    Set-Candidates $rs $true
-  })
+  $rs.btnConfirm.Add_Click({ Confirm-Candidate $this.Tag.rs ([int]$this.Tag.rs.detIndex) })
+  $rs.btnEdit.Add_Click({ Edit-Candidate $this.Tag.rs ([int]$this.Tag.rs.detIndex) })
+  $rs.btnCancel.Add_Click({ Remove-Candidate $this.Tag.rs ([int]$this.Tag.rs.detIndex) })
   $rs.btnHand.Add_Click({
     $rs = $this.Tag.rs; $pre = @{}
     if ($rs.f.clues) { $pre['title'] = $rs.f.clues.title; $pre['year'] = $rs.f.clues.year; $pre['DOI'] = $rs.f.clues.doi; $pre['authors'] = $rs.f.clues.author }
@@ -2814,6 +3078,135 @@ function New-FixPanel($rs) {
     Set-GroupView $rs.g
     Update-ReviewCounts
   })
+}
+
+# Confirm (or "Yes, that's it"): this possible paper is the one.
+function Confirm-Candidate($rs, [int]$i) {
+  $c = @($rs.f.candidates | Where-Object { $_ })[$i]
+  if (-not $c) { return }
+  $rs.f.action = 'add'; $rs.f.itemJson = [string]$c.itemJson; $rs.f.label = [string]$c.label; $rs.f.id = ''
+  Set-RowSupp $rs
+  $rs.msg.Text = ''
+  Complete-RowFix $rs
+}
+# Edit: this paper in the Add by hand form, filled in. Save changes only this possible paper (not the library);
+# Confirm then takes the edited one.
+function Edit-Candidate($rs, [int]$i) {
+  $c = @($rs.f.candidates | Where-Object { $_ })[$i]
+  if (-not $c) { return }
+  $e = Show-HandForm '' $null $Script:Review.dialog -EditItemJson ([string]$c.itemJson)
+  if ($e -and $e.itemJson) {
+    # a Ready row whose paper is this one: it takes the edited paper too, so Add selected adds what was edited
+    if ($rs.f.action -eq 'add' -and [string]$rs.f.itemJson -eq [string]$c.itemJson) { $rs.f.itemJson = [string]$e.itemJson; $rs.f.label = [string]$e.label; Invoke-Gate $rs.f; Set-RowText $rs }
+    $c.itemJson = [string]$e.itemJson; $c.label = [string]$e.label
+    Show-Details $rs $i
+    try { $rb = $rs.cands.Controls[$i]; if ($rb -is [System.Windows.Forms.RadioButton]) { $rb.Text = [string]$e.label + '   (edited)' } } catch { }
+    Update-QuickCard $rs; Set-FixLayout $rs
+  }
+}
+# Cancel (or "No"): this paper is not it. It leaves the list; a list from a file or search that is then empty
+# gives back the papers there were before.
+function Remove-Candidate($rs, [int]$i) {
+  $list = @($rs.f.candidates | Where-Object { $_ }); $keep = @()
+  for ($k = 0; $k -lt $list.Count; $k++) { if ($k -ne $i) { $keep += $list[$k] } }
+  if (-not $keep.Count -and $rs.prevCands) { $keep = @($rs.prevCands); $rs.prevCands = $null }
+  $rs.f.candidates = $keep
+  $rs.msg.Text = ''
+  Set-Candidates $rs $true
+}
+# Which card a row opens with: 'missing' (found, but must fields empty), 'which' (not sure which paper),
+# 'none' (nothing found), or '' (a found row: no card; its other ways show at once, as before).
+function Get-FixKind($rs) {
+  $f = $rs.f; $fixed = @('add', 'attach') -contains $f.action
+  if ($fixed -and $f.itemJson -and (Get-Missing $f)) { return 'missing' }
+  if ($fixed) { return '' }
+  if (@($f.candidates | Where-Object { $_ }).Count) { return 'which' }
+  return 'none'
+}
+# The card at the top of an open row.
+#   missing: only the empty must fields, Save, and "Edit all fields..."
+#   which:   "Is this the paper?" with its details; Yes, that's it / No / Edit...
+#   none:    "Nothing found": a box to paste a DOI, PMID, link or title, and Find
+function Update-QuickCard($rs) {
+  $q = $rs.quick; $kind = Get-FixKind $rs; $rs.fixKind = $kind
+  foreach ($c in @($q.Controls)) { $q.Controls.Remove($c); $c.Dispose() }
+  if (-not $kind) { $q.Visible = $false; return }
+  $q.Visible = $true
+  $w = $q.Width; $y = [int](8 * $Scale); $pad = [int](10 * $Scale)
+  $head = { param([string]$t) $l = New-Label $t (Pt 10 0) $null; $l.Top = $y; $l.Font = $SemiBold; $l.ForeColor = $Ink; $q.Controls.Add($l); $l }
+  $btn = { param([string]$t, [string]$kindB, [int]$wB, [int]$x) $b = New-Btn $t (Pt 0 0) $wB $kindB; $b.Height = [int](26 * $Scale); $b.Left = $x; $b.Top = $y; $b.Tag.rs = $rs; $q.Controls.Add($b); $b }
+  if ($kind -eq 'missing') {
+    [void](& $head 'Details missing: fill them in'); $y += [int](24 * $Scale)
+    $fo = ConvertFrom-Json (Invoke-Reader 'rsFieldsOfItem' @([string]$rs.f.itemJson))
+    $musts = @(ConvertFrom-Json (Invoke-Reader 'rsMustFields' @([string]$fo.type)))
+    $rs.qboxes = @{}
+    foreach ($m in $musts) {
+      $ks = @(@($m.keys) | ForEach-Object { [string]$_ })
+      if (@($ks | Where-Object { [string]$fo.$_ }).Count) { continue }        # filled: not shown
+      $k = $ks[0]
+      $l = New-Label ([string]$m.label) (Pt 10 0) $null; $l.Top = $y + [int](3 * $Scale); $q.Controls.Add($l)
+      $t = New-Object System.Windows.Forms.TextBox; $t.Left = [int](150 * $Scale); $t.Top = $y; $t.Width = $w - [int](160 * $Scale); $t.Anchor = 'Top, Left, Right'
+      if ($k -eq 'authors' -or $k -eq 'editors') { $t.Multiline = $true; $t.Height = [int](40 * $Scale); Add-BoxHint $t 'One per line: Family, Given' }
+      $q.Controls.Add($t); $rs.qboxes[$k] = $t
+      $y += $t.Height + [int](6 * $Scale)
+    }
+    $y += [int](2 * $Scale)
+    $sv = & $btn 'Save' 'gold' 90 ($w - [int](100 * $Scale)); $sv.Anchor = 'Top, Right'
+    $sv.Add_Click({
+      $rs = $this.Tag.rs
+      $fo = ConvertFrom-Json (Invoke-Reader 'rsFieldsOfItem' @([string]$rs.f.itemJson))
+      foreach ($k in @($rs.qboxes.Keys)) { $fo | Add-Member -NotePropertyName $k -NotePropertyValue $rs.qboxes[$k].Text -Force }
+      $r = ConvertFrom-Json (Invoke-Reader 'rsEditItem' @([string]$rs.f.itemJson, [string](ConvertTo-Json -InputObject $fo -Compress)))
+      if ($r.error) { Set-FixMessage $rs ('Could not save: ' + [string]$r.error) $WarnText; return }
+      $rs.f.itemJson = [string]$r.itemJson; $rs.f.label = [string]$r.label
+      Complete-RowFix $rs
+      if ($rs.fix.Visible) { Update-QuickCard $rs; Set-FixLayout $rs }
+    })
+    $ea = & $btn 'Edit all fields...' 'normal' 130 ($w - [int](236 * $Scale)); $ea.Anchor = 'Top, Right'
+    $ea.Add_Click({
+      $rs = $this.Tag.rs
+      $e = Show-HandForm '' $null $Script:Review.dialog -EditItemJson ([string]$rs.f.itemJson)
+      if ($e -and $e.itemJson) { $rs.f.itemJson = [string]$e.itemJson; $rs.f.label = [string]$e.label; Complete-RowFix $rs; if ($rs.fix.Visible) { Update-QuickCard $rs; Set-FixLayout $rs } }
+    })
+    $y += [int](26 * $Scale)
+  } elseif ($kind -eq 'which') {
+    $list = @($rs.f.candidates | Where-Object { $_ })
+    $i = [int]$rs.detIndex; if ($i -lt 0 -or $i -ge $list.Count) { $i = 0 }
+    [void](& $head $(if ($rs.asSupp) { 'Is this the paper it is a supplement of?' } else { 'Is this the paper?' }))
+    if ($list.Count -gt 1) { $n = New-Label ('possible paper ' + ($i + 1) + ' of ' + $list.Count) (Pt 0 0) $null; $n.Font = $Small; $n.ForeColor = $Muted; $n.Top = $y + [int](3 * $Scale); $n.Left = $w - $n.PreferredWidth - $pad; $n.Anchor = 'Top, Right'; $q.Controls.Add($n) }
+    $y += [int](24 * $Scale)
+    $c = $list[$i]
+    $txt = Format-ItemDetails ([string]$c.itemJson)
+    $doi = ''; $pmid = ''; try { $it = ConvertFrom-Json ([string]$c.itemJson); $doi = [string]$it.DOI; $pmid = [string]$it.PMID } catch { }
+    try { if ($doi) { $have = ConvertFrom-Json (Invoke-Reader 'rsItemByDoi' @((Read-TextFile (Get-CurrentLibrary)), $doi)); if ($have.id) { $txt += "`r`n" + 'Already in your library' + $(if ($rs.asSupp) { ': the supplement is attached to it' } else { ': the PDF is attached to it' }) } } } catch { }
+    $dt = New-Object System.Windows.Forms.Label; $dt.AutoSize = $false; $dt.UseMnemonic = $false; $dt.Left = $pad; $dt.Top = $y; $dt.Width = $w - 2 * $pad; $dt.Anchor = 'Top, Left, Right'
+    $dt.Text = $txt; $dt.Height = [System.Windows.Forms.TextRenderer]::MeasureText($txt, $Font, (New-Object System.Drawing.Size($dt.Width, 0)), [System.Windows.Forms.TextFormatFlags]'WordBreak, NoPrefix').Height + [int](2 * $Scale)
+    $q.Controls.Add($dt); $y += $dt.Height + [int](6 * $Scale)
+    $x = $pad
+    if ($doi) { $ld = New-Link ('Open at DOI ' + [char]0x2197); $ld.Margin = New-Object System.Windows.Forms.Padding(0); $ld.Left = $x; $ld.Top = $y + [int](4 * $Scale); $ld.Tag = 'https://doi.org/' + $doi; $ld.Add_Click({ Start-Process ([string]$this.Tag) }); $q.Controls.Add($ld); $x += $ld.PreferredWidth + $pad }
+    if ($pmid) { $lp = New-Link ('PubMed ' + [char]0x2197); $lp.Margin = New-Object System.Windows.Forms.Padding(0); $lp.Left = $x; $lp.Top = $y + [int](4 * $Scale); $lp.Tag = 'https://pubmed.ncbi.nlm.nih.gov/' + $pmid + '/'; $lp.Add_Click({ Start-Process ([string]$this.Tag) }); $q.Controls.Add($lp) }
+    $yes = & $btn $(if ($rs.asSupp) { 'Yes, a supplement of it' } else { "Yes, that's it" }) 'gold' 150 ($w - [int](160 * $Scale)); $yes.Anchor = 'Top, Right'; $yes.Tag.i = $i
+    $no = & $btn 'No' 'normal' 60 ($w - [int](226 * $Scale)); $no.Anchor = 'Top, Right'; $no.Tag.i = $i
+    $ed = & $btn 'Edit...' 'normal' 70 ($w - [int](302 * $Scale)); $ed.Anchor = 'Top, Right'; $ed.Tag.i = $i
+    $yes.Add_Click({ Confirm-Candidate $this.Tag.rs ([int]$this.Tag.i) })
+    $no.Add_Click({ Remove-Candidate $this.Tag.rs ([int]$this.Tag.i) })
+    $ed.Add_Click({ Edit-Candidate $this.Tag.rs ([int]$this.Tag.i) })
+    $y += [int](26 * $Scale)
+  } else {
+    [void](& $head 'Nothing found'); $y += [int](22 * $Scale)
+    $l = New-Label 'Paste a DOI, PMID, link or title, or type author + year + a few words:' (Pt 10 0) $null; $l.Top = $y; $l.ForeColor = $Muted; $q.Controls.Add($l); $y += [int](20 * $Scale)
+    $t = New-Object System.Windows.Forms.TextBox; $t.Left = $pad; $t.Top = $y; $t.Width = $w - [int](100 * $Scale); $t.Anchor = 'Top, Left, Right'; $t.Text = $rs.search.Text; $t.Tag = $rs
+    $q.Controls.Add($t)
+    $fb = & $btn 'Find' 'gold' 70 ($w - [int](80 * $Scale)); $fb.Anchor = 'Top, Right'; $fb.Top = $y - [int](1 * $Scale); $fb.Tag.box = $t
+    $fb.Add_Click({ $rs = $this.Tag.rs; $rs.search.Text = $this.Tag.box.Text; Find-ForRow $rs })
+    $t.Add_KeyDown({ param($s, $e) if ($e.KeyCode -eq 'Return') { $e.SuppressKeyPress = $true; $rs = $s.Tag; $rs.search.Text = $s.Text; Find-ForRow $rs } })
+    $y += [int](28 * $Scale)
+  }
+  # what is happening (looking up, found, still missing...), shown in the card too
+  $rs.qmsg = New-Label '' (Pt 10 0) $null; $rs.qmsg.AutoSize = $false; $rs.qmsg.Left = $pad; $rs.qmsg.Width = $w - 2 * $pad; $rs.qmsg.Height = [int](16 * $Scale); $rs.qmsg.Font = $Small; $rs.qmsg.Anchor = 'Top, Left, Right'
+  $rs.qmsg.Top = $y; $rs.qmsg.Text = $rs.msg.Text; $rs.qmsg.ForeColor = $rs.msg.ForeColor; $rs.qmsg.Visible = [bool]$rs.msg.Text; $q.Controls.Add($rs.qmsg)
+  if ($rs.qmsg.Visible) { $y += $rs.qmsg.Height + [int](2 * $Scale) }
+  $q.Height = $y + [int](8 * $Scale)
 }
 
 # The possible papers as choices (the first is chosen).
@@ -2837,6 +3230,8 @@ function Set-Candidates($rs, [bool]$noneChosen = $false) {
   }
   $rs.cands.Height = [Math]::Max([int](4 * $Scale), $y)
   if ($list.Count -and -not $noneChosen) { $rs.cands.Controls[0].Checked = $true }   # shows its details
+  if (-not $list.Count -or $noneChosen) { $rs.detIndex = 0 }
+  Update-QuickCard $rs
   Set-FixLayout $rs
 }
 
@@ -2914,13 +3309,27 @@ function Show-Details($rs, [int]$i) {
 
 function Set-FixMessage($rs, [string]$text, $color) {
   $rs.msg.Text = $text; $rs.msg.ForeColor = $(if ($color) { $color } else { $Muted })
+  if ($rs.quick -and $rs.quick.Visible -and $rs.qmsg -and -not $rs.qmsg.IsDisposed) {
+    $was = $rs.qmsg.Visible; $rs.qmsg.Text = $text; $rs.qmsg.ForeColor = $rs.msg.ForeColor; $rs.qmsg.Visible = [bool]$text
+    if ($was -ne $rs.qmsg.Visible) { $rs.quick.Height += $(if ($rs.qmsg.Visible) { 1 } else { -1 }) * ($rs.qmsg.Height + [int](2 * $Scale)) }
+  }
   Set-FixLayout $rs; [System.Windows.Forms.Application]::DoEvents()
 }
 
 # Stacks the parts of the fix panel and sizes the row to fit.
 function Set-FixLayout($rs) {
   if (-not $rs.fix) { return }
-  $y = [int](8 * $Scale); $gap = [int](6 * $Scale)
+  # the card, then "Other ways to fix", then (when open) every other way, stacked in their own panel
+  $top = [int](8 * $Scale)
+  $showMore = $rs.moreShown -or -not $rs.quick.Visible
+  if ($rs.quick.Visible) { $rs.quick.Top = $top; $top += $rs.quick.Height + [int](8 * $Scale); $rs.lnkMore.Visible = $true }
+  else { $rs.lnkMore.Visible = $false }
+  if ($rs.lnkMore.Visible) {
+    $rs.lnkMore.Text = 'Other ways to fix ' + $(if ($rs.moreShown) { [char]0x25B4 } else { [char]0x25BE })
+    $rs.lnkMore.Top = $top; $top += $rs.lnkMore.Height + [int](4 * $Scale)
+  }
+  $rs.more.Visible = $showMore; $rs.more.Top = $top
+  $y = 0; $gap = [int](6 * $Scale)
   $rs.lblKind.Top = $y; $y += $rs.lblKind.Height + [int](1 * $Scale)
   $rs.kind.Top = $y; $y += $rs.kind.Height + $gap
   $rs.lblCands.Top = $y; $y += $rs.lblCands.Height + [int](2 * $Scale)
@@ -2943,11 +3352,13 @@ function Set-FixLayout($rs) {
   $rs.drop.Top = $y; $y += $rs.drop.Height + [int](8 * $Scale)
   foreach ($c in $rs.btnHand, $rs.btnRemove) { $c.Top = $y }
   $y += $rs.btnHand.Height + [int](8 * $Scale)
+  $rs.more.Height = $y
+  $y = $(if ($showMore) { $top + $y } else { $top + [int](4 * $Scale) })
   $rs.fix.Height = $y
   if ($rs.fix.Visible) { $rs.row.Height = (Get-RowBase $rs) + $y + [int](8 * $Scale) }
 }
 
-# The row is fixed: it is ticked and closes.
+# The row is fixed: it is selected and closes.
 function Complete-RowFix($rs) {
   # the chosen or corrected reference goes through the gate again (PubMed fills empty fields), and gets its new verdict
   Set-FixMessage $rs 'Checking...' $null
@@ -2955,9 +3366,11 @@ function Complete-RowFix($rs) {
   Set-FixMessage $rs '' $null
   $m = Get-Missing $rs.f
   if ($m) {
-    # the paper is chosen, but must fields are empty: the panel stays open and the row is not ticked
+    # the paper is chosen, but must fields are empty: the panel stays open (its card now asks for those fields)
+    # and the row is not selected
     Set-RowText $rs
-    Set-FixMessage $rs ('Still missing: ' + $m + '. Use Edit to fill them in, or tick the row to add it as it is.') $WarnText
+    if ($rs.quick) { Update-QuickCard $rs }
+    Set-FixMessage $rs ('Still missing: ' + $m + '. Fill them in above (or Edit all fields...), or select the row to add it as it is.') $WarnText
     if ($rs.chk) { $rs.chk.Enabled = $true }
     Update-ReviewCounts
     return
@@ -3065,7 +3478,7 @@ function Process-Pdfs($paths, [string]$mode) {
     if ($mode -eq 'watch') { Add-Log ('PDF not looked up (no library chosen yet): ' + (Split-Path -Leaf $paths[0])) } else { [void](Need-Library $Form) }
     return
   }
-  if (-not $Script:ReaderChecked) { if ($mode -ne 'watch') { [void][System.Windows.Forms.MessageBox]::Show($Form, 'RefSmith is still starting. Try again in a moment.', $AppName) }; return }
+  if (-not $Script:ReaderChecked) { if ($mode -ne 'watch') { [void](Show-Message @($Form, 'RefSmith is still starting. Try again in a moment.', $AppName)) }; return }
   $wasBusy = $Script:Busy; $Script:Busy = $true; $old = $Form.Cursor; $Form.Cursor = 'WaitCursor'
   $found = @(); $dropText = $Drop.Text
   $Script:Reading = $true; $Script:StopReading = $false
@@ -3120,8 +3533,8 @@ function Add-Findings($todo, $found, [string]$lib, [bool]$keep, $owner) {
   if ($problems.Count) {
     $list = (@($problems | Select-Object -First 5) -join "`r`n")
     if ($problems.Count -gt 5) { $list += "`r`n... and " + ($problems.Count - 5) + ' more (see Full log)' }
-    [void][System.Windows.Forms.MessageBox]::Show($owner, ((Get-Plural $problems.Count 'item') + ' could not be finished and stay in "Needs your attention":' + "`r`n`r`n" + $list + "`r`n`r`n" +
-      (Get-Plural $added.Count 'item') + ' were added.'), $AppName, 'OK', 'Warning')
+    [void](Show-Message @($owner, (((Get-Plural $problems.Count 'item') + ' could not be finished and stay in "Needs your attention":' + "`r`n`r`n" + $list + "`r`n`r`n" +
+      (Get-Plural $added.Count 'item') + ' were added.')), ($AppName), ('OK'), ('Warning')))
   }
   if ($added.Count) {
     $np = @($added | Where-Object { $_.path }).Count; $nr = $added.Count - $np
@@ -3151,7 +3564,7 @@ function Finish-Pdfs($found, [string]$mode, [string]$lib, [string]$how = '') {
   $isRef = -not @($found | Where-Object { $_.path }).Count
   $what = $(if ($isRef) { 'reference' } else { 'PDF' })
   if ($how -eq 'review') {
-    # Review before adding: everything is shown; nothing goes in until "Add ticked"
+    # Review before adding: everything is shown; nothing goes in until "Add selected"
     if ($mode -eq 'watch') { Show-Notice ('RefSmith: ' + $what + ' downloaded') ([string]$found[0].label); try { [System.Media.SystemSounds]::Asterisk.Play() } catch { } }
     $head = switch ($mode) { 'waiting' { 'Needs your attention: ' + $found.Count } 'watch' { 'Downloaded: ' + (Get-Plural $found.Count $what) } default { (Get-Plural $found.Count $what) + $(if ($isRef) { ' to add' } else { ' read' }) } }
     if ($Script:Review) { $later = @($found | Where-Object { $_.status -ne 'skip' }); Show-CheckNotice $later.Count }
@@ -3215,6 +3628,7 @@ $btnHand.Add_Click({
     $mi = $m.Items.Add($HandTypes[$k]); $mi.Tag = $k
     $mi.Add_Click({ param($s, $e) [void](Show-HandForm ([string]$s.Tag) @{}) })
   }
+  Set-MenuTheme $m
   $m.Show($btnHand, (New-Object System.Drawing.Point(0, $btnHand.Height)))
 })
 $btnById.Add_Click({ Show-AddById })
@@ -3232,12 +3646,13 @@ $btnAddPdf.Add_Click({
     $fb.Description = 'Choose a folder of PDFs (folders inside it are included)'
     if ($fb.ShowDialog($Form) -ne 'OK') { return }
     $list = Get-PdfPaths @($fb.SelectedPath)
-    if (-not $list.Count) { [void][System.Windows.Forms.MessageBox]::Show($Form, 'There are no PDF files in that folder.', $AppName); return }
+    if (-not $list.Count) { [void](Show-Message @($Form, 'There are no PDF files in that folder.', $AppName)); return }
     Process-Pdfs $list 'manual'
   })
+  Set-MenuTheme $m
   $m.Show($btnAddPdf, (New-Object System.Drawing.Point(0, $btnAddPdf.Height)))
 })
-$btnCheck.Add_Click({ if ($Script:Busy) { [void][System.Windows.Forms.MessageBox]::Show($Form, 'RefSmith is busy. Try again in a moment.', $AppName); return }; Show-Waiting })
+$btnCheck.Add_Click({ if ($Script:Busy) { [void](Show-Message @($Form, 'RefSmith is busy. Try again in a moment.', $AppName)); return }; Show-Waiting })
 $Drop.Add_Click({ if ($Script:Reading) { $Script:StopReading = $true } })
 # Dropped files are handled just after the drop, so the File Explorer window is not held up.
 $Script:Dropped = @()
@@ -3249,9 +3664,9 @@ $DropTimer.Add_Tick({
   $list = Get-PdfPaths $dropped   # (already a list: wrapping it again in @() would make it one item holding every path)
   # citation files: the files dropped themselves (not searched for inside folders)
   $cites = @($dropped | Where-Object { (Test-Path -LiteralPath $_ -PathType Leaf) -and [IO.Path]::GetExtension($_) -ine '.pdf' })
-  if (-not $list.Count -and -not $cites.Count) { [void][System.Windows.Forms.MessageBox]::Show($Form, 'There are no PDFs or citation files in what was dropped.', $AppName); return }
+  if (-not $list.Count -and -not $cites.Count) { [void](Show-Message @($Form, 'There are no PDFs or citation files in what was dropped.', $AppName)); return }
   if ($cites.Count) {
-    if (-not $Script:ReaderChecked) { [void][System.Windows.Forms.MessageBox]::Show($Form, 'RefSmith is still starting. Try again in a moment.', $AppName); return }
+    if (-not $Script:ReaderChecked) { [void](Show-Message @($Form, 'RefSmith is still starting. Try again in a moment.', $AppName)); return }
     $Script:Busy = $true
     try { foreach ($c in $cites) { $Seen[$c] = $true; Safe-Handle $c $true } } finally { $Script:Busy = $false }
   }
@@ -3434,7 +3849,7 @@ $btnAddCite.Add_Click({
   $o.Filter = 'Citation files|*.nbib;*.ris;*.bib;*.enw;*.xml;*.txt|All files|*.*'
   $o.InitialDirectory = $WatchFolder
   if ($o.ShowDialog($Form) -ne 'OK') { return }
-  if (-not $Script:ReaderChecked) { [void][System.Windows.Forms.MessageBox]::Show($Form, 'RefSmith is still starting. Try again in a moment.', $AppName); return }
+  if (-not $Script:ReaderChecked) { [void](Show-Message @($Form, 'RefSmith is still starting. Try again in a moment.', $AppName)); return }
   $Script:Busy = $true
   try { foreach ($p in $o.FileNames) { $Seen[$p] = $true; Safe-Handle $p $true } } finally { $Script:Busy = $false }
   Open-PendingReview
@@ -3452,6 +3867,10 @@ $btnFolder.Add_Click({
 })
 
 $Form.Add_Load({ $Reader.DocumentText = $ReaderPage })
+# the window opens on Library while no library is chosen, otherwise on References; the activity box as last left
+$rlStart = @(Get-RecentLibraries)
+Show-Tab $(if ($rlStart.Count) { 'refs' } else { 'library' })
+if ($Settings.activityHidden) { Set-ActivityShown $false }
 $Form.Add_Shown({
   $Tray.Visible = $true; Set-Pill $false; Fill-LibraryBox
   Mark-ExistingAsSeen
