@@ -35,14 +35,16 @@ Left, what you set once:
                           Switch (your recent libraries) and New....
   Folder to monitor for downloads
                           normally your Downloads folder ("Select..." if your
-                          browser saves downloads somewhere else).
-     Also monitor PDFs      when you download the PDF of a paper, RefSmith
-                            finds its reference too. PDFs that are not papers
-                            (forms, receipts) are left alone.
-     Store PDF in library   downloaded PDFs: keep a copy in Papers.
-     When a citation file arrives:
-       "Add without asking" (straight into the library), or
-       "Ask me which library" (RefSmith asks each time).
+                          browser saves downloads somewhere else). A grid, with
+                          citation files and PDFs side by side:
+     Monitor                citation files: always (greyed). PDFs: when you
+                            download the PDF of a paper, RefSmith finds its
+                            reference too; PDFs that are not papers (forms,
+                            receipts) are left alone.
+     Add without asking /   each has its own choice (see "One way in" below).
+     Review before adding
+     Store file in library  citation files: always copied (greyed). PDFs: keep
+                            a copy in Papers.
 Right, what you do:
   Add references          four tiles:
      PMID / DOI             type or paste PubMed IDs or DOIs.
@@ -57,8 +59,10 @@ Right, what you do:
      The dashed box takes PDFs, folders of PDFs and citation files dropped on
      it; RefSmith works out which is which. While many PDFs are read, click it
      to stop and review what is read so far.
+     Add without asking / Review before adding   for what you add (all four
+                            tiles and the box).
      Store PDF in library   PDFs you add: keep a copy in Papers.
-  Need verification       how many references or PDFs wait for you, with
+  Needs your attention    how many references or PDFs wait for you, with
                           "Check now..." (opens the review).
   Show / edit references...
                           the library's references: search; select and "Delete
@@ -74,15 +78,26 @@ Bottom: the activity log ("Full log" opens all of it), Pause and Close.
 ONE WAY IN
 ----------
 Every reference, from any source (PMID / DOI, citation files, PDFs, typed in,
-or the monitored Downloads folder), goes through the same steps:
+or the monitored Downloads folder), goes through the same gate:
   1  Already in the library?  Not added again; it only gains fields it lacked
      (a PDF is attached to it).
   2  A must field empty?  If it has a DOI, PubMed is asked, and fills only the
      empty fields (Crossref's are never replaced).
-  3  All must fields filled?  It is added; a notice next to the clock says how
-     many. If not, it waits in "Need verification" and the review opens.
-PDFs you add always open the review first (see below). Typed in: Save with an
-empty must box asks "Missing: ... Add it anyway?" (No goes back to the form).
+  3  The verdict: ok (all must fields filled, the paper certain) or needs your
+     attention (a must field missing, or not sure which paper). The verdict is
+     kept with it; windows only show it. When you change it (Edit, Confirm,
+     choosing a paper), it goes through the gate again.
+Then each place follows its own choice (downloaded citation files, downloaded
+PDFs, what you add):
+  Add without asking     ok ones go in (a notice next to the clock says how
+                         many); ones that need your attention open the review,
+                         and only those.
+  Review before adding   everything is shown first; nothing goes in until you
+                         add it. One reference opens in its form (correct it,
+                         choose the library, then Add or Don't add); several
+                         open the review (choose the library at its top).
+Typed in: Save with an empty must box asks "Missing: ... Add it anyway?" (No
+goes back to the form).
 
 MUST FIELDS (marked * in the forms; an empty must box has an amber edge)
   Journal article   title, authors, year, journal, volume, pages
@@ -101,11 +116,13 @@ PDFs AND THE REVIEW
 RefSmith reads the DOI (or the title) inside each PDF, then:
   - if the paper is already in the library, it attaches the PDF to it;
   - if not, it fetches the reference from Crossref and adds it.
-You always see a review first, even for one PDF; nothing is added until
-you click "Add ticked":
+With "Review before adding" you see the review first, even for one PDF, and
+nothing is added until you click "Add ticked" (with "Add without asking"
+only what needs your attention is shown):
   Ready      found with confidence, and its must fields are filled (ticked).
              "All" ticks or unticks them.
-  Needs you  not sure which paper, or found but must fields are empty
+  Needs your attention
+             not sure which paper, or found but must fields are empty
              (the row says "Missing: ..."; use Edit to fill them in, then
              Confirm). Click a row to fix it: pick a possible paper, paste a
              DOI, PMID, link or title, drop a citation file, or type it in.
@@ -117,8 +134,8 @@ you click "Add ticked":
              "Check again" in its heading reads these PDFs again.
   Skipped    already in the library, or the same file twice.
 "Add ticked" adds what is ticked; the window stays open and the added ones
-move to "Added" at the bottom. Anything not added waits in "Need
-verification", so closing the window loses nothing. References that are not
+move to "Added" at the bottom. Anything not added waits in "Needs your
+attention", so closing the window loses nothing. References that are not
 PDFs (from PMID / DOI or a citation file) show in the same review, without
 "Open PDF".
 
@@ -132,10 +149,10 @@ Otherwise fix it: choose "a supplement to a paper", find the paper, and
 "Confirm as supplement". Show references shows "PDF +1"; Word shows
 "+1 supplement" on the card, and searching "supplement" lists them.
 
-NEED VERIFICATION
+NEEDS YOUR ATTENTION
 What waits is listed in "<library> - PDFs to check.json"; the PDFs among it
-are kept in Papers\To check. In the review, "Check again" (in the Needs you
-heading) reads only those PDFs again - useful after an update to RefSmith.
+are kept in Papers\To check. In the review, "Check again" (in the Needs your
+attention heading) reads only those PDFs again - useful after an update to RefSmith.
 Ones now found move up into Ready, ticked and marked "found now". The same
 PDF, or the same reference, is never listed twice.
 

@@ -41,6 +41,10 @@ Styles included: ACS, RSC, APA 7th, Chicago author-date, IEEE, MLA 9th, Vancouve
   review) goes through it: already in the library -> merged; must field empty and a DOI -> PubMed fills only empty fields;
   complete -> added (notice); still incomplete -> waits in Need verification (To check list, entries without a PDF are
   "ref:...") and the review opens. Must fields per type: refsmith-core.js `MUSTS`.
+- The gate's verdict (`Set-Verdict`: status ok / attention / skip, and the missing fields) is set once and kept with each
+  item (also in the To check list); windows only read it; a changed item goes through `Invoke-Gate` again.
+- Each place has its own choice (settings `dlCiteMode`, `dlPdfMode`, `addMode`: auto = Add without asking, review = Review
+  before adding); one reference under Review before adding opens `Show-HandForm -ReviewItemJson` (with a Library choice).
 - Topics are kept in each reference's `cpFolders` field (name kept so libraries and documents keep working).
 - Word styles created in documents: "Citation Panel Citation" and "Citation Panel Bibliography"
   (names kept so existing documents keep working).

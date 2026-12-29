@@ -88,7 +88,10 @@ if (-not (Test-Path -LiteralPath $SettingsFile) -and $OldSettings) {
   try { New-Item -ItemType Directory -Path $SettingsDir -Force | Out-Null; Copy-Item -LiteralPath $OldSettings -Destination $SettingsFile } catch { }
 }
 # keepPdf: PDFs you add; keepDlPdf: downloaded PDFs ($null until set: then it follows keepPdf)
-$Settings = [pscustomobject]@{ recent = @(); watch = ''; auto = $false; pdfWatch = $true; keepPdf = $true; keepDlPdf = $null }
+# dlCiteMode / dlPdfMode / addMode: 'auto' (Add without asking) or 'review' (Review before adding), for downloaded
+# citation files, downloaded PDFs, and what you add; '' until set (then they follow the old "auto" choice)
+$Settings = [pscustomobject]@{ recent = @(); watch = ''; auto = $false; pdfWatch = $true; keepPdf = $true; keepDlPdf = $null
+  dlCiteMode = ''; dlPdfMode = ''; addMode = '' }
 try {
   if (Test-Path -LiteralPath $SettingsFile) {
     $s = Get-Content -LiteralPath $SettingsFile -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -98,6 +101,7 @@ try {
     if ($null -ne $s.pdfWatch) { $Settings.pdfWatch = [bool]$s.pdfWatch }
     if ($null -ne $s.keepPdf) { $Settings.keepPdf = [bool]$s.keepPdf }
     if ($null -ne $s.keepDlPdf) { $Settings.keepDlPdf = [bool]$s.keepDlPdf }
+    foreach ($k in 'dlCiteMode', 'dlPdfMode', 'addMode') { if (@('auto', 'review') -contains [string]$s.$k) { $Settings.$k = [string]$s.$k } }
   }
 } catch { }
 
@@ -496,8 +500,8 @@ $Form = New-Object System.Windows.Forms.Form
 $Form.Text = $AppName
 $Form.AutoScaleMode = 'None'     # sizes are already scaled by Pt/Sz
 $Form.Font = $Font; $Form.BackColor = $Page; $Form.ForeColor = $Ink
-$Form.ClientSize = (Sz 640 620)
-$Form.MinimumSize = (Sz 640 600)
+$Form.ClientSize = (Sz 640 640)
+$Form.MinimumSize = (Sz 640 620)
 $Form.StartPosition = 'CenterScreen'
 $IconPath = Join-Path $Here 'refsmith.ico'
 try { $Form.Icon = New-Object System.Drawing.Icon($IconPath, (Sz 32 32)) } catch { }
@@ -654,29 +658,46 @@ $btnSwitch = New-Btn ('Switch ' + [char]0x25BE) (Pt 77 72) 76 'normal'
 $btnNewLib2 = New-Btn 'New...' (Pt 158 72) 62 'normal'
 foreach ($c in $lblLibName, $lblLibInfo, $lblNoLib, $btnNewLib, $btnOpenLib, $btnOpen2, $btnSwitch, $btnNewLib2) { $Card2.Controls.Add($c) }
 
-# -- left: folder to monitor for downloads
-$Card1 = New-Card 190 196 12 236 'Top, Left'
+# -- left: folder to monitor for downloads (a grid: citation files and PDFs side by side)
+$Card1 = New-Card 190 224 12 236 'Top, Left'
 [void](New-Step 'Folder to monitor for downloads' $Card1 16)
 $lblFolder = New-Label $WatchFolder (Pt 10 26) (Sz 216 18)
 $lblFolder.Font = $Bold
 $btnFolder = New-Btn 'Select...' (Pt 10 48) 80 'normal'
-$chkPdfWatch = New-Object System.Windows.Forms.CheckBox
-$chkPdfWatch.Text = 'Also monitor PDFs'; $chkPdfWatch.Location = (Pt 10 86); $chkPdfWatch.AutoSize = $true
-$chkPdfWatch.Checked = [bool]$Settings.pdfWatch
-$chkKeepDl = New-Object System.Windows.Forms.CheckBox
-$chkKeepDl.Text = 'Store PDF in library'; $chkKeepDl.Location = (Pt 10 108); $chkKeepDl.AutoSize = $true
+foreach ($c in $lblFolder, $btnFolder) { $Card1.Controls.Add($c) }
+$gridTop = 86
+foreach ($hdr in @(@('Citation', 'files', 140), @('PDFs', '', 188))) {
+  $hl = New-Label ($hdr[0] + $(if ($hdr[1]) { "`r`n" + $hdr[1] } else { '' })) (Pt $hdr[2] $gridTop) (Sz 46 28)
+  $hl.TextAlign = 'BottomCenter'; $hl.Font = New-Object System.Drawing.Font('Segoe UI Semibold', 8); $hl.ForeColor = $Navy; $hl.AutoEllipsis = $false
+  $Card1.Controls.Add($hl)
+}
+$gridRows = @('Monitor', 'Add without asking', 'Review before adding', 'Store file in library')
+for ($i = 0; $i -lt $gridRows.Count; $i++) { $Card1.Controls.Add((New-Label $gridRows[$i] (Pt 10 ($gridTop + 32 + $i * 22)) (Sz 132 18))) }
+# each column in its own panel, so its two choices are a pair of their own
+function New-GridColumn([int]$x) { $p = New-Object System.Windows.Forms.Panel; $p.Location = (Pt $x ($gridTop + 30)); $p.Size = (Sz 46 90); $p.BackColor = [System.Drawing.Color]::White; $Card1.Controls.Add($p); return $p }
+function New-GridBox($panel, [int]$row, [bool]$radio) {
+  $c = if ($radio) { New-Object System.Windows.Forms.RadioButton } else { New-Object System.Windows.Forms.CheckBox }
+  $c.Location = (Pt 16 (2 + $row * 22)); $c.Size = (Sz 16 18); $c.Text = ''; $panel.Controls.Add($c); return $c
+}
+$colCite = New-GridColumn 140; $colPdf = New-GridColumn 188
+# citation files: always monitored and always stored (greyed); only the choice can change
+$chkCiteWatch = New-GridBox $colCite 0 $false; $chkCiteWatch.Checked = $true; $chkCiteWatch.Enabled = $false
+$rbCiteAuto = New-GridBox $colCite 1 $true; $rbCiteReview = New-GridBox $colCite 2 $true
+$chkCiteKeep = New-GridBox $colCite 3 $false; $chkCiteKeep.Checked = $true; $chkCiteKeep.Enabled = $false
+$chkPdfWatch = New-GridBox $colPdf 0 $false; $chkPdfWatch.Checked = [bool]$Settings.pdfWatch
+$rbPdfAuto = New-GridBox $colPdf 1 $true; $rbPdfReview = New-GridBox $colPdf 2 $true
+$chkKeepDl = New-GridBox $colPdf 3 $false
 $chkKeepDl.Checked = $(if ($null -ne $Settings.keepDlPdf) { [bool]$Settings.keepDlPdf } else { [bool]$Settings.keepPdf })
-$lblArrive = New-Label 'When a citation file arrives' (Pt 10 136) (Sz 216 16)
-$lblArrive.Font = $Small; $lblArrive.ForeColor = $Muted
-$rbAuto = New-Object System.Windows.Forms.RadioButton
-$rbAuto.Text = 'Add without asking'; $rbAuto.Location = (Pt 10 152); $rbAuto.AutoSize = $true
-$rbAsk = New-Object System.Windows.Forms.RadioButton
-$rbAsk.Text = 'Ask me which library'; $rbAsk.Location = (Pt 10 172); $rbAsk.AutoSize = $true
-foreach ($c in $lblFolder, $btnFolder, $chkPdfWatch, $chkKeepDl, $lblArrive, $rbAuto, $rbAsk) { $Card1.Controls.Add($c) }
-if ($Settings.auto) { $rbAuto.Checked = $true } else { $rbAsk.Checked = $true }
+$lblGrey = New-Label 'grey: always on' (Pt 10 ($gridTop + 120)) (Sz 216 16); $lblGrey.Font = $Small; $lblGrey.ForeColor = $Muted; $Card1.Controls.Add($lblGrey)
+$oldMode = $(if ($Settings.auto) { 'auto' } else { 'review' })
+if (-not $Settings.dlCiteMode) { $Settings.dlCiteMode = $oldMode }
+if (-not $Settings.dlPdfMode) { $Settings.dlPdfMode = $oldMode }
+if (-not $Settings.addMode) { $Settings.addMode = 'review' }
+if ($Settings.dlCiteMode -eq 'auto') { $rbCiteAuto.Checked = $true } else { $rbCiteReview.Checked = $true }
+if ($Settings.dlPdfMode -eq 'auto') { $rbPdfAuto.Checked = $true } else { $rbPdfReview.Checked = $true }
 
 # -- right: add references (four tiles, and one drop box for PDFs, folders and citation files)
-$Card4 = New-Card 70 200 256 372 'Top, Left, Right'
+$Card4 = New-Card 70 230 256 372 'Top, Left, Right'
 [void](New-Step 'Add references' $Card4 16)
 $btnById = New-Tile 'PMID / DOI' 'type or paste' (Pt 10 26) 83
 $btnAddCite = New-Tile 'Citation file' 'open or drag' (Pt 99 26) 83
@@ -691,25 +712,30 @@ $Drop.Add_Paint({ param($s, $e)
   $e.Graphics.DrawRectangle($pen, [int]($Px / 2), [int]($Px / 2), $s.Width - $Px, $s.Height - $Px); $pen.Dispose()
 })
 $Drop.Add_Resize({ $this.Invalidate() })
+$rbAddAuto = New-Object System.Windows.Forms.RadioButton
+$rbAddAuto.Text = 'Add without asking'; $rbAddAuto.Location = (Pt 10 178); $rbAddAuto.AutoSize = $true
+$rbAddReview = New-Object System.Windows.Forms.RadioButton
+$rbAddReview.Text = 'Review before adding'; $rbAddReview.Location = (Pt 164 178); $rbAddReview.AutoSize = $true
+if ($Settings.addMode -eq 'auto') { $rbAddAuto.Checked = $true } else { $rbAddReview.Checked = $true }
 $chkKeepPdf = New-Object System.Windows.Forms.CheckBox
-$chkKeepPdf.Text = 'Store PDF in library'; $chkKeepPdf.Location = (Pt 10 170); $chkKeepPdf.AutoSize = $true
+$chkKeepPdf.Text = 'Store PDF in library'; $chkKeepPdf.Location = (Pt 10 202); $chkKeepPdf.AutoSize = $true
 $chkKeepPdf.Checked = [bool]$Settings.keepPdf
-foreach ($c in $btnById, $btnAddCite, $btnAddPdf, $btnHand, $Drop, $chkKeepPdf) { $Card4.Controls.Add($c) }
+foreach ($c in $btnById, $btnAddCite, $btnAddPdf, $btnHand, $Drop, $rbAddAuto, $rbAddReview, $chkKeepPdf) { $Card4.Controls.Add($c) }
 
-# -- right: need verification, and the library's references
-$Card3 = New-Card 278 108 256 372 'Top, Left, Right'
+# -- right: what needs your attention, and the library's references
+$Card3 = New-Card 308 106 256 372 'Top, Left, Right'
 $WaitBox = New-Object System.Windows.Forms.Panel
-$WaitBox.Location = (Pt 10 10); $WaitBox.Size = (Sz 352 34); $WaitBox.Anchor = 'Top, Left, Right'; $WaitBox.Tag = $Line
+$WaitBox.Location = (Pt 10 12); $WaitBox.Size = (Sz 352 34); $WaitBox.Anchor = 'Top, Left, Right'; $WaitBox.Tag = $Line
 $WaitBox.Add_Paint({ param($s, $e) $pen = New-Object System.Drawing.Pen($s.Tag, [single]$Px); $e.Graphics.DrawRectangle($pen, 0, 0, $s.Width - $Px, $s.Height - $Px); $pen.Dispose() })
 $WaitBox.Add_Resize({ $this.Invalidate() })
 $lblWait = New-Label '' (Pt 10 8) (Sz 228 18); $lblWait.Font = $Bold
 $btnCheck = New-Btn 'Check now...' (Pt 242 5) 104 'gold'; $btnCheck.Height = [int](24 * $Scale); $btnCheck.Anchor = 'Top, Right'
 $WaitBox.Controls.Add($lblWait); $WaitBox.Controls.Add($btnCheck); $Card3.Controls.Add($WaitBox)
-$btnList = New-Btn 'Show / edit references...' (Pt 10 58) 352 'gold'; $btnList.Anchor = 'Top, Left, Right'
+$btnList = New-Btn 'Show / edit references...' (Pt 10 62) 352 'gold'; $btnList.Anchor = 'Top, Left, Right'
 $Card3.Controls.Add($btnList)
 
 # -- activity
-$Card5 = New-Card 394 147
+$Card5 = New-Card 422 139
 $Card5.Anchor = 'Top, Bottom, Left, Right'
 [void](New-Step 'Activity' $Card5 16)
 $lnkLog = New-Object System.Windows.Forms.Label
@@ -717,7 +743,7 @@ $lnkLog.Text = 'Full log'; $lnkLog.AutoSize = $true; $lnkLog.Font = New-Object S
 $lnkLog.Location = (Pt 560 8); $lnkLog.Anchor = 'Top, Right'; $lnkLog.ForeColor = Rgb 29 50 87; $lnkLog.Cursor = $HandCursor
 $Card5.Controls.Add($lnkLog); $lnkLog.BringToFront()
 $Log = New-Object System.Windows.Forms.ListBox
-$Log.Location = (Pt 10 26); $Log.Size = (Sz 596 113); $Log.BorderStyle = 'None'
+$Log.Location = (Pt 10 26); $Log.Size = (Sz 596 105); $Log.BorderStyle = 'None'
 $Log.Anchor = 'Top, Bottom, Left, Right'; $Log.HorizontalScrollbar = $true; $Log.IntegralHeight = $false
 $Card5.Controls.Add($Log)
 
@@ -744,9 +770,13 @@ $tip.SetToolTip($btnAddPdf, 'Find the reference for PDFs from the DOI or title i
 $tip.SetToolTip($btnCheck, 'References and PDFs that were not certain, or lack must fields: check them now or later')
 $tip.SetToolTip($chkKeepPdf, 'PDFs you add: keep a copy of each in a folder named Papers, next to the library')
 $tip.SetToolTip($chkKeepDl, 'Downloaded PDFs: keep a copy of each in a folder named Papers, next to the library')
+$tip.SetToolTip($chkCiteWatch, 'Downloaded citation files are always monitored')
+$tip.SetToolTip($chkCiteKeep, 'A copy of each citation file always goes into the library''s citation files folder')
+$tip.SetToolTip($chkPdfWatch, 'When a PDF of a paper is downloaded, find its reference too (other PDFs are left alone)')
+foreach ($c in $rbCiteAuto, $rbPdfAuto, $rbAddAuto) { $tip.SetToolTip($c, 'Add without asking: what is complete goes in; what needs you opens the review') }
+foreach ($c in $rbCiteReview, $rbPdfReview, $rbAddReview) { $tip.SetToolTip($c, 'Review before adding: everything is shown first; nothing goes in until you add it') }
 $tip.SetToolTip($lblFolder, $WatchFolder)
 $tip.SetToolTip($Drop, 'PDFs (and folders of PDFs) are read, then shown for review; citation files are added')
-$tip.SetToolTip($chkPdfWatch, 'When a PDF of a paper is downloaded, find its reference too (other PDFs are left alone)')
 $tip.SetToolTip($btnPause, 'Stop noticing new downloads for now')
 $tip.SetToolTip($btnClose, 'Stop monitoring and close RefSmith')
 $tip.SetToolTip($btnSwitch, 'Collect into another library')
@@ -825,11 +855,10 @@ function Update-Status {
   $recent = @(Get-RecentLibraries)
   $Status.Text = if ($Script:Paused) { 'Paused  -  new downloads are left alone' }
     elseif (-not $recent.Count) { "Monitoring $folder  -  choose a library to start collecting" }
-    elseif ($rbAuto.Checked) { "Monitoring $folder  -  adds to " + (Get-LibraryName $recent[0]) }
-    else { "Monitoring $folder  -  asks before adding" }
+    else { "Monitoring $folder  -  into " + (Get-LibraryName $recent[0]) + $(if ($rbCiteAuto.Checked) { '' } else { '  -  citation files reviewed first' }) }
   $Tray.Text = if ($Script:Paused) { 'RefSmith - paused' } else { 'RefSmith - monitoring for citation files' }
   if ($Script:WaitingCount) {
-    $more = [string]$Script:WaitingCount + ' to verify'
+    $more = [string]$Script:WaitingCount + ' need your attention'
     $Status.Text += '  -  ' + $more
     $Tray.Text = ('RefSmith - ' + $(if ($Script:Paused) { 'paused' } else { 'monitoring' }) + ' - ' + $more)
   }
@@ -885,11 +914,22 @@ $btnSwitch.Add_Click({
   $m.Show($btnSwitch, (New-Object System.Drawing.Point(0, $btnSwitch.Height)))
 })
 
-$rbAuto.Add_CheckedChanged({
-  $Settings.auto = $rbAuto.Checked; Save-Settings
-  Add-Log $(if ($rbAuto.Checked) { 'New citation files are now added without asking.' } else { 'RefSmith will ask before adding.' })
-  Update-Status
-})
+# The three places' choices: 'auto' (Add without asking) or 'review' (Review before adding)
+function Get-Mode([string]$where) {
+  switch ($where) {
+    'dlCite' { if ($rbCiteAuto.Checked) { 'auto' } else { 'review' } }
+    'dlPdf'  { if ($rbPdfAuto.Checked) { 'auto' } else { 'review' } }
+    default  { if ($rbAddAuto.Checked) { 'auto' } else { 'review' } }
+  }
+}
+foreach ($pair in @(@($rbCiteAuto, 'dlCiteMode', 'Downloaded citation files'), @($rbPdfAuto, 'dlPdfMode', 'Downloaded PDFs'), @($rbAddAuto, 'addMode', 'What you add'))) {
+  $pair[0].Tag = @{ key = $pair[1]; what = $pair[2] }
+  $pair[0].Add_CheckedChanged({
+    $Settings.($this.Tag.key) = $(if ($this.Checked) { 'auto' } else { 'review' }); Save-Settings
+    Add-Log ($this.Tag.what + ': ' + $(if ($this.Checked) { 'added without asking' } else { 'reviewed before adding' }))
+    Update-Status
+  })
+}
 
 function Set-Paused([bool]$p) {
   $Script:Paused = $p
@@ -1098,10 +1138,14 @@ $FieldHints = @{ 'authors' = 'One per line: Family, Given'; 'editors' = 'One per
 # Editing (0.9.40): with -EditId the form opens filled with that reference of the library and Save changes it there
 # (returns $true); with -EditItemJson it opens filled with a possible paper for a PDF and Save gives back the edited
 # paper ({itemJson, label}) without touching the library. Only the fields whose text is changed are changed.
-function Show-HandForm([string]$type, $prefill, $owner, [string]$EditId = '', [string]$EditItemJson = '') {
+# -ReviewItemJson: "Review before adding" for one reference: the form shows it (edit it, choose the library);
+# Add sends it in (an empty must field asks first), Don't add leaves it out. -SourceText says where it came from.
+function Show-HandForm([string]$type, $prefill, $owner, [string]$EditId = '', [string]$EditItemJson = '', [string]$ReviewItemJson = '', [string]$SourceText = '') {
   if (-not $owner) { $owner = $Form }
   $lib = Need-Library $owner; if (-not $lib) { return $null }
   if (-not $prefill) { $prefill = @{} }
+  $reviewing = [bool]$ReviewItemJson
+  if ($reviewing) { $EditItemJson = $ReviewItemJson }
   $editing = [bool]($EditId -or $EditItemJson)
   $Script:HandId = $null; $Script:HandEdit = $null
   if ($editing) {
@@ -1124,8 +1168,8 @@ function Show-HandForm([string]$type, $prefill, $owner, [string]$EditId = '', [s
     $mustKeys = @{}; foreach ($m in $musts) { foreach ($k in @($m.keys)) { $mustKeys[[string]$k] = $true } }
     $edges = @{}
     $top = if ($editing) { 40 } else { 0 }
-    $h = 36 + $top; foreach ($sp in $specs) { $h += (& $rowH $sp.Split('|')[0]) }
-    $title = if ($editing) { 'RefSmith - edit reference' } else { 'RefSmith - add ' + $HandTypes[$type].ToLower() }
+    $h = 36 + $top + $(if ($reviewing) { 84 } else { 0 }); foreach ($sp in $specs) { $h += (& $rowH $sp.Split('|')[0]) }
+    $title = if ($reviewing) { 'RefSmith - add this to a citation library?' } elseif ($editing) { 'RefSmith - edit reference' } else { 'RefSmith - add ' + $HandTypes[$type].ToLower() }
     $d = New-Dialog $title 520 ($h + 60)
     $typeBox = $null
     if ($editing) {
@@ -1174,8 +1218,22 @@ function Show-HandForm([string]$type, $prefill, $owner, [string]$EditId = '', [s
     & $showEdges
     $mustNote = New-Label '* must  -  an empty must box has an amber edge' (Pt 14 ($y + 4)) $null; $mustNote.Font = $Small; $mustNote.ForeColor = $Muted; $d.Controls.Add($mustNote)
     $y += 20
-    $ok = New-Btn $(if ($editing) { 'Save' } else { 'Add to library' }) (Pt 290 ($y + 12)) 120 'gold'
-    $no = New-Btn 'Cancel' (Pt 416 ($y + 12)) 88 'normal'; $no.DialogResult = 'Cancel'
+    $libBox = $null
+    if ($reviewing) {
+      # where it came from, and which library it goes into
+      $src = New-Label ('From: ' + $SourceText) (Pt 14 ($y + 8)) (Sz 490 18); $src.ForeColor = $Muted; $d.Controls.Add($src)
+      $d.Controls.Add((New-Label 'Library' (Pt 14 ($y + 35)) $null))
+      $libBox = New-Object System.Windows.Forms.ComboBox; $libBox.DropDownStyle = 'DropDownList'; $libBox.Location = (Pt 150 ($y + 32)); $libBox.Width = [int](354 * $Scale)
+      $libs = @(Get-RecentLibraries); foreach ($lp in $libs) { [void]$libBox.Items.Add((Get-LibraryName $lp)) }
+      if ($libs.Count) { $libBox.SelectedIndex = 0 }
+      $libBox.Tag = $libs
+      $libWhere = New-Label ('Folder: ' + (Split-Path -Parent $lib)) (Pt 150 ($y + 60)) (Sz 354 18); $libWhere.ForeColor = $Muted
+      $libBox.Add_SelectedIndexChanged({ if ($libBox.SelectedIndex -ge 0) { $libWhere.Text = 'Folder: ' + (Split-Path -Parent @($libBox.Tag)[$libBox.SelectedIndex]) } }.GetNewClosure())
+      $d.Controls.Add($libBox); $d.Controls.Add($libWhere)
+      $y += 84
+    }
+    $ok = New-Btn $(if ($reviewing) { 'Add' } elseif ($editing) { 'Save' } else { 'Add to library' }) (Pt 290 ($y + 12)) 120 'gold'
+    $no = New-Btn $(if ($reviewing) { "Don't add" } else { 'Cancel' }) (Pt 416 ($y + 12)) 88 'normal'; $no.DialogResult = 'Cancel'
     $d.Controls.Add($ok); $d.Controls.Add($no); $d.CancelButton = $no
     $Script:HandRetype = $null
     if ($typeBox) {
@@ -1200,6 +1258,19 @@ function Show-HandForm([string]$type, $prefill, $owner, [string]$EditId = '', [s
           Write-Library $lib ([string]$r.library)
           Add-Log ('Edited in "' + (Get-LibraryName $lib) + '": ' + [string]$r.label)
           $Script:HandEdit = $true
+        } elseif ($reviewing) {
+          # the reference as corrected here; an empty must field asks first; then it goes in, to the library chosen
+          $r = ConvertFrom-Json (Invoke-Reader 'rsEditItem' @([string]$ReviewItemJson, $fieldsJson))
+          if ($r.error) { throw [string]$r.error }
+          $miss = [string](Invoke-Reader 'rsMissing' @([string]$r.itemJson))
+          if ($miss) {
+            $a = [System.Windows.Forms.MessageBox]::Show($d, ('Missing: ' + $miss + "`r`n`r`nAdd it anyway?`r`n`r`n(No: go back and fill it in)"), $AppName, 'YesNo', 'Warning')
+            if ($a -ne 'Yes') { return }
+          }
+          $to = $(if ($libBox -and $libBox.SelectedIndex -ge 0) { @($libBox.Tag)[$libBox.SelectedIndex] } else { $lib })
+          if ($to -ne $lib) { Set-RecentLibrary $to; Add-Log ('Library: "' + (Get-LibraryName $to) + '"') }
+          [void](Submit-References @([string]$r.itemJson) $to $SourceText $true)
+          $Script:HandEdit = 'added'
         } elseif ($EditItemJson) {
           $r = ConvertFrom-Json (Invoke-Reader 'rsEditItem' @([string]$EditItemJson, $fieldsJson))
           if ($r.error) { throw [string]$r.error }
@@ -1225,62 +1296,55 @@ function Show-HandForm([string]$type, $prefill, $owner, [string]$EditId = '', [s
     break
   }
   Fill-LibraryBox
+  if ($reviewing -and -not $Script:HandEdit) { Add-Log ('Not added (Don''t add): ' + [string](Invoke-Reader 'rsLabel' @([string]$ReviewItemJson))) }
   if ($editing) { return $Script:HandEdit }
   return $Script:HandId
 }
 
 # ---------------------------------------------------------------- the one way in
-# Every source (PMID / DOI, citation files, typing in; PDFs through their review) hands its references here.
-# For each: already in the library -> merged into it (it only gains empty fields), not added again;
-# a must field empty and a DOI -> PubMed fills only the empty fields; complete -> added;
-# still incomplete -> waits in To check ("Need verification") and the review opens, unless $accept
-# (the person has already said "Add anyway").
-# $items: reference JSON strings. -> @{ ids (of the added or merged, in order); added; already; waiting }
-function Submit-References($items, [string]$lib, [string]$source, [bool]$accept = $false, [bool]$quiet = $false) {
+# Every source hands its references here (PDFs come through Process-Pdfs, then the same Finish-Pdfs).
+# Already in the library -> merged into it (it only gains empty fields), not added again. The rest go through the
+# gate (PubMed fills empty must fields; the verdict is kept with each), then follow the source's own choice:
+#   'auto'   (Add without asking): ok ones go in; ones that need you open the review (only those)
+#   'review' (Review before adding): one reference opens in its form (edit it, choose the library); several open the review
+# $accept: the person has already said yes ("Add anyway" in a form): added as they are.
+# $mode: 'manual' (you added it) or 'watch' (downloaded). -> @{ ids; added; already; waiting }
+function Submit-References($items, [string]$lib, [string]$source, [bool]$accept = $false, [string]$how = 'auto', [string]$mode = 'manual') {
   $items = @($items | Where-Object { $_ })
   $out = @{ ids = @(); added = 0; already = 0; waiting = 0 }
   if (-not $items.Count) { return $out }
   $libName = Get-LibraryName $lib
   $exist = @(ConvertFrom-Json (Invoke-Reader 'rsExisting' @([string](Read-TextFile $lib), ('[' + ($items -join ',') + ']'))))
-  $take = @(); $wait = @()
-  # references already waiting in Need verification: a new copy replaces its entry (it is not listed twice)
-  $waitingNow = @(Get-ToCheck $lib | Where-Object { $_.itemJson })
-  $waitText = '{"items":{' + ((@($waitingNow | ForEach-Object { (ConvertTo-Json -InputObject ([string]$_.file) -Compress) + ':' + [string]$_.itemJson })) -join ',') + '}}'
+  $merge = @(); $new = @()
   for ($i = 0; $i -lt $items.Count; $i++) {
     $j = [string]$items[$i]
-    if ($exist[$i]) { $take += $j; continue }
+    if ($exist[$i]) { $merge += $j; continue }
     $p = Complete-FromPubMed $j
     if ($p) { if ($p.itemJson) { $j = [string]$p.itemJson }; Add-Log ([string](Invoke-Reader 'rsLabel' @($j)) + ': ' + [string]$p.note) }
-    $miss = [string](Invoke-Reader 'rsMissing' @($j))
-    if ($miss -and -not $accept) {
-      $nf = New-RefFinding $j $source
-      $same = [string]@(ConvertFrom-Json (Invoke-Reader 'rsExisting' @($waitText, ('[' + $j + ']'))))[0]
-      if ($same) { $nf.waiting = $same; $nf.hash = $(if ($same.StartsWith('ref:')) { $same } else { $nf.hash }) }
-      $wait += $nf
-    }
-    else { if ($miss) { Add-Log ('Added although ' + $miss + ' ' + $(if ($miss -match ',') { 'are' } else { 'is' }) + ' missing (you chose Add anyway)') }; $take += $j }
+    $new += $j
   }
+  if ($accept) { $take = @($merge + $new); foreach ($j in $new) { $m = [string](Invoke-Reader 'rsMissing' @($j)); if ($m) { Add-Log ('Added although ' + $m + ' ' + $(if ($m -match ',') { 'are' } else { 'is' }) + ' missing (you chose Add anyway)') } } }
+  else { $take = @($merge) }
   if ($take.Count) {
     $r = Add-ToLibrary $lib ('[' + ($take -join ',') + ']')
     $out.ids = @($r.ids); $out.added = [int]$r.added; $out.already = [int]$r.already
-  }
-  if ($wait.Count) {
-    [void](Update-ToCheck $lib $wait @())
-    foreach ($f in $wait) { Add-Log ('Needs verification (missing ' + (Get-Missing $f) + '): ' + $f.label) }
-    $out.waiting = $wait.Count
+    if (-not $new.Count -or $accept) {
+      $msg = if ($out.added) { (Get-Plural $out.added 'reference') + ' added to "' + $libName + '"' + $(if ($out.already) { ', ' + $out.already + ' already there' } else { '' }) }
+        else { 'Already in "' + $libName + '": ' + (Get-Plural $out.already 'reference') + ', not added again' }
+      Show-Notice 'RefSmith' $msg
+    } elseif ($out.already) { Add-Log ('Already in "' + $libName + '": ' + (Get-Plural $out.already 'reference') + ' (only empty fields filled)') }
   }
   Fill-LibraryBox
-  if (-not $quiet -and ($out.added -or $out.already)) {
-    $msg = if ($out.added) { (Get-Plural $out.added 'reference') + ' added to "' + $libName + '"' + $(if ($out.already) { ', ' + $out.already + ' already there' } else { '' }) }
-      else { 'Already in "' + $libName + '": ' + (Get-Plural $out.already 'reference') + ', not added again' }
-    Show-Notice 'RefSmith' $msg
+  if ($accept -or -not $new.Count) { return $out }
+  $found = @($new | ForEach-Object { New-RefFinding $_ $source })
+  # Review before adding, one reference: its form (edit it, choose the library, Add / Don't add)
+  if ($how -eq 'review' -and $found.Count -eq 1 -and -not $Script:Review) {
+    $owner = if ($Script:Review) { $Script:Review.dialog } else { $Form }
+    [void](Show-HandForm '' $null $owner -ReviewItemJson ([string]$found[0].itemJson) -SourceText $source)
+    return $out
   }
-  # something needs you: the review opens (or, if RefSmith is busy or the review is open, the notice says so)
-  if ($wait.Count) {
-    if ($Script:Review) { Show-CheckNotice $Script:WaitingCount }
-    elseif ($Script:Busy) { $Script:WantReview = $true }   # opened as soon as the busy step ends (Open-PendingReview)
-    else { Show-Waiting }
-  }
+  Finish-Pdfs $found $mode $lib $how
+  $out.waiting = @(Get-ToCheck $lib).Count
   return $out
 }
 $Script:WantReview = $false
@@ -1289,9 +1353,11 @@ function Open-PendingReview {
 }
 # A reference with no PDF, as a finding (so it can wait in To check and show in the review)
 function New-RefFinding([string]$itemJson, [string]$source) {
-  return [pscustomobject]@{ path = $null; name = $source; hash = 'ref:' + [guid]::NewGuid().ToString('N'); action = 'add'; id = ''
+  $f = [pscustomobject]@{ path = $null; name = $source; hash = 'ref:' + [guid]::NewGuid().ToString('N'); action = 'add'; id = ''
     itemJson = $itemJson; label = [string](Invoke-Reader 'rsLabel' @($itemJson)); candidates = @(); clues = $null; cluesJson = '{}'
     note = ''; folders = @(); waiting = ''; supp = $false; paperPdf = $true; tried = @() }
+  Set-Verdict $f
+  return $f
 }
 
 # ---------------------------------------------------------------- add by PMID or DOI
@@ -1333,12 +1399,12 @@ function Show-AddById {
       } catch { $failed += $doi }
     }
   } finally { $Form.Cursor = $old; Update-Status }
-  # the one way in: added (with the notice), or waiting for verification (the review opens)
-  $res = Submit-References $items $lib 'PMID / DOI'
+  # the one way in: added (with the notice), or waiting for your attention (the review opens)
+  $res = Submit-References $items $lib 'PMID / DOI' $false (Get-Mode 'add') 'manual'
   if ($failed.Count) {
     $msg = (Get-Plural $res.added 'reference') + ' added'
     if ($res.already) { $msg += ', ' + $res.already + ' already in the library' }
-    if ($res.waiting) { $msg += ', ' + $res.waiting + ' need verification' }
+    if ($res.waiting) { $msg += ', ' + $res.waiting + ' need your attention' }
     [void][System.Windows.Forms.MessageBox]::Show($Form, $msg + ".`r`n`r`nNot found: " + ($failed -join ', ') + '.', $AppName)
   }
 }
@@ -1778,6 +1844,11 @@ function ConvertFrom-ToCheckEntry($e, [string]$lib) {
   try { $f.clues = ConvertFrom-Json $f.cluesJson } catch { }
   if (@('add', 'attach', 'choose') -notcontains $f.action) { $f.action = 'none' }
   if (-not $noPdf -and -not (Test-Path -LiteralPath $path)) { $f.action = 'gone'; $f.note = 'its copy in ' + $PapersFolderName + '\' + $ToCheckFolderName + ' is missing' }
+  # the verdict saved with it; an entry saved before 0.9.47 (none) gets it from the gate now, once
+  if ($e.status -and $f.action -ne 'gone') {
+    $f | Add-Member -NotePropertyName status -NotePropertyValue ([string]$e.status) -Force
+    $f | Add-Member -NotePropertyName missing -NotePropertyValue ([string]$e.missing) -Force
+  } else { Set-Verdict $f }
   return $f
 }
 # Puts findings on the list (copying their PDF into Papers\To check), and takes finished ones off.
@@ -1801,6 +1872,7 @@ function Update-ToCheck([string]$lib, $later, $finished) {
     $entries += [pscustomobject]@{ file = $file; name = $f.name; hash = $f.hash; action = $f.action; id = $f.id; itemJson = $f.itemJson; label = $f.label
       note = $f.note; cluesJson = $f.cluesJson; folders = @($f.folders); saved = (Get-Date).ToString('yyyy-MM-dd HH:mm')
       supp = [bool]$f.supp; paperPdf = $(if ($null -ne $f.paperPdf) { [bool]$f.paperPdf } else { $true })
+      status = [string]$f.status; missing = [string]$f.missing
       candidates = @(@($f.candidates) | Where-Object { $_ } | ForEach-Object { [pscustomobject]@{ label = [string]$_.label; itemJson = [string]$_.itemJson; score = [double]$_.score } }) }
   }
   Save-ToCheckList $lib $entries
@@ -1844,7 +1916,7 @@ function Get-ScholarQuery($f) {
 
 function Show-PdfReview($findings, [string]$heading, [string]$subheading, $keepPdf = $null) {
   if ($null -eq $keepPdf) { $keepPdf = [bool]$chkKeepPdf.Checked }
-  $d = New-Dialog 'RefSmith - PDFs' 700 600
+  $d = New-Dialog 'RefSmith - review' 700 600
   $d.FormBorderStyle = 'Sizable'; $d.MaximizeBox = $true; $d.MinimumSize = (Sz 560 360); $d.ShowInTaskbar = $true; $d.MinimizeBox = $true
   # in front when it opens, but not kept in front: an opened PDF must be able to sit beside or over it
   $d.TopMost = $true; $d.Add_Shown({ $this.Activate(); $this.TopMost = $false })
@@ -1858,15 +1930,28 @@ function Show-PdfReview($findings, [string]$heading, [string]$subheading, $keepP
   $hd.Controls.Add($ht)
   $hs = New-Label $subheading (Pt 0 14) $null; $hs.AutoSize = $true; $hs.Font = $Small; $hs.ForeColor = Rgb 219 234 254
   $hd.Controls.Add($hs); $hs.Left = $ht.Left + $ht.PreferredWidth + [int](8 * $Scale)
+  # the library it goes into: another can be chosen here (it becomes the library in use)
+  $libs = @(Get-RecentLibraries); $R.libs = $libs   # (the list as shown: choosing one reorders the recent list)
+  if ($libs.Count -gt 1) {
+    $hs.Text = 'Library:'
+    $lb = New-Object System.Windows.Forms.ComboBox; $lb.DropDownStyle = 'DropDownList'; $lb.Width = [int](200 * $Scale); $lb.Font = $Small
+    foreach ($lp in $libs) { [void]$lb.Items.Add((Get-LibraryName $lp)) }
+    $lb.SelectedIndex = 0; $lb.Location = New-Object System.Drawing.Point(($hs.Left + $hs.PreferredWidth + [int](6 * $Scale)), [int](9 * $Scale))
+    $lb.Add_SelectionChangeCommitted({
+      $R = $Script:Review; $to = @($R.libs)[$this.SelectedIndex]
+      if ($to -and $to -ne $R.lib) { $R.lib = $to; Set-RecentLibrary $to; Add-Log ('Library: "' + (Get-LibraryName $to) + '"'); Fill-LibraryBox }
+    })
+    $hd.Controls.Add($lb)
+  }
   $hl = New-Object System.Windows.Forms.Panel; $hl.Dock = 'Top'; $hl.Height = [int](2 * $Scale); $hl.BackColor = $Gold
   $ft = New-Object System.Windows.Forms.Panel; $ft.Dock = 'Bottom'; $ft.BackColor = [System.Drawing.Color]::White
   # full width before its buttons are placed: buttons kept to the right edge are measured from the width it has now
   $ft.Size = New-Object System.Drawing.Size($d.ClientSize.Width, [int](50 * $Scale))
   $ft.Add_Paint({ param($s, $e) $pen = New-Object System.Drawing.Pen($Line); $e.Graphics.DrawLine($pen, 0, 0, $s.Width, 0); $pen.Dispose() })
-  $note = New-Label 'Anything not added waits in "To check". Closing this window loses nothing.' (Pt 14 10) (Sz 330 30)
+  $note = New-Label 'Anything not added waits in "Needs your attention". Closing this window loses nothing.' (Pt 14 10) (Sz 330 30)
   $note.Font = $Small; $note.ForeColor = $Muted; $note.AutoEllipsis = $false; $note.Anchor = 'Top, Left, Right'
   $btnLater = New-Btn 'Close' (Pt 444 10) 100 'normal'; $btnLater.Anchor = 'Top, Right'
-  $Script:Tips.SetToolTip($btnLater, 'Close this window. Anything not added waits in "To check".')
+  $Script:Tips.SetToolTip($btnLater, 'Close this window. Anything not added waits in "Needs your attention".')
   $btnAdd = New-Btn 'Add ticked' (Pt 552 10) 134 'gold'; $btnAdd.Anchor = 'Top, Right'
   foreach ($c in $note, $btnLater, $btnAdd) { $ft.Controls.Add($c) }
   $flow = $null; try { $flow = New-Object RefSmith.StayList } catch { }
@@ -1880,7 +1965,7 @@ function Show-PdfReview($findings, [string]$heading, [string]$subheading, $keepP
   # one group: a tinted heading with an "All" box, then its rows
   $R.groupDefs = @(
     @{ key = 'ready'; title = 'Ready'; text = 'Found with confidence'; bg = $OkBg; fg = $OkText; tint = (Rgb 248 250 252); all = $true }
-    @{ key = 'need'; title = 'Needs you'; text = 'Not sure, or details missing: click a row to fix it'; bg = (Rgb 254 243 199); fg = $WarnDark; tint = $WarnBg; all = $true }
+    @{ key = 'need'; title = 'Needs your attention'; text = 'Not sure, or details missing: click a row to fix it'; bg = (Rgb 254 243 199); fg = $WarnDark; tint = $WarnBg; all = $true }
     @{ key = 'skip'; title = 'Skipped'; text = 'Nothing to do'; bg = $Slate; fg = $Navy; tint = (Rgb 248 250 252); all = $false }
     @{ key = 'added'; title = 'Added'; text = 'Filed in Papers, in their folders'; bg = $Slate; fg = $Navy; tint = (Rgb 248 250 252); all = $false }
   )
@@ -2024,6 +2109,7 @@ function Invoke-CheckAgain($g) {
       [System.Windows.Forms.Application]::DoEvents()
       try {
         $nf = Get-PdfFinding $rs.f.path $libText $hashes
+        Set-Verdict $nf
         if (@('add', 'attach') -notcontains $nf.action) { continue }
         if (Get-Missing $nf) { continue }   # found, but must fields are empty: it still needs you
         $nf.name = $rs.f.name; $nf.folders = @($rs.f.folders)
@@ -2138,13 +2224,27 @@ function Set-GroupRows($g) {
   $g.fold.Left = $g.fold.Parent.Width - $g.fold.PreferredWidth - [int](12 * $Scale)
 }
 
-# The must fields a new reference lacks ("Journal, Volume, Pages"; "" when none, or when nothing new is made)
-function Get-Missing($f) {
-  if ($f.action -ne 'add' -or -not $f.itemJson) { return '' }
-  return [string](Invoke-Reader 'rsMissing' @([string]$f.itemJson))
+# ---- the gate's verdict, set once per item and kept with it (windows only read it)
+# status: 'ok' (goes in), 'attention' (waits for you), 'skip' (nothing to do); missing: the must fields it lacks.
+function Set-Verdict($f) {
+  $m = ''
+  if ($f.action -eq 'add' -and $f.itemJson) { $m = [string](Invoke-Reader 'rsMissing' @([string]$f.itemJson)) }
+  $st = switch ($f.action) { 'add' { if ($m) { 'attention' } else { 'ok' } } 'attach' { 'ok' } 'choose' { 'attention' } 'none' { 'attention' } default { 'skip' } }
+  $f | Add-Member -NotePropertyName status -NotePropertyValue $st -Force
+  $f | Add-Member -NotePropertyName missing -NotePropertyValue $m -Force
 }
+# One item through the gate again (after it was changed): PubMed fills its empty fields, then its verdict.
+function Invoke-Gate($f) {
+  if ($f.action -eq 'add' -and $f.itemJson) {
+    $p = Complete-FromPubMed ([string]$f.itemJson)
+    if ($p) { if ($p.itemJson) { $f.itemJson = [string]$p.itemJson; $f.label = [string]$p.label }; Add-Log ([string]$f.label + ': ' + [string]$p.note) }
+  }
+  Set-Verdict $f
+}
+function Get-Missing($f) { if ($f.PSObject.Properties['missing']) { return [string]$f.missing } else { return '' } }
 function Get-ReviewGroup($f) {
-  switch ($f.action) { 'add' { if (Get-Missing $f) { 'need' } else { 'ready' } } 'attach' { 'ready' } 'choose' { 'need' } 'none' { 'need' } default { 'skip' } }
+  if (-not $f.PSObject.Properties['status']) { Set-Verdict $f }
+  switch ($f.status) { 'ok' { 'ready' } 'attention' { 'need' } default { 'skip' } }
 }
 # a row's own height: two lines, or three with "Missing: ..."
 function Get-RowBase($rs) { if ($rs.miss -and $rs.miss.Visible) { return [int](62 * $Scale) } else { return [int](46 * $Scale) } }
@@ -2375,7 +2475,7 @@ function New-FixPanel($rs) {
     $e = Show-HandForm '' $null $Script:Review.dialog -EditItemJson ([string]$c.itemJson)
     if ($e -and $e.itemJson) {
       # a Ready row whose paper is this one: it takes the edited paper too, so Add ticked adds what was edited
-      if ($rs.f.action -eq 'add' -and [string]$rs.f.itemJson -eq [string]$c.itemJson) { $rs.f.itemJson = [string]$e.itemJson; $rs.f.label = [string]$e.label; Set-RowText $rs }
+      if ($rs.f.action -eq 'add' -and [string]$rs.f.itemJson -eq [string]$c.itemJson) { $rs.f.itemJson = [string]$e.itemJson; $rs.f.label = [string]$e.label; Invoke-Gate $rs.f; Set-RowText $rs }
       $c.itemJson = [string]$e.itemJson; $c.label = [string]$e.label
       Show-Details $rs $i
       try { $rb = $rs.cands.Controls[$i]; if ($rb -is [System.Windows.Forms.RadioButton]) { $rb.Text = [string]$e.label + '   (edited)' } } catch { }
@@ -2546,18 +2646,11 @@ function Set-FixLayout($rs) {
 
 # The row is fixed: it is ticked and closes.
 function Complete-RowFix($rs) {
+  # the chosen or corrected reference goes through the gate again (PubMed fills empty fields), and gets its new verdict
+  Set-FixMessage $rs 'Checking...' $null
+  Invoke-Gate $rs.f
+  Set-FixMessage $rs '' $null
   $m = Get-Missing $rs.f
-  if ($m) {
-    # must fields empty: PubMed is asked first (it fills only empty fields)
-    Set-FixMessage $rs ('Missing ' + $m + ': asking PubMed...') $null
-    $p = Complete-FromPubMed ([string]$rs.f.itemJson)
-    if ($p) {
-      if ($p.itemJson) { $rs.f.itemJson = [string]$p.itemJson; $rs.f.label = [string]$p.label }
-      Add-Log ($rs.f.name + ': ' + [string]$p.note)
-      Set-FixMessage $rs '' $null
-    }
-    $m = Get-Missing $rs.f
-  }
   if ($m) {
     # the paper is chosen, but must fields are empty: the panel stays open and the row is not ticked
     Set-RowText $rs
@@ -2647,7 +2740,7 @@ function Set-BatchDuplicates($found) {
     if ($f.id) { $key = 'id:' + $f.id }
     elseif ($f.itemJson) { try { $it = ConvertFrom-Json $f.itemJson; if ($it.DOI) { $key = 'doi:' + ([string]$it.DOI).ToLower() } } catch { } }
     if (-not $key) { $key = 'label:' + $f.label }
-    if ($taken.ContainsKey($key)) { $f.action = 'haspdf'; $f.note = 'another PDF here is for the same paper (' + $taken[$key] + ')' }
+    if ($taken.ContainsKey($key)) { $f.action = 'haspdf'; $f.note = 'another PDF here is for the same paper (' + $taken[$key] + ')'; Set-Verdict $f }
     else { $taken[$key] = $f.name }
   }
 }
@@ -2679,6 +2772,7 @@ function Process-Pdfs($paths, [string]$mode) {
       [System.Windows.Forms.Application]::DoEvents()
       try {
         $f = Get-PdfFinding $paths[$i] $libText $hashes
+        Set-Verdict $f   # the gate's verdict, kept with it
         # already waiting in To check: read again (RefSmith may do better now), and its waiting entry is replaced
         if ($f.hash -and $waiting.ContainsKey($f.hash)) { $f | Add-Member -NotePropertyName waiting -NotePropertyValue $waiting[$f.hash] -Force }
         $found += $f
@@ -2719,7 +2813,7 @@ function Add-Findings($todo, $found, [string]$lib, [bool]$keep, $owner) {
   if ($problems.Count) {
     $list = (@($problems | Select-Object -First 5) -join "`r`n")
     if ($problems.Count -gt 5) { $list += "`r`n... and " + ($problems.Count - 5) + ' more (see Full log)' }
-    [void][System.Windows.Forms.MessageBox]::Show($owner, ((Get-Plural $problems.Count 'item') + ' could not be finished and stay in "Need verification":' + "`r`n`r`n" + $list + "`r`n`r`n" +
+    [void][System.Windows.Forms.MessageBox]::Show($owner, ((Get-Plural $problems.Count 'item') + ' could not be finished and stay in "Needs your attention":' + "`r`n`r`n" + $list + "`r`n`r`n" +
       (Get-Plural $added.Count 'item') + ' were added.'), $AppName, 'OK', 'Warning')
   }
   if ($added.Count) {
@@ -2730,36 +2824,37 @@ function Add-Findings($todo, $found, [string]$lib, [bool]$keep, $owner) {
   return @{ added = $added; failed = $failed }
 }
 
-function Finish-Pdfs($found, [string]$mode, [string]$lib) {
+# The end of the one way in, for PDFs and references alike. Each item already carries the gate's verdict.
+# $how: 'auto' (Add without asking) or 'review' (Review before adding); left out, the place's own choice is used
+# (downloads: the folder's choice for PDFs; you: the choice under Add references; Check now: the latter).
+function Finish-Pdfs($found, [string]$mode, [string]$lib, [string]$how = '') {
   $found = @($found | Where-Object { $_ })
   if (-not $found.Count) { return }
-  # downloads follow the folder's own "Store PDF in library"; what you add yourself follows the one under Add references
-  $keep = $(if ($mode -eq 'watch') { $chkKeepDl.Checked } else { $chkKeepPdf.Checked }); $libName = Get-LibraryName $lib
+  foreach ($f in $found) { if (-not $f.PSObject.Properties['status']) { Set-Verdict $f } }
+  $keep = $(if ($mode -eq 'watch') { $chkKeepDl.Checked } else { $chkKeepPdf.Checked })
+  if (-not $how) { $how = $(if ($mode -eq 'watch') { Get-Mode 'dlPdf' } else { Get-Mode 'add' }) }
+  $libName = Get-LibraryName $lib
   $todo = @(); $later = @(); $done = @()
   if ($mode -eq 'watch') {
-    # downloaded PDFs: confident ones are added (or asked about); unsure ones wait quietly in To check;
-    # PDFs with nothing that looks like a paper (receipts, forms) are left alone
+    # downloaded PDFs with nothing that looks like a paper (receipts, forms), already kept, or twice: left alone
     foreach ($f in @($found | Where-Object { @('none', 'dupe', 'haspdf') -contains $_.action })) { Add-Log ('Downloaded PDF left alone (' + $f.note + '): ' + $f.name) }
-    $ready = @($found | Where-Object { @('attach', 'add') -contains $_.action -and -not (Get-Missing $_) })
-    $later = @($found | Where-Object { $_.action -eq 'choose' })
-    # found, but must fields are empty: it waits in To check (not added by itself)
-    foreach ($f in @($found | Where-Object { $_.action -eq 'add' -and (Get-Missing $_) })) { $later += $f; Add-Log ('Downloaded PDF waits in To check (missing: ' + (Get-Missing $f) + '): ' + $f.name) }
-    if ($ready.Count) {
-      if ($rbAuto.Checked) { $todo = $ready }
-      else {
-        Show-Notice 'RefSmith: PDF of a paper downloaded' ([string]$ready[0].label)
-        try { [System.Media.SystemSounds]::Asterisk.Play() } catch { }
-        $r = Show-PdfReview $ready ('PDF downloaded') ('add it to "' + $libName + '"?') $keep
-        $todo = @($r.add); $later += @($r.later)
-      }
-    }
-  } else {
-    # PDFs added by hand (Add PDF, a drop) always open the review, one PDF too: nothing is added until "Add ticked"
-    $head = if ($mode -eq 'waiting') { 'Need verification: ' + $found.Count } else { (Get-Plural $found.Count 'PDF') + ' read' }
-    $r = Show-PdfReview $found $head ('for library "' + $libName + '"')
-    $todo = @($r.add); $later = @($r.later); $done = @($r.done)
+    $found = @($found | Where-Object { @('none', 'dupe', 'haspdf') -notcontains $_.action })
+    if (-not $found.Count) { Fill-LibraryBox; return }
   }
-  # (in the review window, adding is done there: the window stays open)
+  $isRef = -not @($found | Where-Object { $_.path }).Count
+  $what = $(if ($isRef) { 'reference' } else { 'PDF' })
+  if ($how -eq 'review') {
+    # Review before adding: everything is shown; nothing goes in until "Add ticked"
+    if ($mode -eq 'watch') { Show-Notice ('RefSmith: ' + $what + ' downloaded') ([string]$found[0].label); try { [System.Media.SystemSounds]::Asterisk.Play() } catch { } }
+    $head = switch ($mode) { 'waiting' { 'Needs your attention: ' + $found.Count } 'watch' { 'Downloaded: ' + (Get-Plural $found.Count $what) } default { (Get-Plural $found.Count $what) + $(if ($isRef) { ' to add' } else { ' read' }) } }
+    if ($Script:Review) { $later = @($found | Where-Object { $_.status -ne 'skip' }); Show-CheckNotice $later.Count }
+    else { $r = Show-PdfReview $found $head ('for library "' + $libName + '"') $keep; $later = @($r.later); $done = @($r.done) }
+  } else {
+    # Add without asking: what the gate passed goes in now; what needs you opens the review (only those)
+    $todo = @($found | Where-Object { $_.status -eq 'ok' })
+    $att = @($found | Where-Object { $_.status -eq 'attention' })
+    foreach ($f in @($found | Where-Object { $_.status -eq 'skip' -and $mode -ne 'watch' })) { Add-Log ('Skipped (' + $f.note + '): ' + $f.name) }
+  }
   $added = 0
   if (@($todo).Count) {
     $res = Add-Findings $todo $found $lib $keep $Form
@@ -2767,33 +2862,39 @@ function Finish-Pdfs($found, [string]$mode, [string]$lib) {
     foreach ($f in @($res.added)) { if ($f.waiting) { $done += $f } }
     foreach ($f in @($todo)) { if ($res.failed.ContainsKey($f) -and -not $f.waiting) { $later += $f } }
   }
+  if ($how -ne 'review' -and @($att).Count) {
+    if ($Script:Review) { $later += $att; Show-CheckNotice $att.Count }
+    else {
+      $r = Show-PdfReview $att ('Needs your attention: ' + $att.Count) ('for library "' + $libName + '"') $keep
+      $later += @($r.later); $done += @($r.done)
+    }
+  }
   # a PDF already kept, found again in a folder: its reference gets that folder's name
   foreach ($f in @($found | Where-Object { $_.action -eq 'dupe' -and $_.id -and @($_.folders).Count })) { try { Add-FoldersToReference $lib $f.id $f.folders } catch { } }
-  foreach ($f in @($done | Where-Object { $_.action -eq 'remove' })) { Add-Log ('Taken off the list to check (not a paper): ' + $f.name) }
+  foreach ($f in @($done | Where-Object { $_.action -eq 'remove' })) { Add-Log ('Taken off Needs your attention (removed): ' + $f.name) }
   $newLater = 0
   if ($later.Count -or $done.Count) { $newLater = [int](Update-ToCheck $lib $later $done) }
-  if ($newLater) { Add-Log ((Get-Plural $newLater 'item') + ' kept in Need verification') }
+  if ($newLater) { Add-Log ((Get-Plural $newLater 'item') + ' kept in Needs your attention') }
   Fill-LibraryBox
-  if (-not $added -and $mode -eq 'watch' -and $newLater) { Show-CheckNotice $newLater }
 }
 
 # "N PDFs need checking": clicking the notice opens the review.
 function Show-CheckNotice([int]$n) {
-  Show-Notice 'RefSmith' ((Get-Plural $n 'item') + ' need' + $(if ($n -eq 1) { 's' } else { '' }) + ' verification. Click to check now.')
+  Show-Notice 'RefSmith' ((Get-Plural $n 'item') + ' need' + $(if ($n -eq 1) { 's' } else { '' }) + ' your attention. Click to check now.')
   $Script:BalloonAction = 'check'
 }
 
-# The Need verification line: how many wait (references and PDFs), with Check now...
+# The Needs your attention line: how many wait (references and PDFs), with Check now...
 $Script:WaitingCount = 0
 function Update-Waiting {
   $lib = Get-CurrentLibrary
   $n = 0; if ($lib) { $n = @(Get-ToCheck $lib).Count }
   $Script:WaitingCount = $n
   if ($n) {
-    $lblWait.Text = [string]$n + ' need' + $(if ($n -eq 1) { 's' } else { '' }) + ' verification'
+    $lblWait.Text = [string]$n + ' need' + $(if ($n -eq 1) { 's' } else { '' }) + ' your attention'
     $lblWait.ForeColor = Rgb 120 53 15; $WaitBox.BackColor = Rgb 255 251 235; $WaitBox.Tag = Rgb 253 230 138
   } else {
-    $lblWait.Text = 'Nothing needs verification'
+    $lblWait.Text = 'Nothing needs your attention'
     $lblWait.ForeColor = $Muted; $WaitBox.BackColor = Rgb 248 250 252; $WaitBox.Tag = $Line
   }
   $lblWait.BackColor = $WaitBox.BackColor; $btnCheck.Visible = [bool]$n
@@ -2941,19 +3042,18 @@ function Handle-File([string]$path, [bool]$manual) {
     return
   }
   $items = @(@(ConvertFrom-Json (Invoke-Reader 'rsParsedCandidates' @())) | Where-Object { $_.itemJson } | ForEach-Object { [string]$_.itemJson })
-  $recent = @(Get-RecentLibraries)
-  $asked = $true
-  if ($rbAuto.Checked -and $recent.Count) { $lib = $recent[0]; $asked = $false }
-  else {
-    $lib = Ask-Library $name @($p.labels) ([int]$p.count)
-    if (-not $lib) { Add-Log ("Not added: " + $name); return }
+  # the library in use (with Review before adding, the review or form lets you choose another)
+  $lib = Get-CurrentLibrary
+  if (-not $lib) {
+    if ($manual) { $lib = Need-Library $Form }
+    if (-not $lib) { Add-Log ('Not added (no library chosen yet): ' + $name); return }
   }
 
   Set-RecentLibrary $lib
   try { [void](Copy-NextToLibrary $path $lib $RecordsFolderName ''); Add-Log ('Copied ' + $name + ' to ' + $RecordsFolderName) }
   catch { Add-Log ('Could not copy ' + $name + ' to ' + $RecordsFolderName + ': ' + $_.Exception.Message) }
-  # the one way in: added (with the notice), or waiting for verification (the review opens)
-  [void](Submit-References $items $lib ('Citation file: ' + $name))
+  # the one way in: added (with the notice), or waiting for your attention (the review opens)
+  [void](Submit-References $items $lib ('Citation file: ' + $name) $false $(if ($manual) { Get-Mode 'add' } else { Get-Mode 'dlCite' }) $(if ($manual) { 'manual' } else { 'watch' }))
 }
 
 function Safe-Handle([string]$path, [bool]$manual) {
@@ -3043,7 +3143,7 @@ $Form.Add_Shown({
   Mark-ExistingAsSeen
   $rl = @(Get-RecentLibraries)
   Add-Log ('Started. ' + $(if ($rl.Count) { 'Library: "' + (Get-LibraryName $rl[0]) + '".' } else { 'You will be asked which library to use.' }))
-  if ($Script:WaitingCount) { Add-Log ((Get-Plural $Script:WaitingCount 'item') + ' waiting for verification: click Check now...') }
+  if ($Script:WaitingCount) { Add-Log ((Get-Plural $Script:WaitingCount 'item') + ' need your attention: click Check now...') }
   $Timer.Start()
 })
 $Form.Add_FormClosed({
