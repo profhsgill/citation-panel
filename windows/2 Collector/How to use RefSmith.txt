@@ -173,6 +173,8 @@ only what needs your attention is shown):
              Tip: click PDF, go to the journal page and download its
              citation file - it fills in the open row.
              "Check again" in its heading reads these PDFs again.
+             Keys in the list (click it first): up / down move between rows,
+             Space selects a row, Enter opens or closes it.
   Skipped    already in the library, or the same file twice.
 "Add selected" adds what is selected; the window stays open and the added ones
 move to "Added" at the bottom. Anything not added waits in "Needs your
@@ -201,8 +203,12 @@ KEPT PDFs, TOPICS AND THE PDF LINK
 "Store PDF in library" (on): a copy of each PDF goes into a folder named
 Papers next to the library, named like "Kong 2026 - Microneedle.pdf".
 Folders inside the folder you chose are kept: a PDF from "Asthma\Mouse
-models" goes into Papers\Asthma\Mouse models, and its reference gets
-both folder names as topics. In Word, the topics show on the card;
+models" goes into Papers\Asthma\Mouse models. When the PDFs you drop or
+choose sit in folders, RefSmith asks once which folder names to use as
+topics (untick names such as "2019" or "old"): Yes uses the ticked ones,
+No adds the PDFs without topics, Cancel stops this add. A PDF that is
+already in the library is not added again and its reference is not
+changed (a notice says so). In Word, the topics show on the card;
 click one to list the papers on that topic, click it again to show all.
 To change topics: in Word, point at a topic and click its x to remove it,
 or click "+ topic" (or Edit) to add one. In RefSmith, "Show / edit

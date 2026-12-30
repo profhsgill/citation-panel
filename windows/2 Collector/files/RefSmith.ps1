@@ -26,8 +26,30 @@ try {
 [System.Runtime.InteropServices.DllImport("shell32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] public static extern int SetCurrentProcessExplicitAppUserModelID(string appID);
 '@
 } catch { }
+# "Opening RefSmith..." first thing (0.9.70): the reader, the C# parts and the main window are made behind it. The app's
+# own name and Windows' look are set now, as they must come before the first window.
+try { [void][RefSmith.Native]::SetCurrentProcessExplicitAppUserModelID('RefSmith.Collector') } catch { }
+[System.Windows.Forms.Application]::EnableVisualStyles()
+$Script:Splash = $null
+try {
+  $sg = [System.Drawing.Graphics]::FromHwnd([IntPtr]::Zero); $ss = $sg.DpiX / 96.0; $sg.Dispose()
+  $Script:Splash = New-Object System.Windows.Forms.Form
+  $Script:Splash.FormBorderStyle = 'None'; $Script:Splash.StartPosition = 'CenterScreen'; $Script:Splash.ShowInTaskbar = $false
+  $Script:Splash.Size = New-Object System.Drawing.Size([int](320 * $ss), [int](72 * $ss))
+  $Script:Splash.BackColor = [System.Drawing.Color]::FromArgb(18, 32, 56)                 # the theme's navy (the theme loads after)
+  $sl = New-Object System.Windows.Forms.Label; $sl.Dock = 'Fill'; $sl.TextAlign = 'MiddleCenter'; $sl.Text = 'Opening RefSmith...'
+  $sl.ForeColor = [System.Drawing.Color]::FromArgb(229, 190, 89)                           # the theme's gold
+  $sl.Font = New-Object System.Drawing.Font('Segoe UI Semibold', 11); $Script:Splash.Controls.Add($sl)
+  $Script:Splash.Show(); $Script:Splash.Refresh()
+} catch { $Script:Splash = $null }
+function Close-Splash { if ($Script:Splash) { try { $Script:Splash.Close(); $Script:Splash.Dispose() } catch { }; $Script:Splash = $null } }
+# StayList: UNUSED since 0.9.63 (the review list is drawn by RefSmith now): delete it after the test.
+# BufferedPanel (0.9.68): the review list (0.9.69) and the open row's part in it. Windows draws it and everything in it
+# out of sight first and shows it in one go (WS_EX_COMPOSITED), so scrolling does not smear.
 # A scrolling list that stays where it was scrolled when its window is clicked again
-# (a normal one jumps to the control that has the focus, usually at the top).
+# (a normal one jumps to the control that has the focus, usually at the top). Windows draws it, and everything in it
+# (rows, buttons), out of sight first and shows it in one go (WS_EX_COMPOSITED), so scrolling does not smear.
+$StayListError = ''
 try {
   Add-Type -ReferencedAssemblies System.Windows.Forms, System.Drawing -TypeDefinition @'
 namespace RefSmith {
@@ -37,10 +59,417 @@ namespace RefSmith {
       if (AllowJump) return base.ScrollToControl(c);
       return this.DisplayRectangle.Location;
     }
+    protected override System.Windows.Forms.CreateParams CreateParams {
+      get { System.Windows.Forms.CreateParams p = base.CreateParams; p.ExStyle |= 0x02000000; return p; }   // WS_EX_COMPOSITED
+    }
+  }
+  public class BufferedPanel : System.Windows.Forms.Panel {
+    protected override System.Windows.Forms.CreateParams CreateParams {
+      get { System.Windows.Forms.CreateParams p = base.CreateParams; p.ExStyle |= 0x02000000; return p; }   // WS_EX_COMPOSITED
+    }
   }
 }
 '@
-} catch { }
+} catch { $StayListError = $_.Exception.Message }
+# The buttons and the review list (collector-only, so C# may be used; approved). RefSmith.Btn draws EVERY button (the only
+# copy of the drawing rules; the theme hands it its values). RefSmith.ReviewList draws only the lines on screen, works out
+# what was clicked, and tells PowerShell; drawn out of sight, so scrolling does not smear. Compiled in memory at start-up.
+$ReviewListError = ''
+try {
+  Add-Type -ReferencedAssemblies System.Windows.Forms, System.Drawing -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Windows.Forms;
+using System.Windows.Forms.VisualStyles;
+namespace RefSmith {
+
+  // One kind of button's colours (handed over from the theme's $BtnColors; Color.Empty = none)
+  public class BtnKind { public Color Bg = Color.Empty, Shade = Color.Empty, Hover = Color.Empty, Down = Color.Empty, Fg = Color.Empty, Line = Color.Empty, Shadow = Color.Empty; }
+
+  // How one button is to look right now
+  public class BtnLook {
+    public string Kind = "normal", Text = "", Icon = null, T2Top = null, T2Low = null, Sub = null;
+    public bool Enabled = true, Hover, Down, Open, Focus, Hang, Mini;
+  }
+
+  // EVERY RefSmith button is drawn here, and only here (0.9.72, approved: one copy of the drawing rules, in C#, for speed).
+  // The values (colours, fonts, sizes) are the theme's: RefSmith-theme.ps1 hands them over when it loads.
+  // Buttons, bar items and tabs are rounded; normal and navy buttons have a soft shadow (normal: a faint shade too).
+  // Under the mouse only the fill changes; pressed = darker again. The gold line along the bottom is only for the open tab.
+  // A hanging tab or button: square top corners, rounded bottom ones.
+  public static class Btn {
+    public static Dictionary<string, BtnKind> Kinds = new Dictionary<string, BtnKind>(StringComparer.OrdinalIgnoreCase);
+    public static Color Gold, OpenGold, Muted, Navy;
+    public static Font BtnFont, TabOpenFont, MiniFont, SmallFont, T2Font, IconFont;
+    public static float Scale = 1f; public static int Px = 1;
+    // sizes in units at 100% (the theme's $Ui values)
+    public static double Radius, HangRadius, ShadowU, HoverLine, PadX, IconW, Small, Hair;
+
+    public static Color Blend(Color c, Color toward, double t) {
+      return Color.FromArgb((int)(c.R + (toward.R - c.R) * t), (int)(c.G + (toward.G - c.G) * t), (int)(c.B + (toward.B - c.B) * t));
+    }
+    // A rounded shape w x h, its corners r, drawn inset from its edge; hang: square top corners
+    public static GraphicsPath RoundPath(double w, double h, double r, double inset, bool hang) { return RoundPathAt(0, 0, w, h, r, inset, hang); }
+    static GraphicsPath RoundPathAt(double ox, double oy, double w, double h, double r, double inset, bool hang) {
+      GraphicsPath p = new GraphicsPath(); float d = (float)(2 * r);
+      float x0 = (float)(ox + inset), y0 = (float)(oy + inset), x1 = (float)(ox + w - inset), y1 = (float)(oy + h - inset);
+      if (hang) p.AddLine(x0, y0, x1, y0); else { p.AddArc(x0, y0, d, d, 180, 90); p.AddArc(x1 - d, y0, d, d, 270, 90); }
+      p.AddArc(x1 - d, y1 - d, d, d, 0, 90); p.AddArc(x0, y1 - d, d, d, 90, 90); p.CloseFigure();
+      return p;
+    }
+
+    // F1: the gold focus edge shows only once the keyboard has been used in the window (Windows' own rule)
+    static readonly System.Reflection.PropertyInfo FocusCues = typeof(Control).GetProperty("ShowFocusCues", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+    public static bool FocusCue(Control c) {
+      if (!c.Focused) return false; if (FocusCues == null) return true;
+      try { return (bool)FocusCues.GetValue(c, null); } catch { return true; }
+    }
+    static bool B(System.Collections.IDictionary t, string k) { object o = t[k]; return o is bool && (bool)o; }
+    static string S(System.Collections.IDictionary t, string k) { object o = t[k]; return o == null ? null : o.ToString(); }
+
+    // A button control (the theme's New-Btn): its state is in its Tag (kind, hover, down, open, hang, mini, icon, t2, sub)
+    public static void Paint(Control c, Graphics g) {
+      System.Collections.IDictionary t = c.Tag as System.Collections.IDictionary; if (t == null) return;
+      BtnLook b = new BtnLook();
+      b.Kind = S(t, "kind") ?? "normal"; b.Text = c.Text; b.Enabled = c.Enabled;
+      b.Hover = B(t, "hover"); b.Down = B(t, "down"); b.Open = B(t, "open"); b.Hang = B(t, "hang"); b.Mini = B(t, "mini");
+      b.Icon = S(t, "icon"); b.Sub = S(t, "sub"); b.Focus = FocusCue(c);
+      object[] t2 = t["t2"] as object[]; if (t2 != null && t2.Length == 2) { b.T2Top = "" + t2[0]; b.T2Low = "" + t2[1]; }
+      Color back = c.Parent != null ? c.Parent.BackColor : SystemColors.Control;
+      g.Clear(back);
+      Draw(g, new Rectangle(0, 0, c.Width, c.Height), back, b);
+    }
+
+    // A button drawn at r on a background of colour back (the review list draws its small buttons this way)
+    public static void Draw(Graphics g, Rectangle r, Color back, BtnLook st) {
+      BtnKind pal; if (!Kinds.TryGetValue(st.Kind, out pal)) return;
+      SmoothingMode oldSm = g.SmoothingMode; g.SmoothingMode = SmoothingMode.AntiAlias;
+      bool flat = pal.Line.IsEmpty;                                  // a bar item: no edge
+      Color rest = !pal.Bg.IsEmpty ? pal.Bg : (st.Open ? OpenGold : back);
+      Color bg = !st.Enabled ? rest : (st.Down ? pal.Down : (st.Open ? OpenGold : (st.Hover ? pal.Hover : rest)));
+      Color fg = pal.Fg, ln = pal.Line;
+      if (!st.Enabled) { bg = Blend(bg, back, 0.55); fg = Blend(fg, back, 0.55); if (!flat) ln = Blend(ln, back, 0.55); }
+      int X = r.X, Y = r.Y, w = r.Width, h = r.Height;
+      double rad = (st.Hang ? HangRadius : Radius) * Scale, inset = Px / 2.0;
+      if (!pal.Shadow.IsEmpty) {
+        // the soft shadow: the button's shape moved down 1, 2 ... px, fainter the further down; pressed: none (pushed down)
+        int sh = Math.Max(1, (int)(ShadowU * Scale)); h -= sh;
+        for (int k = sh; k >= 1 && !(st.Enabled && st.Down); k--) {
+          Color sc = Color.FromArgb((int)(pal.Shadow.A * (sh - k + 1) / (double)(sh + 1)), pal.Shadow);
+          if (!st.Enabled) sc = Color.FromArgb((int)(sc.A * 0.45), sc);
+          using (GraphicsPath sp = RoundPathAt(X, Y + k, w, h, rad, inset, st.Hang)) using (SolidBrush sb = new SolidBrush(sc)) g.FillPath(sb, sp);
+        }
+      }
+      using (GraphicsPath path = RoundPathAt(X, Y, w, h, rad, inset, st.Hang)) {
+        Brush br;
+        if (!pal.Shade.IsEmpty && (!st.Enabled || !(st.Hover || st.Down || st.Open))) {
+          // at rest: the faint shade, from the fill at the top to the shade at the bottom
+          Color c2 = pal.Shade; if (!st.Enabled) c2 = Blend(c2, back, 0.55);
+          br = new LinearGradientBrush(new RectangleF(X, Y, w, Math.Max(1, h)), bg, c2, 90f);
+        } else br = new SolidBrush(bg);
+        g.FillPath(br, path); br.Dispose();
+        if (st.Enabled && st.Open) {
+          // the open tab's gold line: the shape minus the same shape moved up, so the line bends up round the bottom corners
+          using (GraphicsPath up = RoundPathAt(X, Y - HoverLine * Scale, w, h, rad, inset, st.Hang))
+          using (Region rg = new Region(path)) using (SolidBrush gb = new SolidBrush(Gold)) { rg.Exclude(up); g.FillRegion(gb, rg); }
+        }
+        if (!flat) {
+          Color edge = (st.Enabled && st.Kind == "normal" && (st.Open || st.Focus)) ? Gold : (st.Kind == "primary" ? bg : ln);   // navy: its own colour
+          using (Pen pen = new Pen(edge, Px)) g.DrawPath(pen, path);
+        }
+      }
+      g.SmoothingMode = oldSm;
+      string text = st.Text ?? "";
+      if (st.Icon != null) {
+        // a bar item: its icon, then its words, from the left
+        Font font = st.Open ? TabOpenFont : BtnFont; int x = (int)(PadX * Scale);
+        if (IconFont != null) {
+          TextRenderer.DrawText(g, st.Icon, IconFont, new Rectangle(X + x, Y, (int)(IconW * Scale), h), fg, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+          x += (int)((IconW + Small + 2) * Scale);
+        }
+        TextRenderer.DrawText(g, text, font, new Rectangle(X + x, Y, w - x, h), fg, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
+        return;
+      }
+      int hair = (int)(Hair * Scale), half = h / 2;
+      if (st.T2Top != null) {
+        // a two-line button (T2): a small grey word, and under it the bold one
+        Color mut = st.Kind == "normal" ? Muted : Blend(fg, bg, 0.25); if (!st.Enabled) mut = Blend(mut, back, 0.55);
+        TextRenderer.DrawText(g, st.T2Top, SmallFont, new Rectangle(X, Y, w, half + hair), mut, TextFormatFlags.HorizontalCenter | TextFormatFlags.Bottom | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
+        TextRenderer.DrawText(g, st.T2Low, T2Font, new Rectangle(X, Y + half + hair, w, half - hair), fg, TextFormatFlags.HorizontalCenter | TextFormatFlags.Top | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
+        return;
+      }
+      if (st.Sub != null) {
+        // a tile: its name, and under it what it takes ("type or paste"); a navy one: its own colours (as the T2 button)
+        Color name = st.Kind == "normal" ? Navy : fg;
+        Color mut = st.Kind == "normal" ? Muted : Blend(fg, bg, 0.25); if (!st.Enabled) mut = Blend(mut, back, 0.55);
+        TextRenderer.DrawText(g, text, BtnFont, new Rectangle(X, Y, w, half + (int)(1 * Scale)), name, TextFormatFlags.HorizontalCenter | TextFormatFlags.Bottom | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
+        TextRenderer.DrawText(g, st.Sub, SmallFont, new Rectangle(X, Y + half + (int)(2 * Scale), w, half), mut, TextFormatFlags.HorizontalCenter | TextFormatFlags.Top | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
+        return;
+      }
+      if (text.Contains("\n")) {
+        // two lines ("Delete`nselected"): measured, then centred
+        TextFormatFlags ml = TextFormatFlags.HorizontalCenter | TextFormatFlags.WordBreak;
+        Size sz = TextRenderer.MeasureText(g, text, BtnFont, new Size(w, h), ml);
+        TextRenderer.DrawText(g, text, BtnFont, new Rectangle(X, Y + (h - sz.Height) / 2, w, sz.Height), fg, ml);
+        return;
+      }
+      Font f = BtnFont; int ty = 0;
+      if (st.Mini) {
+        // a small low button: the smaller font, and its capitals in the middle (Windows centres the whole line, with room
+        // under it for letters such as g and p, so words such as PDF sit low: moved up by that difference)
+        f = MiniFont; FontFamily ff = f.FontFamily; FontStyle fs = f.Style;
+        float lineH = f.GetHeight(g), em = f.SizeInPoints * g.DpiY / 72f;
+        float asc = lineH * ff.GetCellAscent(fs) / ff.GetLineSpacing(fs);
+        ty = (int)Math.Round(lineH / 2 - asc + 0.7f * em / 2);   // Segoe UI capitals: 0.7 of the font size
+      }
+      TextRenderer.DrawText(g, text, f, new Rectangle(X, Y + ty, w, h), fg, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
+    }
+  }
+  // One line of the review list, as PowerShell describes it (a group heading, a row, or "and N more: show all")
+  public class RvLine {
+    public string Kind = "row"; public int Y, H; public int Id; public string Group = "";
+    // a row
+    public bool Open, CanCheck, Clickable, HasPdf, HasScholar, Focus;
+    public int Check = -1;                       // -1 no box, 0 not selected, 1 selected
+    public string Title = "", File = "", Chip = null, Toggle = null, Miss = null;
+    public Color TitleColor = Color.Black, ChipBg = Color.White, ChipFg = Color.Black;
+    // a heading
+    public Color Tint = Color.White, PillBg = Color.White, PillFg = Color.Black;
+    public int AllMode = -1;                     // -1 no "All" box, 0 none, 1 all, 2 some
+    public bool AllEnabled, HeadBold, Arrow;
+    public string Pill = "", Text = "", Fold = "", Again = null;
+    // "show all"
+    public string More = "";
+  }
+
+  // The review list: draws only the lines on screen (as Show / edit references does), works out what was clicked, and
+  // tells PowerShell (PartClick, PartHover). Windows draws it out of sight and shows each scroll step in one go.
+  // Every size, font and colour is handed over from RefSmith's theme; nothing here is a design choice of its own.
+  public class ReviewList : Panel {
+    public RvLine[] Lines = new RvLine[0];
+    public int Gutter, Pad, Small, Inner, Hair, TextH, CheckW, RowIndent, LabelW, MiniH, MiniPadX, GroupH, ArrowW, ArrowH, FieldH, BtnPadX, SmallBtnH, OpenGap;
+    public double FileShare = 0.55; public float Zoom = 1f; public int Px = 1;
+    public Font FSmall, FSmallBold, FSemiBold, FCount, FChip, FLink, FIcon;   // (button fonts: Btn's)
+    public Color CLine, CMuted, CNavy, CNavy2, CWarn, CInk, CShadow;
+    public string HotPart = ""; public int HotIndex = -1;     // what the mouse is over
+    public string ClickPart = ""; public int ClickIndex = -1; // what was clicked
+    public event EventHandler PartClick;
+    public event EventHandler PartHover;
+    string downPart = ""; int downIndex = -1;
+
+    public ReviewList() {
+      DoubleBuffered = true; SetStyle(ControlStyles.Selectable, true); TabStop = true; AutoScroll = true;
+    }
+    protected override CreateParams CreateParams {
+      get { CreateParams p = base.CreateParams; p.ExStyle |= 0x02000000; return p; }   // WS_EX_COMPOSITED
+    }
+    public int W { get { return ClientSize.Width - 2 * Gutter; } }
+    static int TW(string t, Font f) { return (string.IsNullOrEmpty(t) || f == null) ? 0 : TextRenderer.MeasureText(t, f).Width; }
+
+    // Where each part of a line is, in the list's own place (y from the top of the whole list)
+    public Dictionary<string, Rectangle> Parts(RvLine ln) {
+      Dictionary<string, Rectangle> p = new Dictionary<string, Rectangle>();
+      int x0 = Gutter, w = W, y0 = ln.Y, h = ln.H;
+      if (ln.Kind == "head") {
+        p["box"] = new Rectangle(x0, y0, w, h);
+        int gy = y0 + (GroupH - TextH) / 2, x = x0 + Pad;
+        if (ln.AllMode >= 0) { int aw = CheckW + Small + TW("All", FSmall); p["all"] = new Rectangle(x, gy, aw, TextH); x += aw + Pad; }
+        int pw = TW(ln.Pill, FCount) + 2 * Small; p["pill"] = new Rectangle(x, gy, pw, TextH); x += pw + Inner;
+        int tw = TW(ln.Text, ln.HeadBold ? FSmallBold : FSmall); p["text"] = new Rectangle(x, gy, tw, TextH);
+        if (ln.Arrow) p["arrow"] = new Rectangle(x + tw + Small, y0 + (GroupH - ArrowH) / 2, ArrowW, ArrowH);
+        int fw = TW(ln.Fold, FLink); p["fold"] = new Rectangle(x0 + w - Gutter - fw, gy, fw, TextH);
+        if (ln.Again != null) { int agw = TW(ln.Again, Btn.BtnFont) + 2 * BtnPadX; p["again"] = new Rectangle(p["fold"].X - Pad - agw, y0 + (GroupH - FieldH) / 2, agw, FieldH); }
+      } else if (ln.Kind == "more") {
+        p["box"] = new Rectangle(x0, y0, w, h);
+        p["more"] = new Rectangle(x0 + RowIndent, y0 + (SmallBtnH - TextH) / 2, TW(ln.More, FLink), TextH);
+      } else {
+        if (ln.Open) { y0 += OpenGap; h -= 2 * OpenGap; }   // the open row: space above and below; its sides line up with the other rows (approved)
+        p["box"] = new Rectangle(x0, y0, w, h);
+        if (ln.Check >= 0) p["chk"] = new Rectangle(x0 + Pad, y0 + Small, CheckW, TextH);
+        if (ln.Chip != null) { int cw = TW(ln.Chip, FChip) + 2 * Small; p["chip"] = new Rectangle(x0 + w - Gutter - cw, y0 + Small, cw, TextH); }
+        p["title"] = new Rectangle(x0 + RowIndent, y0 + Small, Math.Max(0, w - RowIndent - LabelW), TextH);
+        int sy = y0 + Small + TextH + Hair;
+        int fw = Math.Min(TW(ln.File, FSmall) + Hair, (int)(w * FileShare));
+        p["file"] = new Rectangle(x0 + RowIndent, sy, fw, MiniH);
+        int x = x0 + RowIndent + fw;
+        if (ln.HasPdf) { x += Pad; int bw = TW("PDF", Btn.MiniFont) + 2 * MiniPadX; p["pdf"] = new Rectangle(x, sy, bw, MiniH); x += bw; }
+        if (ln.HasScholar) { x += Inner; int bw = TW("Google Scholar", Btn.MiniFont) + 2 * MiniPadX; p["sch"] = new Rectangle(x, sy, bw, MiniH); x += bw; }
+        if (ln.Toggle != null) { x += Pad; p["tog"] = new Rectangle(x, sy, TW(ln.Toggle, FIcon != null ? FIcon : FLink), MiniH); }
+        if (ln.Miss != null) p["miss"] = new Rectangle(x0 + RowIndent, sy + MiniH + 2 * Hair, Math.Max(0, w - RowIndent - Gutter), TextH);
+      }
+      return p;
+    }
+    // A part's place (in the list's own place), or an empty rectangle when the line has no such part
+    public Rectangle PartRect(int index, string part) {
+      if (index < 0 || index >= Lines.Length) return Rectangle.Empty;
+      Dictionary<string, Rectangle> p = Parts(Lines[index]);
+      return p.ContainsKey(part) ? p[part] : Rectangle.Empty;
+    }
+
+    static readonly TextFormatFlags TF = TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
+    static readonly TextFormatFlags TC = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix;
+
+    void Check(Graphics g, Rectangle r, CheckBoxState st) {
+      Size gs = CheckBoxRenderer.GetGlyphSize(g, CheckBoxState.UncheckedNormal);
+      CheckBoxRenderer.DrawCheckBox(g, new Point(r.X, r.Y + (r.Height - gs.Height) / 2), st);
+    }
+    // A small button in the list (PDF, Google Scholar, Check again): drawn by Btn, hovered and pressed like any button
+    void ListBtn(Graphics g, int i, string part, Rectangle r, Color back, string text, bool mini) {
+      BtnLook b = new BtnLook(); b.Text = text; b.Mini = mini;
+      b.Hover = (HotIndex == i && HotPart == part);
+      b.Down = b.Hover && downIndex == i && downPart == part;
+      Btn.Draw(g, r, back, b);
+    }
+    // A box's edge, on its outermost pixels (filled, not smoothed: one crisp line, no white sliver beside it)
+    static void Edge(Graphics g, Brush br, Rectangle b, int px, bool top) {
+      if (top) g.FillRectangle(br, b.X, b.Y, b.Width, px);
+      g.FillRectangle(br, b.X, b.Y, px, b.Height); g.FillRectangle(br, b.Right - px, b.Y, px, b.Height); g.FillRectangle(br, b.X, b.Bottom - px, b.Width, px);
+    }
+
+    protected override void OnPaint(PaintEventArgs e) {
+      base.OnPaint(e);
+      Graphics g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias;
+      int oy = AutoScrollPosition.Y, top = e.ClipRectangle.Top - oy, bot = e.ClipRectangle.Bottom - oy, slack = OpenGap + 4 * Px;
+      using (SolidBrush pen = new SolidBrush(CLine)) {
+        for (int i = 0; i < Lines.Length; i++) {
+          RvLine ln = Lines[i];
+          if (ln.Y + ln.H + slack < top) continue;
+          if (ln.Y - slack > bot) break;
+          Dictionary<string, Rectangle> p = Parts(ln);
+          Rectangle b = p["box"]; b.Offset(0, oy);
+          if (ln.Kind == "head") {
+            using (SolidBrush br = new SolidBrush(ln.Tint)) g.FillRectangle(br, b);
+            Edge(g, pen, b, Px, true);
+            Rectangle r;
+            if (p.ContainsKey("all")) {
+              r = p["all"]; r.Offset(0, oy);
+              CheckBoxState cs = ln.AllMode == 1 ? CheckBoxState.CheckedNormal : (ln.AllMode == 2 ? CheckBoxState.MixedNormal : CheckBoxState.UncheckedNormal);
+              if (!ln.AllEnabled) cs = ln.AllMode == 1 ? CheckBoxState.CheckedDisabled : (ln.AllMode == 2 ? CheckBoxState.MixedDisabled : CheckBoxState.UncheckedDisabled);
+              Check(g, r, cs);
+              Size gs = CheckBoxRenderer.GetGlyphSize(g, CheckBoxState.UncheckedNormal);
+              TextRenderer.DrawText(g, "All", FSmall, new Rectangle(r.X + gs.Width + Small, r.Y, r.Width, r.Height), CMuted, TF);
+            }
+            r = p["pill"]; r.Offset(0, oy);
+            using (SolidBrush br = new SolidBrush(ln.PillBg)) g.FillRectangle(br, r);
+            TextRenderer.DrawText(g, ln.Pill, FCount, r, ln.PillFg, TC);
+            r = p["text"]; r.Offset(0, oy);
+            TextRenderer.DrawText(g, ln.Text, ln.HeadBold ? FSmallBold : FSmall, r, ln.HeadBold ? CNavy : CMuted, TF);
+            if (p.ContainsKey("arrow")) {
+              r = p["arrow"]; r.Offset(0, oy);
+              using (Pen ap = new Pen(CNavy, 2 * Zoom)) {
+                ap.StartCap = LineCap.Round; ap.EndCap = LineCap.Round; ap.LineJoin = LineJoin.Round;
+                float cx = r.X + r.Width / 2f, tip = r.Bottom - 3 * Zoom, hw = 4.5f * Zoom;
+                g.DrawLine(ap, cx, r.Y + 2 * Zoom, cx, tip);
+                g.DrawLines(ap, new PointF[] { new PointF(cx - hw, tip - hw), new PointF(cx, tip), new PointF(cx + hw, tip - hw) });
+              }
+            }
+            if (p.ContainsKey("again")) { r = p["again"]; r.Offset(0, oy); ListBtn(g, i, "again", r, ln.Tint, ln.Again, false); }
+            r = p["fold"]; r.Offset(0, oy);
+            TextRenderer.DrawText(g, ln.Fold, FLink, r, CNavy2, TF);
+          } else if (ln.Kind == "more") {
+            g.FillRectangle(Brushes.White, b); Edge(g, pen, b, Px, false);
+            Rectangle r = p["more"]; r.Offset(0, oy);
+            TextRenderer.DrawText(g, ln.More, FLink, r, CNavy2, TF);
+          } else {
+            if (ln.Open) {
+              // the open row: a raised card (white, one edge all round, a soft shadow fading out from its edge, mostly below)
+              int n = Math.Max(2, (int)(3 * Zoom));
+              for (int k = n; k >= 1; k--) {
+                using (SolidBrush sb = new SolidBrush(Color.FromArgb(CShadow.A / n, CShadow)))
+                  g.FillRectangle(sb, b.X - (k + 1) / 2, b.Y + k, b.Width + 2 * ((k + 1) / 2), b.Height);
+              }
+              g.FillRectangle(Brushes.White, b); Edge(g, pen, b, Px, true);
+            } else {
+              g.FillRectangle(Brushes.White, b); Edge(g, pen, b, Px, false);   // the rows of a group read as one box
+            }
+            Rectangle r;
+            if (p.ContainsKey("chk")) {
+              r = p["chk"]; r.Offset(0, oy);
+              bool hot = (HotIndex == i && HotPart == "chk");
+              CheckBoxState cs;
+              if (!ln.CanCheck) cs = ln.Check == 1 ? CheckBoxState.CheckedDisabled : CheckBoxState.UncheckedDisabled;
+              else if (hot) cs = ln.Check == 1 ? CheckBoxState.CheckedHot : CheckBoxState.UncheckedHot;
+              else cs = ln.Check == 1 ? CheckBoxState.CheckedNormal : CheckBoxState.UncheckedNormal;
+              Check(g, r, cs);
+            }
+            r = p["title"]; r.Offset(0, oy); TextRenderer.DrawText(g, ln.Title, FSemiBold, r, ln.TitleColor, TF);
+            if (p.ContainsKey("chip")) {
+              r = p["chip"]; r.Offset(0, oy);
+              using (SolidBrush br = new SolidBrush(ln.ChipBg)) g.FillRectangle(br, r);
+              TextRenderer.DrawText(g, ln.Chip, FChip, r, ln.ChipFg, TC);
+            }
+            r = p["file"]; r.Offset(0, oy); TextRenderer.DrawText(g, ln.File, FSmall, r, CMuted, TF);
+            if (p.ContainsKey("pdf")) { r = p["pdf"]; r.Offset(0, oy); ListBtn(g, i, "pdf", r, Color.White, "PDF", true); }
+            if (p.ContainsKey("sch")) { r = p["sch"]; r.Offset(0, oy); ListBtn(g, i, "sch", r, Color.White, "Google Scholar", true); }
+            if (p.ContainsKey("tog")) { r = p["tog"]; r.Offset(0, oy); TextRenderer.DrawText(g, ln.Toggle, FIcon != null ? FIcon : FLink, r, CNavy2, TF); }
+            if (p.ContainsKey("miss")) { r = p["miss"]; r.Offset(0, oy); TextRenderer.DrawText(g, ln.Miss, FSemiBold, r, CWarn, TF); }
+            if (ln.Focus && Focused) { Rectangle f = b; f.Inflate(-(int)(2 * Zoom), -(int)(2 * Zoom)); ControlPaint.DrawFocusRectangle(g, f); }
+          }
+        }
+      }
+    }
+
+    // What is at a point of the list (on screen): the line's number and the part ("" when nothing)
+    public void Hit(Point pt, out int index, out string part) {
+      index = -1; part = "";
+      Point v = new Point(pt.X, pt.Y - AutoScrollPosition.Y);
+      for (int i = 0; i < Lines.Length; i++) {
+        RvLine ln = Lines[i];
+        if (v.Y < ln.Y || v.Y >= ln.Y + ln.H) continue;
+        Dictionary<string, Rectangle> p = Parts(ln);
+        string[] order = ln.Kind == "head" ? new string[] { "all", "again", "fold" } : (ln.Kind == "more" ? new string[] { "more" } : new string[] { "chk", "pdf", "sch", "tog", "title", "file" });
+        foreach (string k in order) { if (p.ContainsKey(k) && p[k].Contains(v)) { index = i; part = k; return; } }
+        if (ln.Kind == "row" && p["box"].Contains(v)) { index = i; part = "row"; }
+        return;
+      }
+    }
+    bool Clickable(int i, string part) {
+      if (i < 0 || part == "") return false;
+      RvLine ln = Lines[i];
+      if (part == "pdf" || part == "sch" || part == "fold" || part == "again" || part == "more") return true;
+      if (part == "all") return ln.AllEnabled;
+      if (part == "chk") return ln.CanCheck;
+      return ln.Clickable;
+    }
+    protected override void OnMouseMove(MouseEventArgs e) {
+      base.OnMouseMove(e);
+      int i; string part; Hit(e.Location, out i, out part);
+      if (i == HotIndex && part == HotPart) return;
+      HotIndex = i; HotPart = part;
+      Cursor = Clickable(i, part) ? (HandCursor ?? Cursors.Hand) : Cursors.Default;
+      if (PartHover != null) PartHover(this, EventArgs.Empty);
+      Invalidate();
+    }
+    public Cursor HandCursor;
+    protected override void OnMouseLeave(EventArgs e) {
+      base.OnMouseLeave(e);
+      if (HotIndex == -1 && HotPart == "") return;
+      HotIndex = -1; HotPart = ""; Invalidate();
+      if (PartHover != null) PartHover(this, EventArgs.Empty);
+    }
+    protected override void OnMouseDown(MouseEventArgs e) {
+      base.OnMouseDown(e);
+      if (e.Button != MouseButtons.Left) return;
+      Focus();
+      Hit(e.Location, out downIndex, out downPart);
+      Invalidate();
+    }
+    protected override void OnMouseUp(MouseEventArgs e) {
+      base.OnMouseUp(e);
+      if (e.Button != MouseButtons.Left) return;
+      int i; string part; Hit(e.Location, out i, out part);
+      if (i >= 0 && i == downIndex && part == downPart && Clickable(i, part)) {
+        ClickIndex = i; ClickPart = part;
+        if (PartClick != null) PartClick(this, EventArgs.Empty);
+      }
+      downIndex = -1; downPart = ""; Invalidate();
+    }
+  }
+}
+'@
+} catch { $ReviewListError = $_.Exception.Message }
 # The references list (Show / edit references): Windows draws the sort arrow in the sorted column's heading;
 # the headings show a hand cursor and a tip, so it is clear they can be clicked to sort.
 $SortListError = ''
@@ -102,11 +531,10 @@ namespace RefSmith {
 }
 '@
 } catch { $SortListError = $_.Exception.Message }
-# Its own app name, so the taskbar shows RefSmith's icon rather than PowerShell's. Must come before any window.
-try { [void][RefSmith.Native]::SetCurrentProcessExplicitAppUserModelID('RefSmith.Collector') } catch { }
+# (Its own app name, so the taskbar shows RefSmith's icon: set before the opening message, above.)
 $HandCursor = [System.Windows.Forms.Cursors]::Default
 try { $h = [RefSmith.Native]::LoadCursor([IntPtr]::Zero, 32649); if ($h -ne [IntPtr]::Zero) { $HandCursor = New-Object System.Windows.Forms.Cursor($h) } } catch { }
-[System.Windows.Forms.Application]::EnableVisualStyles()
+# (Windows' look: switched on before the opening message, above.)
 
 # Window layout is written for 100% scaling; Pt and Sz grow it to the screen's scaling.
 $Scale = 1.0
@@ -123,17 +551,28 @@ $RecordsFolderName = 'CitationFiles'
 $PapersFolderName = 'Papers'
 $ProgressPreference = 'SilentlyContinue'   # web requests without a progress bar
 $Extensions = @('.nbib', '.ris', '.bib', '.enw', '.xml', '.txt')
+# RefSmith's C# parts: without them it cannot draw its windows (no slower stand-ins, approved 0.9.72), so a part Windows
+# refused is said here, in Windows' own message box (RefSmith's needs the C# buttons), and RefSmith does not open
+$CsErrors = @(@(@('the list and button drawing', $StayListError), @('the review list and buttons', $ReviewListError), @('the references list', $SortListError)) | Where-Object { $_[1] })
+if ($CsErrors.Count) {
+  Close-Splash
+  $msg = "RefSmith could not start: Windows could not prepare part of it.`r`n`r`n" + (($CsErrors | ForEach-Object { $_[0] + ': ' + $_[1] }) -join "`r`n`r`n") + "`r`n`r`nPlease send this message to the person who gave you RefSmith."
+  [void][System.Windows.Forms.MessageBox]::Show($msg, 'RefSmith', 'OK', 'Error')
+  return
+}
+
 # The look of every window: one file, RefSmith-theme.ps1 (colours, fonts, sizes, buttons, bars, bands, menus, messages)
 try { . (Join-Path $Here 'RefSmith-theme.ps1') }
-catch { [void][System.Windows.Forms.MessageBox]::Show("Some of RefSmith's files are missing or damaged (RefSmith-theme.ps1). Unzip the whole folder again.`r`n`r`n" + $_.Exception.Message, 'RefSmith', 'OK', 'Error'); return }
+catch { Close-Splash; [void][System.Windows.Forms.MessageBox]::Show("Some of RefSmith's files are missing or damaged (RefSmith-theme.ps1). Unzip the whole folder again.`r`n`r`n" + $_.Exception.Message, 'RefSmith', 'OK', 'Error'); return }
 
 # A problem, in RefSmith's own message window (its look is loaded first thing).
-function Show-Error([string]$msg) { [void](Show-Message @($msg, $AppName, 'OK', 'Error')) }
+function Show-Error([string]$msg) { Close-Splash; [void](Show-Message @($msg, $AppName, 'OK', 'Error')) }
 
 # ---------------------------------------------------------------- one copy only
 $createdNew = $false
 $Mutex = New-Object System.Threading.Mutex($true, 'Local\RefSmithWindow', [ref]$createdNew)
 if (-not $createdNew) {
+  Close-Splash
   [void](Show-Message @("$AppName is already open. Look for its window on the taskbar, or its icon next to the clock.", $AppName))
   return
 }
@@ -446,6 +885,7 @@ function Get-PdfPageText([string]$content) {
 }
 
 # -> @{ meta = (JSON for rsPdfClues); text = ... }
+# UNUSED (the reader moved to JavaScript): delete after the test.
 function Read-PdfInside([string]$path) {
   $fi = Get-Item -LiteralPath $path
   if ($fi.Length -gt 60MB) {
@@ -819,11 +1259,14 @@ if ($Settings.addMode -eq 'auto') { $rbAddAuto.Checked = $true } else { $rbAddRe
 $chkKeepPdf = New-Object System.Windows.Forms.CheckBox
 $chkKeepPdf.Text = 'Store PDF in library'; $chkKeepPdf.AutoSize = $true
 $chkKeepPdf.Checked = [bool]$Settings.keepPdf
-# the three on one line, centred, two gaps apart
-$opts = @($rbAddAuto, $rbAddReview, $chkKeepPdf)
-$optW = 0; foreach ($c in $opts) { $optW += [int]($c.PreferredSize.Width / $Scale) }; $optW += 2 * (2 * $Ui.gap)
-$x = $Ui.pad + [int](($InnerW - $optW) / 2)
+# row 1: how things are added (the two ways, centred, two gaps apart); row 2, $Ui.pad under it: Store PDF in library,
+# under the first way (approved: the three on one line read as one group)
+$opts = @($rbAddAuto, $rbAddReview)
+$optW = 0; foreach ($c in $opts) { $optW += [int]($c.PreferredSize.Width / $Scale) }; $optW += 2 * $Ui.gap
+$x = $Ui.pad + [int](($InnerW - $optW) / 2); $x0 = $x
 foreach ($c in $opts) { $c.Location = (Pt $x $y); $x += [int]($c.PreferredSize.Width / $Scale) + 2 * $Ui.gap }
+$y += [int]($rbAddAuto.PreferredSize.Height / $Scale) + $Ui.pad
+$chkKeepPdf.Location = (Pt $x0 $y)
 $y += $Ui.lineH
 foreach ($c in $btnById, $btnAddCite, $btnAddPdf, $btnHand, $Drop, $rbAddAuto, $rbAddReview, $chkKeepPdf) { $Card4.Controls.Add($c) }
 Set-CardHeight $Card4 $y
@@ -1181,9 +1624,9 @@ function Show-LibraryList {
   $d.Controls.Add($sp)
   $sp.Panel2MinSize = [int]($Ui.previewMinW * $Scale); $sp.SplitterDistance = $sp.Width - [int]($Ui.previewW * $Scale)
 
-  if ($SortListError) { Add-Log ('Column sort arrows are not available: ' + $SortListError) }
-  $lv = if ($SortListError) { New-Object System.Windows.Forms.ListView } else { New-Object RefSmith.SortList }
-  if (-not $SortListError) { $lv.HeaderCursor = $HandCursor; $lv.HeaderTip = 'Click to sort; click again to reverse' }
+  $lv = New-Object RefSmith.SortList
+  $lv.HeaderCursor = $HandCursor; $lv.HeaderTip = 'Click to sort; click again to reverse'
+  Set-DoubleBuffered $lv        # its lines are drawn by RefSmith: drawn out of sight first, so scrolling does not smear
   $lv.View = 'Details'; $lv.FullRowSelect = $true; $lv.MultiSelect = $true; $lv.HideSelection = $false; $lv.Dock = 'Fill'
   foreach ($col in 'Year', 'First author', 'Title', 'Journal', 'PDF', 'Cite', 'Topics', 'Added') { [void]$lv.Columns.Add($col, [int]($Ui.listCols[$col] * $Scale)) }
   $sp.Panel1.Controls.Add($lv)
@@ -1217,7 +1660,7 @@ function Show-LibraryList {
     $pv.SuspendLayout()
     foreach ($c in @($pv.Controls)) { $pv.Controls.Remove($c); $c.Dispose() }
     try {
-      & $pvLine 'PREVIEW' $pvHead $Muted $null 12            # a gap after the heading, so it stands out
+      & $pvLine 'PREVIEW' $pvHead $Muted $null $Ui.margin     # a gap after the heading, so it stands out
       $n = $lv.SelectedItems.Count
       if ($n -ne 1) { & $pvLine $(if ($n) { "$n references selected" } else { 'Click a reference to see it here.' }) $Font $Muted $null; return }
       $p = ConvertFrom-Json (Invoke-Reader 'rsPreview' @([string]$Script:ListText, [string]$lv.SelectedItems[0].Tag))
@@ -1243,18 +1686,23 @@ function Show-LibraryList {
         $l = $links[$i]; $last = ($i -eq $links.Count - 1)
         if ($l.url -and [string]$l.url -ne [string]$l.label) {
           & $pvLine ([string]$l.label) $Font $Ink $null 0
-          & $pvLine ([string]$l.url) $pvLink $LinkBlue ([string]$l.url) $(if ($last) { 10 } else { 4 })
-        } elseif ($l.url) { & $pvLine ([string]$l.label) $pvLink $LinkBlue ([string]$l.url) $(if ($last) { 10 } else { 4 }) }
-        else { & $pvLine ([string]$l.label) $Font $Ink $null $(if ($last) { 10 } else { 4 }) }
+          & $pvLine ([string]$l.url) $pvLink $LinkBlue ([string]$l.url) $(if ($last) { $Ui.pad } else { $Ui.small })
+        } elseif ($l.url) { & $pvLine ([string]$l.label) $pvLink $LinkBlue ([string]$l.url) $(if ($last) { $Ui.pad } else { $Ui.small }) }
+        else { & $pvLine ([string]$l.label) $Font $Ink $null $(if ($last) { $Ui.pad } else { $Ui.small }) }
       }
       $tops = @($p.topics | Where-Object { $_ })
-      if ($tops.Count) { & $pvLine 'TOPICS' $pvHead $Muted $null 2; & $pvLine ($tops -join ', ') $Font $Ink $null 10 }
+      if ($tops.Count) { & $pvLine 'TOPICS' $pvHead $Muted $null $Ui.hair; & $pvLine ($tops -join ', ') $Font $Ink $null $Ui.pad }
       if ($p.pdf -or $p.rec) {
-        & $pvLine 'FILES' $pvHead $Muted $null 2
-        if ($p.pdf) { & $pvLine 'Open PDF' $pvLink $LinkBlue $doOpen 2 }
-        if ($p.rec) { & $pvLine 'Open citation file' $pvLink $LinkBlue $doOpenRec 2 }
+        & $pvLine 'FILES' $pvHead $Muted $null $Ui.hair
+        if ($p.pdf) { & $pvLine 'Open PDF' $pvLink $LinkBlue $doOpen $Ui.hair }
+        if ($p.rec) { & $pvLine 'Open citation file' $pvLink $LinkBlue $doOpenRec $Ui.hair }
       }
-    } finally { $pv.ResumeLayout() }
+    } finally {
+      # the last line: $Ui.pad under it (Windows does not count the panel's own padding when it works out how far it
+      # scrolls, so without this the last line ends under the panel's edge)
+      if ($pv.Controls.Count) { $lc = $pv.Controls[$pv.Controls.Count - 1]; $lc.Margin = New-Object System.Windows.Forms.Padding($lc.Margin.Left, $lc.Margin.Top, $lc.Margin.Right, [int]($Ui.pad * $Scale)) }
+      $pv.ResumeLayout()
+    }
   }
   $pv.Add_SizeChanged({ & $preview })
 
@@ -1291,7 +1739,7 @@ function Show-LibraryList {
       [void]$lv.Items.Add($it); $shown++
     }
     $lv.EndUpdate()
-    if (-not $SortListError) { $lv.SetSortArrow($Script:ListSortBy, $Script:ListSortDesc) }
+    $lv.SetSortArrow($Script:ListSortBy, $Script:ListSortDesc)
     $total = $Script:ListRows.Count
     $cnt.Text = if ($needle) { "$shown of $total shown" } else { "$total reference" + $(if ($total -eq 1) { '' } else { 's' }) }
     foreach ($b in $del, $edit, $attach, $openPdf, $attachRec, $openRec) { $b.Enabled = $false }
@@ -1396,7 +1844,7 @@ function Show-LibraryList {
   }
   $del.Add_Click($doDelete)
   $lv.Add_KeyDown({ param($s, $e) if ($e.KeyCode -eq 'Delete') { & $doDelete } })
-  $d.Add_Shown({ $q.Focus(); if (-not $SortListError) { $lv.SetSortArrow($Script:ListSortBy, $Script:ListSortDesc) } })
+  $d.Add_Shown({ $q.Focus(); $lv.SetSortArrow($Script:ListSortBy, $Script:ListSortDesc) })
   [void]$d.ShowDialog($Form)
   $d.Dispose()
   Fill-LibraryBox
@@ -1684,6 +2132,7 @@ function Show-HandForm([string]$type, $prefill, $owner, [string]$EditId = '', [s
       $first.Focus()
     }.GetNewClosure())
     if ($owner -ne $Form) { $d.TopMost = $true }
+    else { Show-Main }   # a window of the main window is hidden while it is minimized: RefSmith comes back first, so the form is seen
     $answer = $d.ShowDialog($owner); $d.Dispose()
     if ($answer -eq 'Retry' -and $Script:HandRetype) { $type = $Script:HandRetype; $keepType = $type; continue }
     break
@@ -1748,7 +2197,7 @@ function Open-PendingReview {
 function New-RefFinding([string]$itemJson, [string]$source) {
   $f = [pscustomobject]@{ path = $null; name = $source; hash = 'ref:' + [guid]::NewGuid().ToString('N'); action = 'add'; id = ''
     itemJson = $itemJson; label = [string](Invoke-Reader 'rsLabel' @($itemJson)); candidates = @(); clues = $null; cluesJson = '{}'
-    note = ''; folders = @(); waiting = ''; supp = $false; paperPdf = $true; tried = @() }
+    note = ''; folders = @(); topics = @(); waiting = ''; supp = $false; paperPdf = $true; tried = @() }
   Set-Verdict $f
   return $f
 }
@@ -1838,6 +2287,71 @@ function Get-PdfPaths($items) {
   return ,$out.ToArray()
 }
 function Get-PdfFolders([string]$path) { if ($Script:PdfSubfolders.ContainsKey($path)) { return @($Script:PdfSubfolders[$path]) } else { return @() } }
+# The folder names that become topics on a PDF's reference: only those ticked in "Use folder names as topics?"
+# (the copy in Papers keeps all its folders either way)
+$Script:PdfTopics = @{}
+function Get-PdfTopics([string]$path) { if ($Script:PdfTopics.ContainsKey($path)) { return @($Script:PdfTopics[$path]) } else { return @() } }
+
+# Asked once per drop or folder choice, when the PDFs sit in folders (approved 2026-12-30): which folder names become
+# topics. Yes: the ticked ones; No (or closing the window): none, the PDFs are still added; Cancel: stops this add.
+# -> $false when stopped
+function Ask-FolderTopics($paths) {
+  $inFolders = @($paths | Where-Object { @(Get-PdfFolders $_).Count })
+  if (-not $inFolders.Count) { return $true }
+  $names = New-Object System.Collections.Generic.List[string]; $count = @{}
+  foreach ($p in $inFolders) { foreach ($n in @(Get-PdfFolders $p | Select-Object -Unique)) { if (-not $count.ContainsKey($n)) { $count[$n] = 0; $names.Add($n) }; $count[$n]++ } }
+  $u = { param([double]$n) [int]($n * $Scale) }
+  $d = New-Object System.Windows.Forms.Form
+  $d.Text = $AppName; $d.Font = $Font; $d.AutoScaleMode = 'None'; $d.BackColor = $White
+  $d.FormBorderStyle = 'FixedDialog'; $d.MaximizeBox = $false; $d.MinimizeBox = $false; $d.StartPosition = 'CenterParent'; $d.ShowInTaskbar = $false
+  if ($Form.Icon) { $d.Icon = $Form.Icon }
+  $w = $Ui.msgW; $d.ClientSize = (Sz $w 300)
+  $band = New-HeadBand $d 'Use folder names as topics?' '' ''
+  $tw = & $u ($w - 2 * $Ui.margin)
+  $text = $(if ($inFolders.Count -eq 1) { 'This PDF sits in ' + $(if ($names.Count -eq 1) { 'a folder' } else { 'folders' }) } else { 'These ' + $inFolders.Count + ' PDFs sit in folders' }) + ". Tick the folder names that you want to use as 'Topics' for references."
+  $th = [System.Windows.Forms.TextRenderer]::MeasureText($text, $Font, (New-Object System.Drawing.Size($tw, 0)), [System.Windows.Forms.TextFormatFlags]'WordBreak').Height
+  $l = New-Object System.Windows.Forms.Label; $l.Text = $text; $l.UseMnemonic = $false; $l.Location = (Pt $Ui.margin ($band.height + $Ui.margin)); $l.Size = New-Object System.Drawing.Size($tw, $th)
+  $d.Controls.Add($l)
+  # the folder names, ticked; a list that scrolls when there are many
+  $box = New-Object System.Windows.Forms.Panel; $box.AutoScroll = $true; $box.BackColor = $White
+  $box.Location = New-Object System.Drawing.Point((& $u $Ui.margin), ($l.Bottom + (& $u $Ui.inner)))
+  $checks = @(); $y = 0
+  foreach ($n in $names) {
+    $c = New-Object System.Windows.Forms.CheckBox; $c.Text = $n; $c.UseMnemonic = $false; $c.Checked = $true; $c.AutoEllipsis = $true
+    $c.Location = New-Object System.Drawing.Point(0, $y); $c.Size = New-Object System.Drawing.Size(($tw - (& $u ($Ui.dlgBtnW + $Ui.pad))), (& $u $Ui.textH))
+    $k = New-Label ((Get-Plural $count[$n] 'PDF')) (Pt 0 0) $null; $k.ForeColor = $Muted
+    $k.Location = New-Object System.Drawing.Point(($tw - (& $u $Ui.dlgBtnW)), ($y + (& $u $Ui.hair)))
+    $box.Controls.Add($c); $box.Controls.Add($k); $checks += $c; $y += & $u $Ui.lineH
+  }
+  $box.Size = New-Object System.Drawing.Size($tw, [Math]::Min($y, (& $u (8 * $Ui.lineH))))
+  $d.Controls.Add($box)
+  $bottom = $box.Bottom
+  if ($chkKeepPdf.Checked) {
+    $nt = New-Label 'The PDFs are still kept in these folders inside Papers.' (Pt 0 0) $null; $nt.Font = $Small; $nt.ForeColor = $Muted
+    $nt.Location = New-Object System.Drawing.Point((& $u $Ui.margin), ($box.Bottom + (& $u $Ui.inner))); $d.Controls.Add($nt); $bottom = $nt.Bottom
+  }
+  # the footer: Cancel on its own at the left; No and Yes at the right (two-line tiles, as the add buttons)
+  $fh = $Ui.tileH + 2 * $Ui.inner
+  $d.ClientSize = New-Object System.Drawing.Size((& $u $w), ($bottom + (& $u ($Ui.margin + $Ui.inner)) + (& $u $fh)))
+  $foot = New-Footer $d; $foot.Height = & $u $fh; $foot.Top = $d.ClientSize.Height - $foot.Height
+  $Script:TopicsAnswer = 'No'                                  # closing the window: as No
+  $mk = { param([string]$t, [string]$sub, [string]$kind, [string]$ans, [int]$x)
+    $b = New-Btn $t (Pt $x $Ui.inner) $Ui.tileW $kind; $b.Size = (Sz $Ui.tileW $Ui.tileH); $b.Tag.sub = $sub
+    $b.Tag.answer = $ans; $b.Add_Click({ $Script:TopicsAnswer = [string]$this.Tag.answer; $this.FindForm().Close() })
+    $foot.Controls.Add($b); $b }
+  $yes = & $mk 'Yes' 'use as topics' 'primary' 'Yes' ($w - $Ui.margin - $Ui.tileW)
+  [void](& $mk 'No' "don't use as topics" 'normal' 'No' ($w - $Ui.margin - 2 * $Ui.tileW - $Ui.inner))
+  [void](& $mk 'Cancel' 'stop this add' 'normal' 'Cancel' $Ui.margin)
+  $d.Add_Shown({ $yes.Focus() }.GetNewClosure())
+  Show-Main
+  [void]$d.ShowDialog($Form)
+  $ans = $Script:TopicsAnswer
+  $use = @{}; if ($ans -eq 'Yes') { foreach ($c in $checks) { if ($c.Checked) { $use[$c.Text] = $true } } }
+  $d.Dispose()
+  if ($ans -eq 'Cancel') { Add-Log 'Adding stopped (Cancel in "Use folder names as topics?")'; return $false }
+  foreach ($p in $inFolders) { $Script:PdfTopics[$p] = @(Get-PdfFolders $p | Where-Object { $use.ContainsKey($_) }) }
+  return $true
+}
 
 # ---------------------------------------------------------------- PDFs: reading and deciding (as PdfTest-11 / PdfTest-JS-11)
 # The PDF is read by refsmith-pdf.js (the DOI, title, authors, ISBN, PII); Crossref is asked about the DOIs found
@@ -2010,7 +2524,7 @@ function Complete-FromPubMed([string]$itemJson) {
 # choose (not sure: possible papers to choose from), dupe / haspdf (nothing to do), none (nothing found).
 function Get-PdfFinding([string]$path, [string]$libText, $hashesSeen) {
   $f = [pscustomobject]@{ path = $path; name = (Split-Path -Leaf $path); hash = ''; action = 'none'; id = ''; itemJson = ''; label = ''
-    candidates = @(); clues = $null; cluesJson = '{}'; note = ''; folders = @(Get-PdfFolders $path); supp = $false; paperPdf = $true; verdict = ''; tried = @() }
+    candidates = @(); clues = $null; cluesJson = '{}'; note = ''; folders = @(Get-PdfFolders $path); topics = @(Get-PdfTopics $path); supp = $false; paperPdf = $true; verdict = ''; tried = @() }
   try { $f.hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLower() } catch { $f.note = 'it could not be read'; return $f }
   if ($hashesSeen.ContainsKey($f.hash)) { $f.action = 'dupe'; $f.note = 'same file as ' + $hashesSeen[$f.hash]; return $f }
   $hashesSeen[$f.hash] = $f.name
@@ -2081,6 +2595,7 @@ function Get-PdfFinding([string]$path, [string]$libText, $hashesSeen) {
 # OLD: What one PDF is: action = attach (to a reference already in the library), add (a new reference),
 # haspdf (its reference already has a PDF), dupe (the same file is already kept), choose (not sure), none.
 # OLD (0.9.38), kept unused until 0.9.39 is tested; then deleted.
+# UNUSED (replaced by Get-PdfFinding): delete after the test.
 function Get-PdfFindingOld([string]$path, [string]$libText, $hashesSeen) {
   $f = [pscustomobject]@{ path = $path; name = (Split-Path -Leaf $path); hash = ''; action = 'none'; id = ''; itemJson = ''; label = ''
     candidates = @(); clues = $null; cluesJson = '{}'; note = ''; folders = @(Get-PdfFolders $path); supp = $false; paperPdf = $true }
@@ -2236,7 +2751,7 @@ function ConvertFrom-ToCheckEntry($e, [string]$lib) {
   $cands = @(); foreach ($c in @($e.candidates)) { if ($c -and $c.itemJson) { $cands += [pscustomobject]@{ label = [string]$c.label; itemJson = [string]$c.itemJson; score = [double]$c.score } } }
   $f = [pscustomobject]@{ path = $path; name = [string]$e.name; hash = [string]$e.hash; action = [string]$e.action; id = [string]$e.id; itemJson = [string]$e.itemJson
     label = [string]$e.label; candidates = $cands; clues = $null; cluesJson = $(if ($e.cluesJson) { [string]$e.cluesJson } else { '{}' }); note = [string]$e.note
-    folders = @(@($e.folders) | Where-Object { $_ } | ForEach-Object { [string]$_ }); waiting = [string]$e.file
+    folders = @(@($e.folders) | Where-Object { $_ } | ForEach-Object { [string]$_ }); topics = @(@($e.topics) | Where-Object { $_ } | ForEach-Object { [string]$_ }); waiting = [string]$e.file
     supp = [bool]$e.supp; paperPdf = $(if ($null -ne $e.paperPdf) { [bool]$e.paperPdf } else { $true }) }
   try { $f.clues = ConvertFrom-Json $f.cluesJson } catch { }
   if (@('add', 'attach', 'choose') -notcontains $f.action) { $f.action = 'none' }
@@ -2277,7 +2792,7 @@ function Update-ToCheck([string]$lib, $later, $finished) {
     }
     if (-not $f.waiting) { $kept++ }
     $entries += [pscustomobject]@{ file = $file; name = $f.name; hash = $f.hash; action = $f.action; id = $f.id; itemJson = $f.itemJson; label = $f.label
-      note = $f.note; cluesJson = $f.cluesJson; folders = @($f.folders); saved = (Get-Date).ToString('yyyy-MM-dd HH:mm')
+      note = $f.note; cluesJson = $f.cluesJson; folders = @($f.folders); topics = @($f.topics); saved = (Get-Date).ToString('yyyy-MM-dd HH:mm')
       supp = [bool]$f.supp; paperPdf = $(if ($null -ne $f.paperPdf) { [bool]$f.paperPdf } else { $true })
       status = [string]$f.status; missing = [string]$f.missing
       candidates = @(@($f.candidates) | Where-Object { $_ } | ForEach-Object { [pscustomobject]@{ label = [string]$_.label; itemJson = [string]$_.itemJson; score = [double]$_.score } }) }
@@ -2298,23 +2813,806 @@ function Update-ToCheck([string]$lib, $later, $finished) {
 # A row opens to fix it: possible papers, a search box (DOI, PMID, link, title or words), a citation file
 # (dropped, chosen, or downloaded while the row is open), typing it in, or removing it from the list.
 # Returns @{ add = findings to add now; later = findings to keep in "To check"; done = waiting ones to take off the list }.
+# The list (0.9.63, approved): ONE control that draws only the lines on screen (group headings, rows, "show all"), like
+# Show / edit references: fast, any length, opens at once. Its rows look as before; clicks are worked out by position.
+# The open row's part (preview, steps, ways) is a real panel placed under its row.
 $Script:FixTarget = $null
+$Script:BtnImages = @{}
 
-# The row's open / close icon: chevron down (Fix, or Change on a found one), chevron up (Close)
-function Set-Toggle($rs, [string]$state) {
-  if (-not $rs.toggle) { return }
-  if ($IconFont) { $rs.toggle.Text = $(if ($state -eq 'Close') { [string][char]0xE70E } else { [string][char]0xE70D }) } else { $rs.toggle.Text = $state }
-  $Script:Tips.SetToolTip($rs.toggle, $state)
-}
-function Set-Chip($label, [string]$text, $bg, $fg) {
-  $label.Text = $text; $label.BackColor = $bg; $label.ForeColor = $fg; $label.Visible = [bool]$text
-}
 function Get-ScholarQuery($f) {
   if ($f.clues -and $f.clues.title) { return [string]$f.clues.title }
   return ([IO.Path]::GetFileNameWithoutExtension($f.name) -replace '[_\-]+', ' ')
 }
 
 function Show-PdfReview($findings, [string]$heading, [string]$subheading, $keepPdf = $null) {
+  if ($null -eq $keepPdf) { $keepPdf = [bool]$chkKeepPdf.Checked }
+  $d = New-Dialog 'RefSmith - review' 700 600
+  $d.FormBorderStyle = 'Sizable'; $d.MaximizeBox = $true; $d.MinimumSize = (Sz ([int]($Ui.reviewW * 0.8)) ([int]($Ui.reviewH * 0.6))); $d.ShowInTaskbar = $true; $d.MinimizeBox = $true
+  # in front when it opens, but not kept in front: an opened PDF must be able to sit beside or over it
+  $d.TopMost = $true; $d.Add_Shown({ $this.Activate(); $this.TopMost = $false })
+  $R = @{ rows = @(); groups = @{}; order = (New-Object System.Collections.ArrayList); result = $null; dialog = $d; syncing = $false
+    lib = (Get-CurrentLibrary); keep = [bool]$keepPdf; found = @($findings); lines = @(); W = 0; building = $true; hot = $null; press = $null; cur = $null; keys = $false }
+  $Script:Review = $R
+
+  # header, footer, and the list
+  $hd = New-Object System.Windows.Forms.Panel; $hd.Dock = 'Top'; $hd.Size = New-Object System.Drawing.Size($d.ClientSize.Width, [int]($Ui.bandH * $Scale)); $hd.BackColor = $Navy
+  $hd.Add_Paint($PaintNavyBand)
+  $hd.Add_Resize({ $this.Invalidate() })
+  $ht = New-Label $heading (Pt $Ui.margin ([int](($Ui.bandH - $Ui.textH - 2) / 2))) $null; $ht.AutoSize = $true; $ht.Font = $BandFont; $ht.ForeColor = [System.Drawing.Color]::White
+  $ht.BackColor = [System.Drawing.Color]::Transparent; $hd.Controls.Add($ht)
+  $hs = New-Label $subheading (Pt 0 ([int](($Ui.bandH - $Ui.textH) / 2) + $Ui.hair)) $null; $hs.AutoSize = $true; $hs.Font = $Small; $hs.ForeColor = $HeadText; $hs.BackColor = [System.Drawing.Color]::Transparent
+  $hd.Controls.Add($hs); $hs.Left = $ht.Left + $ht.PreferredWidth + [int]($Ui.inner * $Scale)
+  # the library it goes into: another can be chosen here (it becomes the library in use)
+  $libs = @(Get-RecentLibraries); $R.libs = $libs   # (the list as shown: choosing one reorders the recent list)
+  if ($libs.Count -gt 1) {
+    $hs.Text = 'Library:'
+    $lb = New-Object System.Windows.Forms.ComboBox; $lb.DropDownStyle = 'DropDownList'; $lb.Width = [int]($Ui.typeBoxW * $Scale); $lb.Font = $Small
+    foreach ($lp in $libs) { [void]$lb.Items.Add((Get-LibraryName $lp)) }
+    $lb.SelectedIndex = 0; $lb.Location = New-Object System.Drawing.Point(($hs.Left + $hs.PreferredWidth + [int]($Ui.small * $Scale)), [int]((($Ui.bandH - $Ui.fieldH) / 2) * $Scale))
+    $lb.Add_SelectionChangeCommitted({
+      $R = $Script:Review; $to = @($R.libs)[$this.SelectedIndex]
+      if ($to -and $to -ne $R.lib) { $R.lib = $to; Set-RecentLibrary $to; Add-Log ('Library: "' + (Get-LibraryName $to) + '"'); Fill-LibraryBox }
+    })
+    $hd.Controls.Add($lb)
+  }
+  $hl = New-Object System.Windows.Forms.Panel; $hl.Dock = 'Top'; $hl.Height = [int]($Ui.goldLine * $Scale); $hl.BackColor = $Gold
+  $ft = New-Object System.Windows.Forms.Panel; $ft.Dock = 'Bottom'; $ft.BackColor = $FooterBg
+  # full width before its buttons are placed: buttons kept to the right edge are measured from the width it has now
+  $ft.Size = New-Object System.Drawing.Size($d.ClientSize.Width, [int]($Ui.footH * $Scale))
+  $ft.Add_Paint($PaintTopLine)
+  $note = New-Label 'Anything not added waits in "Needs your attention". Closing this window loses nothing.' (Pt $Ui.margin $Ui.inner) (Sz $Ui.noteW ($Ui.footH - 2 * $Ui.inner))
+  $note.Font = $Small; $note.ForeColor = $Muted; $note.AutoEllipsis = $false; $note.Anchor = 'Top, Left, Right'
+  $btnLater = New-FootBtn 'Close'
+  $Script:Tips.SetToolTip($btnLater, 'Close this window. Anything not added waits in "Needs your attention".')
+  $btnAdd = New-Btn 'Add selected' (Pt 0 0) ([Math]::Max($Ui.dlgBtnW, (Get-BtnW 'Add 99 selected'))) 'primary'   # wide enough for its count
+  $ft.Controls.Add($note); Set-FootButtons $ft @($btnLater, $btnAdd)
+  # the list: one control, drawn by RefSmith (only what is on screen), scrolled by Windows. It is a BufferedPanel: Windows
+  # draws it and everything in it (the open row's part too) out of sight and shows each scroll step in one go, instead of
+  # copying what is on screen and drawing the new strip after (which smeared at the edge, and the open part in the middle)
+  $list = New-Object RefSmith.ReviewList; Set-ReviewListTheme $list
+  $list.Dock = 'Fill'; $list.BackColor = $Page
+  $d.Controls.Add($list); $d.Controls.Add($hl); $d.Controls.Add($hd); $d.Controls.Add($ft)
+  $R.list = $list; $R.btnAdd = $btnAdd
+
+  # one group: a tinted heading with an "All" box, then its rows
+  $R.groupDefs = @(
+    @{ key = 'ready'; title = 'Ready'; text = 'Found with confidence'; bg = $OkBg; fg = $OkText; tint = $SoftBg; all = $true }
+    @{ key = 'need'; title = 'Needs your attention'; text = 'Click a row below to fix it'; bg = $OpenGold; fg = $WarnDark; tint = $WarnBg; all = $true }
+    @{ key = 'skip'; title = 'Skipped'; text = 'Nothing to do'; bg = $Slate; fg = $Navy; tint = $SoftBg; all = $false }
+    @{ key = 'added'; title = 'Added'; text = 'Filed in Papers, in their folders'; bg = $Slate; fg = $Navy; tint = $SoftBg; all = $false }
+  )
+  foreach ($gd in $R.groupDefs) {
+    $mine = @($findings | Where-Object { (Get-ReviewGroup $_) -eq $gd.key })
+    if (-not $mine.Count) { continue }
+    if ($gd.key -eq 'ready') { $mine = Get-WithSupplements $mine }
+    $g = New-GroupHeader $gd -1
+    foreach ($f in $mine) { [void](New-ReviewRow $f $gd.key $g) }
+  }
+  $R.building = $false
+  foreach ($g in @($R.groups.Values)) { Set-GroupHeading $g '' }
+
+  $list.Add_PartClick({
+    $R = $Script:Review; $ln = @($R.lines)[$this.ClickIndex]; if (-not $ln) { return }
+    $h = @{ part = [string]$this.ClickPart; rs = $(if ($ln.kind -eq 'row') { $ln.rs } else { $null }); g = $(if ($ln.kind -ne 'row') { $ln.g } else { $null }) }
+    $R.keys = $false
+    Invoke-ReviewHit $h
+  })
+  $list.Add_PartHover({
+    $R = $Script:Review; $h = $null
+    if ($this.HotIndex -ge 0 -and $this.HotPart) { $ln = @($R.lines)[$this.HotIndex]; if ($ln) { $h = @{ part = [string]$this.HotPart; rs = $(if ($ln.kind -eq 'row') { $ln.rs } else { $null }); g = $(if ($ln.kind -ne 'row') { $ln.g } else { $null }) } } }
+    Set-ReviewHover $this $h
+  })
+  $list.Add_Resize({ Update-ReviewLayout })
+  # the list keys: up / down move between rows, Space selects, Enter opens (when the list has the focus)
+  $d.KeyPreview = $true
+  $d.Add_KeyDown({ param($s, $e)
+    $R = $Script:Review; if (-not $R -or $s.ActiveControl -ne $R.list) { return }
+    $vis = @($R.lines | Where-Object { $_.kind -eq 'row' } | ForEach-Object { $_.rs })
+    if (-not $vis.Count) { return }
+    $i = [Array]::IndexOf($vis, $R.cur)
+    switch ($e.KeyCode) {
+      'Down'  { $R.cur = $vis[[Math]::Min($vis.Count - 1, $i + 1)]; $e.Handled = $true }
+      'Up'    { $R.cur = $vis[[Math]::Max(0, $(if ($i -lt 0) { 0 } else { $i - 1 }))]; $e.Handled = $true }
+      'Space' { if ($R.cur -and $R.cur.canCheck -and @('skip', 'added') -notcontains $R.cur.group) { $R.cur.checked = -not $R.cur.checked; Update-ReviewCounts }; $e.Handled = $true }
+      'Return' { if ($R.cur) { Switch-Fix $R.cur }; $e.Handled = $true }
+      default { return }
+    }
+    $e.SuppressKeyPress = $true; $R.keys = $true
+    if ($R.cur) { Show-ReviewRow $R.cur }
+    Update-ReviewView
+  })
+
+  # Add selected: added here and now; the window stays open (added rows move to "Added", problems stay with their reason)
+  $btnAdd.Add_Click({
+    $R = $Script:Review
+    if ($R.checking) { $R.stopCheck = $true; return }   # finish checking again first
+    if ($Script:FixTarget) { Close-Fix $Script:FixTarget }
+    $todo = @()
+    foreach ($rs in $R.rows) {
+      if (@('skip', 'added') -contains $rs.group -or $rs.f.action -eq 'remove') { continue }
+      if ($rs.checked -and @('add', 'attach') -contains $rs.f.action) { $todo += $rs.f; $rs.failed = $null }
+    }
+    if (-not $todo.Count) { return }
+    $old = $R.dialog.Cursor; $R.dialog.Cursor = 'WaitCursor'
+    try {
+      $res = Add-Findings $todo $R.found $R.lib $R.keep $R.dialog
+      $doneNow = @(@($res.added) | Where-Object { $_.waiting })
+      if ($doneNow.Count) { Update-ToCheck $R.lib @() $doneNow }
+      foreach ($rs in @($R.rows)) {
+        if (@($res.added) -contains $rs.f) { Move-RowToGroup $rs 'added' }
+        elseif ($res.failed.ContainsKey($rs.f)) { $rs.failed = [string]$res.failed[$rs.f]; Set-RowText $rs }
+      }
+      foreach ($g in @($R.groups.Values)) { Set-GroupView $g }
+    } finally { $R.dialog.Cursor = $old }
+    Fill-LibraryBox
+    Update-ReviewCounts
+  })
+  $btnLater.Add_Click({ $Script:Review.dialog.Close() })
+  $d.Add_Activated({ try { [void](Use-DownloadForRow) } catch { } })
+  $d.Add_FormClosing({
+    param($s, $e)
+    $R = $Script:Review
+    if ($R.checking) { $R.stopCheck = $true; $e.Cancel = $true; return }   # stop checking again first, then close
+    $Script:FixTarget = $null
+    if ($R.result) { return }
+    $later = @(); $done = @()
+    foreach ($rs in $R.rows) {
+      if ($rs.f.action -eq 'remove') { if ($rs.f.waiting) { $done += $rs.f }; continue }
+      if (@('skip', 'added') -notcontains $rs.group) { $later += $rs.f }
+    }
+    $R.result = @{ add = @(); later = $later; done = $done }
+  })
+  Update-ReviewLayout
+  Update-ReviewCounts
+  Show-Main   # a window of the main window is hidden while it is minimized: RefSmith comes back first, so the review is seen
+  [void]$d.ShowDialog($Form)
+  $res = $R.result; $d.Dispose(); $Script:Review = $null; $Script:FixTarget = $null
+  return $res
+}
+
+# A group's heading: All, its name and count, what it is, (Needs you: Check again), Collapse. Drawn by the list.
+# $at: where in the list (0 = first, -1 = at the end).
+function New-GroupHeader($gd, [int]$at) {
+  $R = $Script:Review
+  $g = @{ key = $gd.key; rows = @(); gd = $gd; collapsed = $false; showAll = $false; headText = $gd.text
+    allState = 'Unchecked'; allEnabled = $false; againVisible = $false; againText = 'Check again'; hasAgain = ($gd.key -eq 'need') }
+  $R.groups[$gd.key] = $g
+  if ($at -eq 0) { $R.order.Insert(0, $gd.key) } else { [void]$R.order.Add($gd.key) }
+  return $g
+}
+
+# The heading's words, and whether Check again still has anything to do.
+function Set-GroupHeading($g, [string]$text) {
+  if ($text) { $g.headText = $text }
+  if ($g.hasAgain) { $g.againVisible = @($g.rows | Where-Object { @('add', 'attach', 'remove') -notcontains $_.f.action }).Count -gt 0 }
+  if ($Script:Review -and $Script:Review.list) { Update-ReviewView }
+}
+
+# Check again (Needs you): reads those PDFs again; ones now found move to Ready, selected, marked "found now".
+function Invoke-CheckAgain($g) {
+  $R = $Script:Review
+  $todo = @($g.rows | Where-Object { @('add', 'attach', 'remove') -notcontains $_.f.action -and $_.f.path })   # only PDFs can be read again
+  if (-not $todo.Count) { return }
+  if ($Script:FixTarget) { Close-Fix $Script:FixTarget }
+  $R.checking = $true; $R.stopCheck = $false; $g.againText = 'Stop'; Update-ReviewView
+  $old = $R.dialog.Cursor; $R.dialog.Cursor = 'AppStarting'
+  $found = 0; $done = 0
+  try {
+    $lib = Get-CurrentLibrary; $libText = Read-TextFile $lib; $hashes = @{}
+    foreach ($rs in $todo) {
+      if ($R.stopCheck) { break }
+      $done++
+      $g.headText = 'Checking again ' + $done + ' of ' + $todo.Count + ' ...  ' + $found + ' found so far'; Update-ReviewView
+      [System.Windows.Forms.Application]::DoEvents()
+      try {
+        $nf = Get-PdfFinding $rs.f.path $libText $hashes
+        Set-Verdict $nf
+        if (@('add', 'attach') -notcontains $nf.action) { continue }
+        if (Get-Missing $nf) { continue }   # found, but must fields are empty: it still needs you
+        $nf.name = $rs.f.name; $nf.folders = @($rs.f.folders); $nf.topics = @($rs.f.topics)
+        if ($rs.f.waiting) { $nf | Add-Member -NotePropertyName waiting -NotePropertyValue $rs.f.waiting -Force }
+        $rs.f = $nf
+        Move-RowToReady $rs
+        $found++
+      } catch { Add-Log ('Could not check ' + $rs.f.name + ' again: ' + $_.Exception.Message) }
+    }
+  } finally {
+    $R.checking = $false; $R.dialog.Cursor = $old; $g.againText = 'Check again'
+  }
+  $left = @($g.rows | Where-Object { @('add', 'attach', 'remove') -notcontains $_.f.action }).Count
+  $msg = $(if ($R.stopCheck) { 'Stopped after ' + $done + ' of ' + $todo.Count + ': ' + $found + ' found.' } else { 'Checked again: ' + $found + ' of ' + $todo.Count + ' found.' }) +
+    $(if ($left) { ' The rest still need you.' } else { '' })
+  Set-GroupHeading $g $msg
+  Set-GroupView $g
+  if ($R.groups['ready']) { Set-GroupHeading $R.groups['ready'] ''; Set-GroupView $R.groups['ready'] }
+  Update-ReviewCounts
+  Add-Log ('Checked again: ' + $found + ' of ' + $todo.Count + ' PDFs that needed you are now found')
+}
+
+# Moves an added row into "Added" (made, collapsed, at the end when first needed).
+function Move-RowToGroup($rs, [string]$key) {
+  if ($key -ne 'added') { Move-RowToReady $rs; return }
+  $R = $Script:Review
+  $g = $R.groups['added']
+  if (-not $g) { $gd = @($R.groupDefs | Where-Object { $_.key -eq 'added' })[0]; $g = New-GroupHeader $gd -1; $g.collapsed = $true }
+  if ($Script:FixTarget -eq $rs) { Close-Fix $rs }
+  $rs.g.rows = @($rs.g.rows | Where-Object { $_ -ne $rs })
+  $g.rows = @($g.rows) + @($rs)
+  $rs.g = $g; $rs.group = 'added'; $rs.checked = $false
+  Set-RowText $rs
+}
+
+# Moves a row (now found) from Needs you to the top of Ready, selected and marked "found now".
+function Move-RowToReady($rs) {
+  $R = $Script:Review
+  $ready = $R.groups['ready']
+  if (-not $ready) { $gd = @($R.groupDefs | Where-Object { $_.key -eq 'ready' })[0]; $ready = New-GroupHeader $gd 0 }
+  $rs.g.rows = @($rs.g.rows | Where-Object { $_ -ne $rs })
+  $ready.rows = @($rs) + @($ready.rows)
+  $rs.g = $ready; $rs.group = 'ready'; $rs.foundNow = $true
+  $rs.toggleState = 'Change'
+  Set-RowText $rs
+  $rs.checked = $true
+}
+
+# Ready: each supplement right under its paper (same DOI); supplements whose paper is not here at the end.
+function Get-WithSupplements($list) {
+  $doiOf = { param($x) try { ([string](ConvertFrom-Json ([string]$x.itemJson)).DOI).ToLower() } catch { '' } }
+  $papers = @($list | Where-Object { -not $_.supp }); $supps = @($list | Where-Object { $_.supp })
+  if (-not $supps.Count) { return ,@($list) }
+  $out = @(); $used = @{}
+  foreach ($p in $papers) {
+    $out += $p; $d = & $doiOf $p
+    if (-not $d) { continue }
+    foreach ($s in $supps) {
+      if ($used.ContainsKey($s) -or (& $doiOf $s) -ne $d) { continue }
+      $s | Add-Member -NotePropertyName under -NotePropertyValue $true -Force
+      $s.paperPdf = $true; $used[$s] = $true; $out += $s
+    }
+  }
+  foreach ($s in $supps) { if (-not $used.ContainsKey($s)) { $out += $s } }
+  return ,$out
+}
+
+# Which rows of a group show (none when collapsed; else the first 6 unless "show all"): the list is laid out again.
+function Set-GroupView($g) {
+  if ($g -and -not $Script:Review.checking) { Set-GroupHeading $g '' }
+  Update-ReviewLayout
+}
+
+# ---- the gate's verdict, set once per item and kept with it (windows only read it)
+# status: 'ok' (goes in), 'attention' (waits for you), 'skip' (nothing to do); missing: the must fields it lacks.
+function Set-Verdict($f) {
+  $m = ''
+  if ($f.action -eq 'add' -and $f.itemJson) { $m = [string](Invoke-Reader 'rsMissing' @([string]$f.itemJson)) }
+  $st = switch ($f.action) { 'add' { if ($m) { 'attention' } else { 'ok' } } 'attach' { 'ok' } 'choose' { 'attention' } 'none' { 'attention' } default { 'skip' } }
+  $f | Add-Member -NotePropertyName status -NotePropertyValue $st -Force
+  $f | Add-Member -NotePropertyName missing -NotePropertyValue $m -Force
+}
+# One item through the gate again (after it was changed): PubMed fills its empty fields, then its verdict.
+function Invoke-Gate($f) {
+  if ($f.action -eq 'add' -and $f.itemJson) {
+    $p = Complete-FromPubMed ([string]$f.itemJson)
+    if ($p) { if ($p.itemJson) { $f.itemJson = [string]$p.itemJson; $f.label = [string]$p.label }; Add-Log ([string]$f.label + ': ' + [string]$p.note) }
+  }
+  Set-Verdict $f
+}
+function Get-Missing($f) { if ($f.PSObject.Properties['missing']) { return [string]$f.missing } else { return '' } }
+function Get-ReviewGroup($f) {
+  if (-not $f.PSObject.Properties['status']) { Set-Verdict $f }
+  switch ($f.status) { 'ok' { 'ready' } 'attention' { 'need' } default { 'skip' } }
+}
+# a row's own height: two lines, or three with "Missing: ..."
+function Get-RowBase($rs) { if ($rs.missText) { return [int]($Ui.rowMissH * $Scale) } else { return [int]($Ui.rowH * $Scale) } }
+
+# One row (no controls: the list draws it from what is kept here).
+function New-ReviewRow($f, [string]$group, $g) {
+  $R = $Script:Review
+  $R.nextId = [int]$R.nextId + 1
+  $rs = @{ id = $R.nextId; f = $f; group = $group; g = $g; fix = $null; checked = ($group -eq 'ready'); canCheck = $false
+    toggleState = $(if ($group -eq 'need') { 'Fix' } else { 'Change' }); foundNow = $false; failed = $null }
+  Set-RowText $rs
+  $R.rows += $rs; $g.rows += $rs
+  return $rs
+}
+
+# What a row says: the paper (or why it needs you), the file, what will happen, and what it lacks.
+function Set-RowText($rs) {
+  $f = $rs.f
+  $fixed = @('add', 'attach') -contains $f.action
+  if ($fixed -and $f.supp) { $t = $(if ($f.under) { [string][char]0x21B3 + ' ' } else { '' }) + 'Supplement of ' + $f.label; $c = $Ink }
+  elseif ($fixed) { $t = [string]$f.label; $c = $Ink }
+  elseif ($rs.group -eq 'need') {
+    $why = switch ($f.action) { 'choose' { if (@($f.candidates).Count -gt 1) { (Get-Plural @($f.candidates).Count 'possible paper') } else { 'One possible paper: please check it' } } default { [string]$f.note } }
+    if (-not $why) { $why = 'Nothing found inside' }
+    $t = $why.Substring(0, 1).ToUpper() + $why.Substring(1); $c = $WarnText
+  } else { $t = $(if ($f.label) { [string]$f.label } else { [string]$f.name }); $c = $Muted }
+  if ($rs.group -eq 'added') { $c = $Muted }
+  if ($rs.failed) { $t = 'Could not be finished: ' + $rs.failed; $c = $Red }
+  $rs.titleText = $t; $rs.titleColor = $c
+  $fileText = [string]$f.name
+  if ($f.folders -and @($f.folders).Count) { $fileText += '   (' + (@($f.folders) -join ' > ') + ')' }
+  if ($rs.group -eq 'skip') { $fileText += '  -  ' + $f.note }
+  $rs.fileText = $fileText; $rs.fileW = $null
+  $m = $(if ($rs.group -ne 'added') { Get-Missing $f } else { '' })
+  $rs.missText = $(if ($m) { 'Missing: ' + $m } else { '' })
+  if ($rs.group -eq 'added') { $rs.chip = @('added', $OkBg, $OkText) }
+  elseif ($rs.foundNow -and -not $f.supp) { $rs.chip = @('found now', $OkBg, $OkText) }
+  elseif ($fixed -and $f.supp) { $rs.chip = @($(if ($f.paperPdf) { 'supplement' } else { 'supplement  -  no paper PDF' }), $SuppBg, $SuppFg) }
+  else { switch ($f.action) { 'add' { $rs.chip = @('new', $OkBg, $OkText) } 'attach' { $rs.chip = @('attach to existing', $Slate, $Navy) } default { $rs.chip = $null } } }
+  $rs.canCheck = $fixed
+  $rs.showScholar = ($rs.group -eq 'need')
+  $rs.clickable = (@('skip', 'added') -notcontains $rs.group)
+  if ($Script:Review -and -not $Script:Review.building) { Update-ReviewLayout }
+}
+
+function Set-GroupSelected($g, [bool]$on) {
+  foreach ($rs in $g.rows) { if ($rs.canCheck -and $rs.f.action -ne 'remove') { $rs.checked = $on } }
+  Update-ReviewCounts
+}
+
+function Update-ReviewCounts {
+  $R = $Script:Review; if (-not $R) { return }
+  $n = 0
+  foreach ($rs in $R.rows) { if ($rs.checked -and $rs.f.action -ne 'remove' -and @('skip', 'added') -notcontains $rs.group -and @('add', 'attach') -contains $rs.f.action) { $n++ } }
+  $R.btnAdd.Text = $(if ($n) { 'Add ' + $n + ' selected' } else { 'Add selected' }); $R.btnAdd.Enabled = $n -gt 0
+  foreach ($g in $R.groups.Values) {
+    if (-not $g.gd.all) { continue }
+    $can = @($g.rows | Where-Object { $_.canCheck -and $_.f.action -ne 'remove' })
+    $on = @($can | Where-Object { $_.checked }).Count
+    $g.allEnabled = $can.Count -gt 0
+    $g.allState = $(if (-not $can.Count -or $on -eq 0) { 'Unchecked' } elseif ($on -eq $can.Count) { 'Checked' } else { 'Mixed' })
+  }
+  if ($R.list) { Update-ReviewView }
+}
+
+# ---- the list: lines (headings, rows, "show all"), where each is, and how each is drawn and clicked
+function Update-ReviewLayout {
+  $R = $Script:Review; if (-not $R -or -not $R.list -or $R.building) { return }
+  $l = $R.list; $u = { param([double]$n) [int]($n * $Scale) }
+  $W = $l.ClientSize.Width - 2 * (& $u $Ui.margin); $gap = & $u $Ui.openGap
+  $y = & $u $Ui.small
+  $lines = New-Object System.Collections.ArrayList
+  foreach ($k in @($R.order)) {
+    $g = $R.groups[$k]; if (-not $g) { continue }
+    $y += & $u $Ui.gap
+    [void]$lines.Add(@{ kind = 'head'; g = $g; y = $y; h = (& $u $Ui.groupH) }); $y += & $u $Ui.groupH
+    $vis = @($g.rows | Where-Object { $_.f.action -ne 'remove' }); $i = 0; $left = 0
+    foreach ($rs in $g.rows) { $rs.shown = $false }
+    foreach ($rs in $vis) {
+      $i++
+      if ($g.collapsed -or (-not $g.showAll -and $i -gt 6)) {
+        if (-not $g.collapsed) { $left++ }
+        if ($Script:FixTarget -eq $rs) { $rs.fix.Visible = $false; $rs.toggleState = $(if ($rs.group -eq 'need' -and @('add', 'attach') -notcontains $rs.f.action) { 'Fix' } else { 'Change' }); $Script:FixTarget = $null }
+        continue
+      }
+      $rs.shown = $true; $base = Get-RowBase $rs
+      $h = $(if (Test-RowOpen $rs) { 2 * $gap + $base + $rs.fix.Height + (& $u $Ui.inner) } else { $base })
+      [void]$lines.Add(@{ kind = 'row'; rs = $rs; g = $g; y = $y; h = $h }); $rs.lineY = $y; $y += $h
+    }
+    $g.left = $left; $g.count = $vis.Count
+    if (-not $g.collapsed -and $vis.Count -gt 6) { [void]$lines.Add(@{ kind = 'more'; g = $g; y = $y; h = (& $u $Ui.smallBtnH) }); $y += & $u $Ui.smallBtnH }
+  }
+  $y += & $u $Ui.pad
+  $R.lines = $lines.ToArray(); $R.W = $W
+  if ($l.AutoScrollMinSize.Height -ne $y) { $l.AutoScrollMinSize = New-Object System.Drawing.Size(0, $y) }
+  # the open row's part, under its row (in the list's own place, moved by Windows when it scrolls)
+  $t = $Script:FixTarget
+  if ($t -and (Test-RowOpen $t) -and $t.shown) {
+    # (the open row has $gap above and below it; its sides line up with the other rows)
+    $x0 = (& $u $Ui.margin); $y0 = $t.lineY + $gap
+    $t.fix.SetBounds(($x0 + (& $u $Ui.rowIndent)), ($y0 + (Get-RowBase $t) + $l.AutoScrollPosition.Y), ($W - (& $u ($Ui.rowIndent + $Ui.margin))), $t.fix.Height)
+  }
+  Update-ReviewView
+}
+
+# The list shows what is kept: it is handed its lines again
+function Update-ReviewView {
+  $R = $Script:Review; if (-not $R -or -not $R.list) { return }
+  Sync-ReviewLines
+}
+
+# The C# list's sizes, fonts and colours: all from the theme
+function Set-ReviewListTheme($list) {
+  $u = { param([double]$n) [int]($n * $Scale) }
+  $list.Gutter = & $u $Ui.margin; $list.Pad = & $u $Ui.pad; $list.Small = & $u $Ui.small; $list.Inner = & $u $Ui.inner; $list.Hair = & $u $Ui.hair
+  $list.TextH = & $u $Ui.textH; $list.CheckW = & $u $Ui.check; $list.RowIndent = & $u $Ui.rowIndent; $list.LabelW = & $u $Ui.formLabelW
+  $list.MiniH = & $u $Ui.miniBtnH; $list.MiniPadX = & $u $Ui.miniPadX; $list.GroupH = & $u $Ui.groupH; $list.ArrowW = & $u $Ui.arrowW; $list.ArrowH = & $u $Ui.arrowH
+  $list.FieldH = & $u $Ui.fieldH; $list.BtnPadX = & $u $Ui.btnPadX; $list.SmallBtnH = & $u $Ui.smallBtnH; $list.OpenGap = & $u $Ui.openGap
+  $list.FileShare = [double]$Ui.fileShare; $list.Zoom = [single]$Scale; $list.Px = $Px
+  $list.FSmall = $Small; $list.FSmallBold = $SmallBold; $list.FSemiBold = $SemiBold; $list.FCount = $CountFont; $list.FChip = $ChipFont
+  $list.FLink = $LinkFont; if ($IconFont) { $list.FIcon = $IconFont }
+  $list.CLine = $Line; $list.CMuted = $Muted; $list.CNavy = $Navy; $list.CNavy2 = $Navy2; $list.CWarn = $WarnText; $list.CInk = $Ink
+  $list.CShadow = $BtnShadow; $list.HandCursor = $HandCursor
+  # (its small buttons are drawn by RefSmith.Btn, as every button is)
+}
+
+# The C# list is handed what each line on screen shows (in the same order as $R.lines)
+function Sync-ReviewLines {
+  $R = $Script:Review; $u = { param([double]$n) [int]($n * $Scale) }
+  $src = @($R.lines); $arr = New-Object 'RefSmith.RvLine[]' ($src.Count)
+  for ($i = 0; $i -lt $src.Count; $i++) {
+    $ln = $src[$i]; $o = New-Object RefSmith.RvLine
+    $o.Kind = [string]$ln.kind; $o.Y = [int]$ln.y; $o.H = [int]$ln.h
+    switch ($ln.kind) {
+      'head' {
+        $g = $ln.g; $gd = $g.gd; $o.Group = [string]$g.key; $o.Tint = $gd.tint
+        $o.AllMode = $(if (-not $gd.all) { -1 } elseif ($g.allState -eq 'Checked') { 1 } elseif ($g.allState -eq 'Mixed') { 2 } else { 0 }); $o.AllEnabled = [bool]$g.allEnabled
+        $o.Pill = $gd.title + '  ' + [string]$g.count; $o.PillBg = $gd.bg; $o.PillFg = $gd.fg
+        $o.Text = [string]$g.headText; $o.HeadBold = ($gd.key -eq 'need'); $o.Arrow = ($gd.key -eq 'need')
+        $o.Fold = $(if ($g.collapsed) { 'Expand' } else { 'Collapse' })
+        if ($g.againVisible) { $o.Again = [string]$g.againText }
+      }
+      'more' { $g = $ln.g; $o.More = $(if ($g.showAll) { 'Show fewer' } else { 'and ' + $g.left + ' more: show all' }) }
+      'row' {
+        $rs = $ln.rs; $o.Id = [int]$rs.id; $o.Open = (Test-RowOpen $rs)
+        $o.Check = $(if (@('skip', 'added') -contains $rs.group) { -1 } elseif ($rs.checked) { 1 } else { 0 })
+        $o.CanCheck = [bool]$rs.canCheck; $o.Clickable = [bool]$rs.clickable
+        $o.Title = [string]$rs.titleText; $o.TitleColor = $rs.titleColor; $o.File = [string]$rs.fileText
+        if ($rs.chip) { $o.Chip = [string]$rs.chip[0]; $o.ChipBg = $rs.chip[1]; $o.ChipFg = $rs.chip[2] }
+        $o.HasPdf = [bool]$rs.f.path; $o.HasScholar = [bool]$rs.showScholar
+        if ($rs.clickable) { $o.Toggle = $(if ($IconFont) { [string][char]$(if ($rs.toggleState -eq 'Close') { 0xE70E } else { 0xE70D }) } else { [string]$rs.toggleState }) }
+        if ($rs.missText) { $o.Miss = [string]$rs.missText }
+        $o.Focus = [bool]($R.keys -and $R.cur -and $R.cur.id -eq $rs.id)
+      }
+    }
+    $arr[$i] = $o
+  }
+  $R.list.Lines = $arr; $R.list.Invalidate()
+}
+
+# Open: its part is shown, or about to be (placed first, shown after, so its words are not drawn in the wrong place)
+function Test-RowOpen($rs) { return [bool]($rs.fix -and ($rs.fix.Visible -or $rs.opening)) }
+# Scrolls so the whole row (open or not) is in view, if it can be.
+function Show-ReviewRow($rs) {
+  $R = $Script:Review; $l = $R.list
+  $ln = @($R.lines | Where-Object { $_.rs -eq $rs })[0]; if (-not $ln) { return }
+  $top = -$l.AutoScrollPosition.Y; $ch = $l.ClientSize.Height
+  if ($ln.y -lt $top) { $l.AutoScrollPosition = New-Object System.Drawing.Point(0, $ln.y) }
+  elseif ($ln.y + $ln.h -gt $top + $ch) { $l.AutoScrollPosition = New-Object System.Drawing.Point(0, [Math]::Max(0, [Math]::Min($ln.y, $ln.y + $ln.h - $ch))) }
+  Update-ReviewLayout
+  $l.Invalidate($true); $l.Update()       # drawn again once after the scroll, its open part too (no copied smear)
+}
+
+# UNUSED since 0.9.72 (the C# list and RefSmith.Btn draw it; no fallback): delete after the test
+# A small button's picture, made once per words, size and state with the theme's own drawing (then only copied)
+function Get-BtnImage([string]$text, [string]$kind, [int]$w, [int]$h, [bool]$hover, [bool]$down, [bool]$mini, $back) {
+  # (the picture is the button's shape only: its words are drawn straight on the screen, so they stay crisp)
+  $key = $kind + '|' + $w + '|' + $h + '|' + $hover + '|' + $down + '|' + $mini + '|' + $back.ToArgb()
+  $img = $Script:BtnImages[$key]; if ($img) { return $img }
+  # no see-through: Windows' text drawing needs a solid picture; at the screen's resolution, so the words are centred as on screen
+  $img = New-Object System.Drawing.Bitmap($w, $h, [System.Drawing.Imaging.PixelFormat]::Format32bppRgb)
+  $img.SetResolution([single](96 * $Scale), [single](96 * $Scale))
+  $gr = [System.Drawing.Graphics]::FromImage($img)
+  $fake = [pscustomobject]@{ Tag = @{ kind = $kind; hover = $hover; down = $down; mini = $mini }; Parent = [pscustomobject]@{ BackColor = $back }
+    Enabled = $true; Width = $w; Height = $h; Text = ''; Focused = $false }
+  try { & $PaintBtn $fake ([pscustomobject]@{ Graphics = $gr }) }
+  catch { Add-Log ('A button could not be drawn: ' + $_.Exception.Message) }   # said, not hidden
+  finally { $gr.Dispose() }
+  $Script:BtnImages[$key] = $img
+  return $img
+}
+
+# UNUSED since 0.9.72 (the C# list and RefSmith.Btn draw it; no fallback): delete after the test
+# A small button's words, on the screen over its picture: centred in the button above its shadow; a small one's capitals
+# in the middle (as the theme draws them)
+function Draw-BtnWords($g, $r, [string]$text, [bool]$mini) {
+  $sh = [Math]::Max(1, [int]($Ui.shadow * $Scale)); $h = $r.Height - $sh
+  $font = $BtnFont; $ty = 0
+  if ($mini) {
+    $font = $MiniBtnFont; $ff = $font.FontFamily; $fs = $font.Style
+    $lineH = $font.GetHeight($g); $em = $font.SizeInPoints * $g.DpiY / 72
+    $ty = [int][Math]::Round($lineH / 2 - ($lineH * $ff.GetCellAscent($fs) / $ff.GetLineSpacing($fs)) + 0.7 * $em / 2)
+  }
+  [System.Windows.Forms.TextRenderer]::DrawText($g, $text, $font, (New-Object System.Drawing.Rectangle($r.X, ($r.Y + $ty), $r.Width, $h)), $BtnColors['normal'].fg, [System.Windows.Forms.TextFormatFlags]'HorizontalCenter, VerticalCenter, EndEllipsis, SingleLine, NoPrefix')
+}
+
+# UNUSED since 0.9.72 (the C# list and RefSmith.Btn draw it; no fallback): delete after the test
+# Where each part of a line is (in the list's own place: y from the top of the whole list)
+function Get-LineParts($ln) {
+  $R = $Script:Review; $u = { param([double]$n) [int]($n * $Scale) }
+  $p = @{}
+  $x0 = & $u $Ui.margin; $w = $R.W; $y0 = $ln.y; $h = $ln.h
+  switch ($ln.kind) {
+    'head' {
+      $g = $ln.g; $gd = $g.gd
+      $p.box = New-Object System.Drawing.Rectangle($x0, $y0, $w, $h)
+      $gy = $y0 + (& $u (($Ui.groupH - $Ui.textH) / 2)); $th = & $u $Ui.textH
+      $x = $x0 + (& $u $Ui.pad)
+      if ($gd.all) {
+        $aw = (& $u $Ui.check) + (& $u $Ui.small) + [System.Windows.Forms.TextRenderer]::MeasureText('All', $Small).Width
+        $p.all = New-Object System.Drawing.Rectangle($x, $gy, $aw, $th); $x += $aw + (& $u $Ui.pad)
+      }
+      $pt = $gd.title + '  ' + [string]$g.count
+      $pw = [System.Windows.Forms.TextRenderer]::MeasureText($pt, $CountFont).Width + 2 * (& $u $Ui.small)
+      $p.pill = New-Object System.Drawing.Rectangle($x, $gy, $pw, $th); $p.pillText = $pt; $x += $pw + (& $u $Ui.inner)
+      $hf = $(if ($gd.key -eq 'need') { $SmallBold } else { $Small })
+      $tw = [System.Windows.Forms.TextRenderer]::MeasureText([string]$g.headText, $hf).Width
+      $p.text = New-Object System.Drawing.Rectangle($x, $gy, $tw, $th); $p.textFont = $hf
+      if ($gd.key -eq 'need') { $p.arrow = New-Object System.Drawing.Rectangle(($x + $tw + (& $u $Ui.small)), ($y0 + (& $u (($Ui.groupH - $Ui.arrowH) / 2))), (& $u $Ui.arrowW), (& $u $Ui.arrowH)) }
+      $ft = $(if ($g.collapsed) { 'Expand' } else { 'Collapse' }); $fw = [System.Windows.Forms.TextRenderer]::MeasureText($ft, $LinkFont).Width
+      $p.fold = New-Object System.Drawing.Rectangle(($x0 + $w - (& $u $Ui.margin) - $fw), $gy, $fw, $th); $p.foldText = $ft
+      if ($g.againVisible) {
+        $agw = [System.Windows.Forms.TextRenderer]::MeasureText([string]$g.againText, $BtnFont).Width + 2 * (& $u $Ui.btnPadX)
+        $p.again = New-Object System.Drawing.Rectangle(($p.fold.X - (& $u $Ui.pad) - $agw), ($y0 + (& $u (($Ui.groupH - $Ui.fieldH) / 2))), $agw, (& $u $Ui.fieldH))
+      }
+    }
+    'more' {
+      $g = $ln.g
+      $p.box = New-Object System.Drawing.Rectangle($x0, $y0, $w, $h)
+      $mt = $(if ($g.showAll) { 'Show fewer' } else { 'and ' + $g.left + ' more: show all' })
+      $mw = [System.Windows.Forms.TextRenderer]::MeasureText($mt, $LinkFont).Width
+      $p.more = New-Object System.Drawing.Rectangle(($x0 + (& $u $Ui.rowIndent)), ($y0 + (& $u (($Ui.smallBtnH - $Ui.textH) / 2))), $mw, (& $u $Ui.textH)); $p.moreText = $mt
+    }
+    'row' {
+      $rs = $ln.rs; $open = Test-RowOpen $rs
+      if ($open) { $gp = & $u $Ui.openGap; $x0 += $gp; $w -= 2 * $gp; $y0 += $gp; $h -= 2 * $gp }
+      $p.open = $open
+      $p.box = New-Object System.Drawing.Rectangle($x0, $y0, $w, $h)
+      $th = & $u $Ui.textH
+      if ($rs.group -ne 'skip' -and $rs.group -ne 'added') { $p.chk = New-Object System.Drawing.Rectangle(($x0 + (& $u $Ui.pad)), ($y0 + (& $u $Ui.small)), (& $u $Ui.check), $th) }
+      if ($rs.chip) {
+        $cw = [System.Windows.Forms.TextRenderer]::MeasureText([string]$rs.chip[0], $ChipFont).Width + 2 * (& $u $Ui.small)
+        $p.chip = New-Object System.Drawing.Rectangle(($x0 + $w - (& $u $Ui.margin) - $cw), ($y0 + (& $u $Ui.small)), $cw, $th)
+      }
+      $p.title = New-Object System.Drawing.Rectangle(($x0 + (& $u $Ui.rowIndent)), ($y0 + (& $u $Ui.small)), ($w - (& $u ($Ui.rowIndent + $Ui.formLabelW))), $th)
+      $sy = $y0 + (& $u ($Ui.small + $Ui.textH + $Ui.hair)); $sh = & $u $Ui.miniBtnH
+      $key = [string]$w
+      if ($rs.fileWKey -ne $key -or $null -eq $rs.fileW) { $rs.fileW = [Math]::Min(([System.Windows.Forms.TextRenderer]::MeasureText([string]$rs.fileText, $Small).Width + (& $u $Ui.hair)), [int]($w * $Ui.fileShare)); $rs.fileWKey = $key }
+      $p.file = New-Object System.Drawing.Rectangle(($x0 + (& $u $Ui.rowIndent)), $sy, $rs.fileW, $sh)
+      $x = $p.file.Right
+      $mw = { param([string]$t) [System.Windows.Forms.TextRenderer]::MeasureText($t, $MiniBtnFont).Width + 2 * (& $u $Ui.miniPadX) }
+      if ($rs.f.path) { $x += & $u $Ui.pad; $bw = & $mw 'PDF'; $p.pdf = New-Object System.Drawing.Rectangle($x, $sy, $bw, $sh); $x += $bw }
+      if ($rs.showScholar) { $x += & $u $Ui.inner; $bw = & $mw 'Google Scholar'; $p.sch = New-Object System.Drawing.Rectangle($x, $sy, $bw, $sh); $x += $bw }
+      if ($rs.clickable) {
+        $x += & $u $Ui.pad
+        $gt = $(if ($IconFont) { [string][char]$(if ($rs.toggleState -eq 'Close') { 0xE70E } else { 0xE70D }) } else { [string]$rs.toggleState })
+        $gf = $(if ($IconFont) { $IconFont } else { $LinkFont })
+        $p.tog = New-Object System.Drawing.Rectangle($x, $sy, ([System.Windows.Forms.TextRenderer]::MeasureText($gt, $gf).Width), $sh); $p.togText = $gt; $p.togFont = $gf
+      }
+      if ($rs.missText) { $p.miss = New-Object System.Drawing.Rectangle(($x0 + (& $u $Ui.rowIndent)), ($y0 + (& $u ($Ui.small + $Ui.textH + $Ui.hair + $Ui.miniBtnH + 2 * $Ui.hair))), ($w - (& $u ($Ui.rowIndent + $Ui.margin))), $th) }
+    }
+  }
+  return $p
+}
+
+# Draws the lines on screen (only those the window asks for).
+# UNUSED since 0.9.72 (the C# list and RefSmith.Btn draw it; no fallback): delete after the test
+function Paint-ReviewList($s, $e) {
+  $R = $Script:Review; if (-not $R -or -not $R.lines) { return }
+  $g = $e.Graphics; $oy = $s.AutoScrollPosition.Y
+  $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+  $top = $e.ClipRectangle.Top - $oy; $bot = $e.ClipRectangle.Bottom - $oy
+  $u = { param([double]$n) [int]($n * $Scale) }
+  $at = { param($r) New-Object System.Drawing.Rectangle($r.X, ($r.Y + $oy), $r.Width, $r.Height) }   # from the list's place to the screen
+  $tf = [System.Windows.Forms.TextFormatFlags]'Left, VerticalCenter, EndEllipsis, SingleLine, NoPrefix, NoPadding'
+  $pen = New-Object System.Drawing.Pen($Line, [single]$Px)
+  $slack = & $u ($Ui.openGap + 4)
+  foreach ($ln in $R.lines) {
+    if ($ln.y + $ln.h + $slack -lt $top) { continue }
+    if ($ln.y - $slack -gt $bot) { break }
+    $p = Get-LineParts $ln
+    switch ($ln.kind) {
+      'head' {
+        $gg = $ln.g; $gd = $gg.gd; $b = & $at $p.box
+        $br = New-Object System.Drawing.SolidBrush($gd.tint); $g.FillRectangle($br, $b); $br.Dispose()
+        $g.DrawRectangle($pen, $b.X, $b.Y, $b.Width - $Px, $b.Height - $Px)
+        if ($p.all) {
+          $r = & $at $p.all
+          $cs = switch ($gg.allState) { 'Checked' { 'CheckedNormal' } 'Mixed' { 'MixedNormal' } default { 'UncheckedNormal' } }
+          if (-not $gg.allEnabled) { $cs = $cs -replace 'Normal', 'Disabled' }
+          $gs = [System.Windows.Forms.CheckBoxRenderer]::GetGlyphSize($g, [System.Windows.Forms.VisualStyles.CheckBoxState]::UncheckedNormal)
+          [System.Windows.Forms.CheckBoxRenderer]::DrawCheckBox($g, (New-Object System.Drawing.Point($r.X, ($r.Y + [int](($r.Height - $gs.Height) / 2)))), [System.Windows.Forms.VisualStyles.CheckBoxState]$cs)
+          [System.Windows.Forms.TextRenderer]::DrawText($g, 'All', $Small, (New-Object System.Drawing.Rectangle(($r.X + $gs.Width + (& $u $Ui.small)), $r.Y, $r.Width, $r.Height)), $Muted, $tf)
+        }
+        $r = & $at $p.pill
+        $br = New-Object System.Drawing.SolidBrush($gd.bg); $g.FillRectangle($br, $r); $br.Dispose()
+        [System.Windows.Forms.TextRenderer]::DrawText($g, $p.pillText, $CountFont, $r, $gd.fg, [System.Windows.Forms.TextFormatFlags]'HorizontalCenter, VerticalCenter, SingleLine, NoPrefix')
+        [System.Windows.Forms.TextRenderer]::DrawText($g, [string]$gg.headText, $p.textFont, (& $at $p.text), $(if ($gd.key -eq 'need') { $Navy } else { $Muted }), $tf)
+        if ($p.arrow) {
+          $r = & $at $p.arrow
+          $ap = New-Object System.Drawing.Pen($Navy, [single](2 * $Scale)); $ap.StartCap = 'Round'; $ap.EndCap = 'Round'; $ap.LineJoin = 'Round'
+          $cx = [single]($r.X + $r.Width / 2); $tip = [single]($r.Bottom - 3 * $Scale); $hw = [single](4.5 * $Scale)
+          $g.DrawLine($ap, $cx, [single]($r.Y + 2 * $Scale), $cx, $tip)
+          $g.DrawLines($ap, [System.Drawing.PointF[]]@((New-Object System.Drawing.PointF(($cx - $hw), ($tip - $hw))), (New-Object System.Drawing.PointF($cx, $tip)), (New-Object System.Drawing.PointF(($cx + $hw), ($tip - $hw)))))
+          $ap.Dispose()
+        }
+        if ($p.again) {
+          $hot = ([string]$R.hotKey -eq ('again|' + $gg.key)); $dn = ($hot -and [string]$R.pressKey -eq ('again|' + $gg.key))
+          $r = & $at $p.again; $g.DrawImage((Get-BtnImage ([string]$gg.againText) 'normal' $r.Width $r.Height $hot $dn $false $gd.tint), $r); Draw-BtnWords $g $r ([string]$gg.againText) $false
+        }
+        [System.Windows.Forms.TextRenderer]::DrawText($g, $p.foldText, $LinkFont, (& $at $p.fold), $Navy2, $tf)
+      }
+      'more' {
+        $b = & $at $p.box
+        $g.FillRectangle([System.Drawing.Brushes]::White, $b)
+        $g.DrawLine($pen, $b.X, $b.Y, $b.X, $b.Bottom); $g.DrawLine($pen, ($b.Right - $Px), $b.Y, ($b.Right - $Px), $b.Bottom); $g.DrawLine($pen, $b.X, ($b.Bottom - $Px), $b.Right, ($b.Bottom - $Px))
+        [System.Windows.Forms.TextRenderer]::DrawText($g, $p.moreText, $LinkFont, (& $at $p.more), $Navy2, $tf)
+      }
+      'row' {
+        $rs = $ln.rs; $b = & $at $p.box
+        if ($p.open) {
+          # the open row: a raised card (approved G4): a soft shadow, white, an edge all round
+          for ($k = 4; $k -ge 1; $k--) {
+            $sb = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb([int]($BtnShadow.A * (5 - $k) / 10), $BtnShadow))
+            $g.FillRectangle($sb, ($b.X - [int]($k * $Scale / 2)), ($b.Y - [int]($k * $Scale / 2) + [int](2 * $Scale)), ($b.Width + [int]($k * $Scale)), ($b.Height + [int]($k * $Scale))); $sb.Dispose()
+          }
+          $g.FillRectangle([System.Drawing.Brushes]::White, $b)
+          $g.DrawRectangle($pen, $b.X, $b.Y, $b.Width - $Px, $b.Height - $Px)
+        } else {
+          # the rows of a group read as one box: edges at the sides and the bottom
+          $g.FillRectangle([System.Drawing.Brushes]::White, $b)
+          $g.DrawLine($pen, $b.X, $b.Y, $b.X, $b.Bottom); $g.DrawLine($pen, ($b.Right - $Px), $b.Y, ($b.Right - $Px), $b.Bottom); $g.DrawLine($pen, $b.X, ($b.Bottom - $Px), $b.Right, ($b.Bottom - $Px))
+        }
+        if ($p.chk) {
+          $r = & $at $p.chk
+          $hot = ([string]$R.hotKey -eq ('chk|' + $rs.id))
+          $cs = $(if ($rs.checked) { 'Checked' } else { 'Unchecked' }) + $(if (-not $rs.canCheck) { 'Disabled' } elseif ($hot) { 'Hot' } else { 'Normal' })
+          $gs = [System.Windows.Forms.CheckBoxRenderer]::GetGlyphSize($g, [System.Windows.Forms.VisualStyles.CheckBoxState]::UncheckedNormal)
+          [System.Windows.Forms.CheckBoxRenderer]::DrawCheckBox($g, (New-Object System.Drawing.Point($r.X, ($r.Y + [int](($r.Height - $gs.Height) / 2)))), [System.Windows.Forms.VisualStyles.CheckBoxState]$cs)
+        }
+        [System.Windows.Forms.TextRenderer]::DrawText($g, [string]$rs.titleText, $SemiBold, (& $at $p.title), $rs.titleColor, $tf)
+        if ($p.chip) {
+          $r = & $at $p.chip
+          $br = New-Object System.Drawing.SolidBrush($rs.chip[1]); $g.FillRectangle($br, $r); $br.Dispose()
+          [System.Windows.Forms.TextRenderer]::DrawText($g, [string]$rs.chip[0], $ChipFont, $r, $rs.chip[2], [System.Windows.Forms.TextFormatFlags]'HorizontalCenter, VerticalCenter, SingleLine, NoPrefix')
+        }
+        [System.Windows.Forms.TextRenderer]::DrawText($g, [string]$rs.fileText, $Small, (& $at $p.file), $Muted, $tf)
+        foreach ($bk in @(@('pdf', 'PDF'), @('sch', 'Google Scholar'))) {
+          if (-not $p[$bk[0]]) { continue }
+          $k = [string]$bk[0] + '|' + $rs.id
+          $hot = ([string]$R.hotKey -eq $k); $dn = ($hot -and [string]$R.pressKey -eq $k)
+          $r = & $at $p[$bk[0]]; $g.DrawImage((Get-BtnImage $bk[1] 'normal' $r.Width $r.Height $hot $dn $true ([System.Drawing.Color]::White)), $r); Draw-BtnWords $g $r $bk[1] $true
+        }
+        if ($p.tog) { [System.Windows.Forms.TextRenderer]::DrawText($g, $p.togText, $p.togFont, (& $at $p.tog), $Navy2, [System.Windows.Forms.TextFormatFlags]'Left, VerticalCenter, SingleLine, NoPrefix, NoPadding') }
+        if ($p.miss) { [System.Windows.Forms.TextRenderer]::DrawText($g, [string]$rs.missText, $SemiBold, (& $at $p.miss), $WarnText, $tf) }
+        if ($R.keys -and $R.cur -and $R.cur.id -eq $rs.id -and $s.Focused) { [System.Windows.Forms.ControlPaint]::DrawFocusRectangle($g, [System.Drawing.Rectangle]::Inflate($b, -[int](2 * $Scale), -[int](2 * $Scale))) }
+      }
+    }
+  }
+  $pen.Dispose()
+}
+
+# A part as plain words, e.g. "pdf|12" (row 12's PDF button) or "again|need": hover and press are compared by these
+function Get-HitKey($h) { if (-not $h) { return '' }; return [string]$h.part + '|' + $(if ($h.rs) { [string]$h.rs.id } else { [string]$h.g.key }) }
+# What is under the mouse: @{ part; rs or g } (parts: all, fold, again, more, chk, pdf, sch, tog, title, file, row)
+# UNUSED since 0.9.72 (the C# list and RefSmith.Btn draw it; no fallback): delete after the test
+function Get-ReviewHit($s, [int]$x, [int]$y) {
+  $R = $Script:Review; if (-not $R) { return $null }
+  $vy = $y - $s.AutoScrollPosition.Y; $pt = New-Object System.Drawing.Point($x, $vy)
+  foreach ($ln in $R.lines) {
+    if ($vy -lt $ln.y -or $vy -ge $ln.y + $ln.h) { continue }
+    $p = Get-LineParts $ln
+    switch ($ln.kind) {
+      'head' { foreach ($k in 'all', 'again', 'fold') { if ($p[$k] -and $p[$k].Contains($pt)) { return @{ part = $k; g = $ln.g; rs = $null } } }; return $null }
+      'more' { if ($p.more -and $p.more.Contains($pt)) { return @{ part = 'more'; g = $ln.g; rs = $null } }; return $null }
+      'row' {
+        if (-not $p.box.Contains($pt)) { return $null }
+        foreach ($k in 'chk', 'pdf', 'sch', 'tog', 'title', 'file') { if ($p[$k] -and $p[$k].Contains($pt)) { return @{ part = $k; rs = $ln.rs; g = $null } } }
+        return @{ part = 'row'; rs = $ln.rs; g = $null }
+      }
+    }
+  }
+  return $null
+}
+
+# The mouse moved: what it is over is drawn as hovered, with a hand where it can be clicked and its tip.
+# UNUSED since 0.9.72 (the C# list and RefSmith.Btn draw it; no fallback): delete after the test
+function Update-ReviewHot($s, [int]$x, [int]$y) {
+  $R = $Script:Review; if (-not $R) { return }
+  $h = Get-ReviewHit $s $x $y
+  $key = Get-HitKey $h
+  if ($key -eq [string]$R.hotKey) { return }
+  Set-ReviewHover $s $h
+  $click = $false
+  if ($h) {
+    switch ($h.part) {
+      'pdf' { $click = $true; $tip = 'Open the PDF' }
+      'sch' { $click = $true; $tip = 'Search Google Scholar' }
+      'tog' { $click = $true; $tip = [string]$h.rs.toggleState }
+      'file' { $click = $h.rs.clickable; $tip = [string]$h.rs.fileText }
+      'title' { $click = $h.rs.clickable; if ($h.rs.failed) { $tip = [string]$h.rs.titleText } }
+      'chk' { $click = ($h.rs.canCheck) }
+      'row' { $click = $h.rs.clickable }
+      'all' { $click = [bool]$h.g.allEnabled }
+      default { $click = $true }
+    }
+  }
+  $s.Cursor = $(if ($click) { $HandCursor } else { [System.Windows.Forms.Cursors]::Default })
+  $s.Invalidate()
+}
+# What the mouse is over now: kept, and its tip shown (the list draws the hover and sets the hand itself)
+function Set-ReviewHover($s, $h) {
+  $R = $Script:Review; if (-not $R) { return }
+  $R.hot = $h; $R.hotKey = Get-HitKey $h
+  $tip = ''
+  if ($h) { switch ($h.part) { 'pdf' { $tip = 'Open the PDF' } 'sch' { $tip = 'Search Google Scholar' } 'tog' { $tip = [string]$h.rs.toggleState } 'file' { $tip = [string]$h.rs.fileText } 'title' { if ($h.rs.failed) { $tip = [string]$h.rs.titleText } } } }
+  if ($Script:Tips.GetToolTip($s) -ne $tip) { $Script:Tips.SetToolTip($s, $tip) }
+}
+
+# The row under the mouse: its two real buttons are placed over the drawn ones (hidden when it has none, or on scrolling)
+# UNUSED since 0.9.72 (the C# list and RefSmith.Btn draw it; no fallback): delete after the test
+function Show-RowButtons($rs) {
+  $R = $Script:Review; if (-not $R -or -not $R.ovPdf) { return }
+  if ($R.ovPdf.Tag.rs -and $R.ovPdf.Tag.rs.id -eq $rs.id -and ($R.ovPdf.Visible -or $R.ovSch.Visible)) { return }
+  $ln = @($R.lines | Where-Object { $_.kind -eq 'row' -and $_.rs.id -eq $rs.id })[0]
+  if (-not $ln) { Hide-RowButtons; return }
+  if ($R.cs) { $ix = [Array]::IndexOf(@($R.lines), $ln); $p = @{ pdf = $R.list.PartRect($ix, 'pdf'); sch = $R.list.PartRect($ix, 'sch') } } else { $p = Get-LineParts $ln }
+  $oy = $R.list.AutoScrollPosition.Y
+  foreach ($pair in @(@($R.ovPdf, 'pdf'), @($R.ovSch, 'sch'))) {
+    $b = $pair[0]; $r = $p[$pair[1]]
+    $b.Tag.rs = $rs; $b.Tag.hover = $false; $b.Tag.down = $false
+    if ($r -and -not $r.IsEmpty) { $b.SetBounds($r.X, ($r.Y + $oy), $r.Width, $r.Height); $b.Visible = $true; $b.BringToFront() } else { $b.Visible = $false }
+  }
+}
+# UNUSED since 0.9.72 (the C# list and RefSmith.Btn draw it; no fallback): delete after the test
+function Hide-RowButtons {
+  $R = $Script:Review; if (-not $R -or -not $R.ovPdf) { return }
+  foreach ($b in $R.ovPdf, $R.ovSch) { if ($b.Visible) { $b.Visible = $false }; $b.Tag.rs = $null }
+}
+
+# A click on a part of the list
+function Invoke-ReviewHit($h) {
+  $R = $Script:Review
+  switch ($h.part) {
+    'all' { $g = $h.g; if (-not $g.allEnabled) { return }; $off = @($g.rows | Where-Object { $_.canCheck -and $_.f.action -ne 'remove' -and -not $_.checked }).Count; Set-GroupSelected $g ($off -gt 0) }
+    'fold' { $h.g.collapsed = -not $h.g.collapsed; Set-GroupView $h.g }
+    'again' { if ($R.checking) { $R.stopCheck = $true } else { Invoke-CheckAgain $h.g } }
+    'more' { $h.g.showAll = -not $h.g.showAll; Set-GroupView $h.g }
+    'chk' { $rs = $h.rs; $R.cur = $rs; if ($rs.canCheck) { $rs.checked = -not $rs.checked; Update-ReviewCounts } }
+    'pdf' { $p = [string]$h.rs.f.path; if (Test-Path -LiteralPath $p) { try { Start-Process -FilePath $p } catch { [void](Show-Message @($R.dialog, ('Could not open it: ' + $_.Exception.Message), $AppName)) } } }
+    'sch' { Start-Process ('https://scholar.google.com/scholar?q=' + [Uri]::EscapeDataString((Get-ScholarQuery $h.rs.f))) }
+    default { $R.cur = $h.rs; if ($h.rs.clickable) { Switch-Fix $h.rs } }   # the whole row opens it (its words too), not only the arrow
+  }
+}
+
+# ---- fixing one row
+function Switch-Fix($rs) {
+  if (-not $rs.clickable) { return }
+  if ($rs.fix -and $rs.fix.Visible) { Close-Fix $rs; return }
+  if ($Script:FixTarget -and $Script:FixTarget -ne $rs) { Close-Fix $Script:FixTarget }
+  if (-not $rs.fix) { New-FixPanel $rs }
+  # a Ready row: the paper it found is shown first, so it can be read before adding
+  if (-not $rs.addedCurrent -and $rs.f.action -eq 'add' -and $rs.f.itemJson) {
+    $rs.addedCurrent = $true
+    if (-not @(@($rs.f.candidates) | Where-Object { $_ -and $_.itemJson -eq $rs.f.itemJson }).Count) {
+      $rs.f.candidates = @([pscustomobject]@{ label = $rs.f.label; itemJson = $rs.f.itemJson; score = 1.0 }) + @(@($rs.f.candidates) | Where-Object { $_ })
+    }
+  }
+  if ($rs.open) { Open-FixWay $rs $rs.open }    # every time a row opens: no way open
+  Update-FixPanel $rs
+  # placed under its row and scrolled into view first, then shown (so its words are drawn once, in their place)
+  $Script:FixTarget = $rs; $rs.opening = $true; $rs.toggleState = 'Close'
+  Set-FixLayout $rs; Update-ReviewLayout
+  Show-ReviewRow $rs
+  $rs.fix.Visible = $true; $rs.opening = $false
+  $Script:Review.list.Invalidate($true); $Script:Review.list.Update()
+}
+function Close-Fix($rs) {
+  if ($rs.fix) { $rs.fix.Visible = $false }
+  $rs.toggleState = $(if ($rs.group -eq 'need' -and @('add', 'attach') -notcontains $rs.f.action) { 'Fix' } else { 'Change' })
+  if ($Script:FixTarget -eq $rs) { $Script:FixTarget = $null }
+  Update-ReviewLayout
+}
+
+# ======== OLD review list (a panel per row), UNUSED since 0.9.63 (replaced by the drawn list above).
+# Kept, renamed with "Old", only until the new list is tested: then delete this whole block.
+# (Also unused since 0.9.63, delete then too: New-MiniBtn in RefSmith-theme.ps1, and the StayList C# class.)
+# Groups: Ready (found with confidence), Needs you (not sure, or nothing found), Skipped (nothing to do).
+# A row opens to fix it: possible papers, a search box (DOI, PMID, link, title or words), a citation file
+# (dropped, chosen, or downloaded while the row is open), typing it in, or removing it from the list.
+# Returns @{ add = findings to add now; later = findings to keep in "To check"; done = waiting ones to take off the list }.
+
+# The row's open / close icon: chevron down (Fix, or Change on a found one), chevron up (Close)
+function Set-ToggleOld($rs, [string]$state) {
+  if (-not $rs.toggle) { return }
+  if ($IconFont) { $rs.toggle.Text = $(if ($state -eq 'Close') { [string][char]0xE70E } else { [string][char]0xE70D }) } else { $rs.toggle.Text = $state }
+  $Script:Tips.SetToolTip($rs.toggle, $state)
+}
+function Set-ChipOld($label, [string]$text, $bg, $fg) {
+  $label.Text = $text; $label.BackColor = $bg; $label.ForeColor = $fg; $label.Visible = [bool]$text
+}
+function Show-PdfReviewOld($findings, [string]$heading, [string]$subheading, $keepPdf = $null) {
   if ($null -eq $keepPdf) { $keepPdf = [bool]$chkKeepPdf.Checked }
   $d = New-Dialog 'RefSmith - review' 700 600
   $d.FormBorderStyle = 'Sizable'; $d.MaximizeBox = $true; $d.MinimumSize = (Sz ([int]($Ui.reviewW * 0.8)) ([int]($Ui.reviewH * 0.6))); $d.ShowInTaskbar = $true; $d.MinimizeBox = $true
@@ -2356,8 +3654,12 @@ function Show-PdfReview($findings, [string]$heading, [string]$subheading, $keepP
   $Script:Tips.SetToolTip($btnLater, 'Close this window. Anything not added waits in "Needs your attention".')
   $btnAdd = New-Btn 'Add selected' (Pt 0 0) ([Math]::Max($Ui.dlgBtnW, (Get-BtnW 'Add 99 selected'))) 'primary'   # wide enough for its count
   $ft.Controls.Add($note); Set-FootButtons $ft @($btnLater, $btnAdd)
-  $flow = $null; try { $flow = New-Object RefSmith.StayList } catch { }
-  if (-not $flow) { $flow = New-Object System.Windows.Forms.FlowLayoutPanel }
+  $flow = $null; try { $flow = New-Object RefSmith.StayList } catch { if (-not $StayListError) { $StayListError = $_.Exception.Message } }
+  if (-not $flow) {
+    # said, not hidden: without it the list jumps when a row opens, and scrolling may smear
+    Add-Log ('The review list without its own drawing (it may jump and smear): ' + $StayListError)
+    $flow = New-Object System.Windows.Forms.FlowLayoutPanel
+  }
   $flow.Dock = 'Fill'; $flow.FlowDirection = 'TopDown'; $flow.WrapContents = $false; $flow.AutoScroll = $true; $flow.BackColor = $Page
   $flow.Padding = New-Object System.Windows.Forms.Padding([int]($Ui.margin * $Scale), [int]($Ui.small * $Scale), [int]($Ui.margin * $Scale), [int]($Ui.pad * $Scale))
   $d.Controls.Add($flow); $d.Controls.Add($hl); $d.Controls.Add($hd); $d.Controls.Add($ft)
@@ -2389,8 +3691,8 @@ function Show-PdfReview($findings, [string]$heading, [string]$subheading, $keepP
       $g.FillRectangle($sb, ($r.X - [int]($k * $Scale / 2)), ($r.Y - [int]($k * $Scale / 2) + [int](2 * $Scale)), ($r.Width + [int]($k * $Scale)), ($r.Height + [int]($k * $Scale))); $sb.Dispose()
     } })
   # on scrolling, only the strips round the open row (where its shadow is) are drawn again, where it was and where it is
-  $flow.Add_Scroll({ Update-OpenRowShadow $this }); $flow.Add_MouseWheel({ Update-OpenRowShadow $this })
-  Set-DoubleBuffered $flow
+  # (only needed without RefSmith's own list, which Windows draws in one go)
+  if ($flow.GetType().FullName -ne 'RefSmith.StayList') { $flow.Add_Scroll({ Update-OpenRowShadow $this }); $flow.Add_MouseWheel({ Update-OpenRowShadow $this }); Set-DoubleBuffered $flow }
 
   # Add selected: added here and now; the window stays open (added rows move to "Added", problems stay with their reason)
   $btnAdd.Add_Click({
@@ -2443,7 +3745,7 @@ function Show-PdfReview($findings, [string]$heading, [string]$subheading, $keepP
 
 # A group's heading: All, its name and count, what it is, (Needs you: Check again), Collapse.
 # $at: where in the list (-1 = at the end).
-function New-GroupHeader($gd, [int]$at) {
+function New-GroupHeaderOld($gd, [int]$at) {
   $R = $Script:Review; $flow = $R.flow
   $g = @{ key = $gd.key; rows = @(); gd = $gd; collapsed = $false; showAll = $false }
   $gh = New-Object System.Windows.Forms.Panel
@@ -2495,7 +3797,7 @@ function New-GroupHeader($gd, [int]$at) {
 }
 
 # "and N more: show all" under a long group (made when the group first grows past 6 rows).
-function New-MorePanel($g) {
+function New-MorePanelOld($g) {
   $R = $Script:Review
   $more = New-Object System.Windows.Forms.Panel
   $more.Height = [int]($Ui.smallBtnH * $Scale); $more.Width = (& $R.width); $more.BackColor = [System.Drawing.Color]::White; $more.Margin = New-Object System.Windows.Forms.Padding(0)
@@ -2509,7 +3811,7 @@ function New-MorePanel($g) {
 }
 
 # The heading's count and words, and whether Check again still has anything to do.
-function Set-GroupHeading($g, [string]$text) {
+function Set-GroupHeadingOld($g, [string]$text) {
   $n = @($g.rows | Where-Object { $_.f.action -ne 'remove' }).Count
   $g.pill.Text = $g.gd.title + '  ' + $n
   if ($text) { $g.text.Text = $text }
@@ -2519,7 +3821,7 @@ function Set-GroupHeading($g, [string]$text) {
 }
 
 # Check again (Needs you): reads those PDFs again; ones now found move to Ready, selected, marked "found now".
-function Invoke-CheckAgain($g) {
+function Invoke-CheckAgainOld($g) {
   $R = $Script:Review
   $todo = @($g.rows | Where-Object { @('add', 'attach', 'remove') -notcontains $_.f.action -and $_.f.path })   # only PDFs can be read again
   if (-not $todo.Count) { return }
@@ -2560,7 +3862,7 @@ function Invoke-CheckAgain($g) {
 }
 
 # Moves an added row into "Added" (made, collapsed, at the end when first needed).
-function Move-RowToGroup($rs, [string]$key) {
+function Move-RowToGroupOld($rs, [string]$key) {
   if ($key -ne 'added') { Move-RowToReady $rs; return }
   $R = $Script:Review; $flow = $R.flow
   $g = $R.groups['added']
@@ -2583,7 +3885,7 @@ function Move-RowToGroup($rs, [string]$key) {
 }
 
 # Moves a row (now found) from Needs you to the top of Ready, selected and marked "found now".
-function Move-RowToReady($rs) {
+function Move-RowToReadyOld($rs) {
   $R = $Script:Review; $flow = $R.flow
   $ready = $R.groups['ready']
   if (-not $ready) {
@@ -2607,31 +3909,12 @@ function Move-RowToReady($rs) {
   } finally { $flow.ResumeLayout($true) }
 }
 
-# Ready: each supplement right under its paper (same DOI); supplements whose paper is not here at the end.
-function Get-WithSupplements($list) {
-  $doiOf = { param($x) try { ([string](ConvertFrom-Json ([string]$x.itemJson)).DOI).ToLower() } catch { '' } }
-  $papers = @($list | Where-Object { -not $_.supp }); $supps = @($list | Where-Object { $_.supp })
-  if (-not $supps.Count) { return ,@($list) }
-  $out = @(); $used = @{}
-  foreach ($p in $papers) {
-    $out += $p; $d = & $doiOf $p
-    if (-not $d) { continue }
-    foreach ($s in $supps) {
-      if ($used.ContainsKey($s) -or (& $doiOf $s) -ne $d) { continue }
-      $s | Add-Member -NotePropertyName under -NotePropertyValue $true -Force
-      $s.paperPdf = $true; $used[$s] = $true; $out += $s
-    }
-  }
-  foreach ($s in $supps) { if (-not $used.ContainsKey($s)) { $out += $s } }
-  return ,$out
-}
-
 # Which rows of a group show: none when collapsed; else the first 6 unless "show all".
-function Set-GroupView($g) {
+function Set-GroupViewOld($g) {
   $fl = $null; if ($Script:Review) { $fl = $Script:Review.flow; $fl.SuspendLayout() }   # one re-arrangement, not one per row
   try { Set-GroupRows $g } finally { if ($fl) { $fl.ResumeLayout($true) } }
 }
-function Set-GroupRows($g) {
+function Set-GroupRowsOld($g) {
   if (@($g.rows).Count -gt 6 -and -not $g.more) { New-MorePanel $g }
   if ($g.pill -and -not $Script:Review.checking) { Set-GroupHeading $g '' }
   $i = 0; $left = 0
@@ -2651,40 +3934,18 @@ function Set-GroupRows($g) {
   $g.fold.Left = $g.fold.Parent.Width - $g.fold.PreferredWidth - [int]($Ui.margin * $Scale)
 }
 
-# ---- the gate's verdict, set once per item and kept with it (windows only read it)
-# status: 'ok' (goes in), 'attention' (waits for you), 'skip' (nothing to do); missing: the must fields it lacks.
-function Set-Verdict($f) {
-  $m = ''
-  if ($f.action -eq 'add' -and $f.itemJson) { $m = [string](Invoke-Reader 'rsMissing' @([string]$f.itemJson)) }
-  $st = switch ($f.action) { 'add' { if ($m) { 'attention' } else { 'ok' } } 'attach' { 'ok' } 'choose' { 'attention' } 'none' { 'attention' } default { 'skip' } }
-  $f | Add-Member -NotePropertyName status -NotePropertyValue $st -Force
-  $f | Add-Member -NotePropertyName missing -NotePropertyValue $m -Force
-}
-# One item through the gate again (after it was changed): PubMed fills its empty fields, then its verdict.
-function Invoke-Gate($f) {
-  if ($f.action -eq 'add' -and $f.itemJson) {
-    $p = Complete-FromPubMed ([string]$f.itemJson)
-    if ($p) { if ($p.itemJson) { $f.itemJson = [string]$p.itemJson; $f.label = [string]$p.label }; Add-Log ([string]$f.label + ': ' + [string]$p.note) }
-  }
-  Set-Verdict $f
-}
-function Get-Missing($f) { if ($f.PSObject.Properties['missing']) { return [string]$f.missing } else { return '' } }
-function Get-ReviewGroup($f) {
-  if (-not $f.PSObject.Properties['status']) { Set-Verdict $f }
-  switch ($f.status) { 'ok' { 'ready' } 'attention' { 'need' } default { 'skip' } }
-}
 # a row's own height: two lines, or three with "Missing: ..."
-function Get-RowBase($rs) { if ($rs.miss -and $rs.miss.Visible) { return [int]($Ui.rowMissH * $Scale) } else { return [int]($Ui.rowH * $Scale) } }
+function Get-RowBaseOld($rs) { if ($rs.miss -and $rs.miss.Visible) { return [int]($Ui.rowMissH * $Scale) } else { return [int]($Ui.rowH * $Scale) } }
 
 # the thin edge round each row (the rows of a group read as one box)
-$Script:PaintRowEdge = { param($s, $e)
+$Script:PaintRowEdgeOld = { param($s, $e)
   $pen = New-Object System.Drawing.Pen($Line, [single]$Px); $g = $e.Graphics
   if ($s.Tag -is [hashtable] -and $s.Tag.raised) { $g.DrawRectangle($pen, 0, 0, $s.Width - $Px, $s.Height - $Px); $pen.Dispose(); return }   # an open row: a card, edge all round
   $g.DrawLine($pen, 0, 0, 0, $s.Height); $g.DrawLine($pen, $s.Width - $Px, 0, $s.Width - $Px, $s.Height)
   $g.DrawLine($pen, 0, $s.Height - $Px, $s.Width, $s.Height - $Px); $pen.Dispose()
 }
 
-function New-ReviewRow($f, [string]$group, $g) {
+function New-ReviewRowOld($f, [string]$group, $g) {
   $R = $Script:Review
   $w = & $R.width
   $row = New-Object System.Windows.Forms.Panel
@@ -2745,7 +4006,7 @@ function New-ReviewRow($f, [string]$group, $g) {
 }
 
 # What a row says: the paper (or why it needs you), the file, and what will happen.
-function Set-RowText($rs) {
+function Set-RowTextOld($rs) {
   $f = $rs.f
   $fixed = @('add', 'attach') -contains $f.action
   if ($fixed -and $f.supp) { $rs.title.Text = $(if ($f.under) { [char]0x21B3 + ' ' } else { '' }) + 'Supplement of ' + $f.label; $rs.title.Font = $SemiBold; $rs.title.ForeColor = $Ink }
@@ -2779,13 +4040,13 @@ function Set-RowText($rs) {
   if ($rs.chk) { $rs.chk.Enabled = $fixed }
 }
 
-function Set-GroupSelected($g, [bool]$on) {
+function Set-GroupSelectedOld($g, [bool]$on) {
   $R = $Script:Review; $R.syncing = $true
   foreach ($rs in $g.rows) { if ($rs.chk -and $rs.chk.Enabled -and $rs.f.action -ne 'remove') { $rs.chk.Checked = $on } }
   $R.syncing = $false; Update-ReviewCounts
 }
 
-function Update-ReviewCounts {
+function Update-ReviewCountsOld {
   $R = $Script:Review; if (-not $R) { return }
   $n = 0
   foreach ($rs in $R.rows) { if ($rs.chk -and $rs.chk.Checked -and $rs.f.action -ne 'remove' -and @('add', 'attach') -contains $rs.f.action) { $n++ } }
@@ -2802,7 +4063,7 @@ function Update-ReviewCounts {
 }
 
 # ---- fixing one row
-function Switch-Fix($rs) {
+function Switch-FixOld($rs) {
   if ($rs.group -eq 'added') { return }
   if ($rs.fix -and $rs.fix.Visible) { Close-Fix $rs; return }
   if ($Script:FixTarget -and $Script:FixTarget -ne $rs) { Close-Fix $Script:FixTarget }
@@ -2827,7 +4088,7 @@ function Switch-Fix($rs) {
 }
 # The list scrolled: the area round the open row is drawn again (where its shadow was, and where it is now), not the
 # whole list
-function Update-OpenRowShadow($flow) {
+function Update-OpenRowShadowOld($flow) {
   $t = $Script:FixTarget
   $was = $Script:Review.shadowRect
   if ($was) { $flow.Invalidate($was, $false) }
@@ -2838,14 +4099,14 @@ function Update-OpenRowShadow($flow) {
   } else { $Script:Review.shadowRect = $null }
 }
 # An open row is a raised card: $Ui.openGap of space round it, an edge all round, a soft shadow (approved G4)
-function Set-RowRaised($rs, [bool]$on) {
+function Set-RowRaisedOld($rs, [bool]$on) {
   $gap = [int]($Ui.openGap * $Scale)
   $rs.raised = $on
   $rs.row.Margin = $(if ($on) { New-Object System.Windows.Forms.Padding($gap) } else { New-Object System.Windows.Forms.Padding(0) })
   $rs.row.Width = (& $Script:Review.width) - $(if ($on) { 2 * $gap } else { 0 })
   $rs.row.Invalidate(); $Script:Review.flow.Invalidate(); $Script:Review.shadowRect = $null
 }
-function Close-Fix($rs) {
+function Close-FixOld($rs) {
   if ($rs.fix) { $rs.fix.Visible = $false }
   if ($rs.raised) { Set-RowRaised $rs $false }
   $rs.row.Height = Get-RowBase $rs
@@ -2853,14 +4114,17 @@ function Close-Fix($rs) {
   if ($Script:FixTarget -eq $rs) { $Script:FixTarget = $null }
 }
 
+# ======== end of the OLD review list
+
 function New-FixPanel($rs) {
   # An open row (approved 2026-12-30): a preview of the required fields (missing ones marked) with links to see the
   # reference; 1. classify the PDF; 2. a row of two-line buttons hanging from a line, each opening its own section:
   # Use DOI or title, Use citation file, Type by hand, Check suggestions (when RefSmith has some), Remove (not a paper).
   # Nothing is searched by itself when a row opens.
-  $fw = [int]($rs.row.Width - ($Ui.rowIndent + $Ui.margin) * $Scale)
-  $p = New-Object System.Windows.Forms.Panel
-  $p.Location = New-Object System.Drawing.Point([int]($Ui.rowIndent * $Scale), (Get-RowBase $rs)); $p.Width = $fw; $p.BackColor = [System.Drawing.Color]::White; $p.Anchor = 'Top, Left, Right'   # no grey card: white, inside the raised row
+  # the open row is a raised card as wide as the other rows ($Ui.openGap above and below it); this part sits under its row
+  $fw = [int]($Script:Review.W - ($Ui.rowIndent + $Ui.margin) * $Scale)
+  $p = New-Object RefSmith.BufferedPanel
+  $p.Location = New-Object System.Drawing.Point(0, 0); $p.Width = $fw; $p.BackColor = [System.Drawing.Color]::White; $p.Visible = $false   # no grey card: white, inside the raised row
   $iw = [int]($fw - 2 * $Ui.pad * $Scale)                          # the width inside the panel
   $si = $Ui.stepNum + $Ui.inner                                   # a step's contents start after its number (units)
   $sw = $iw - [int]($si * $Scale)                                  # and are this wide
@@ -2935,7 +4199,7 @@ function New-FixPanel($rs) {
   foreach ($k in @($rs.secs.Keys)) { $p.Controls.Add($rs.secs[$k]) }
   $p.Controls.Add($rs.msg)
   $rs.open = ''; $rs.found = @(); $rs.fileCands = @(); $rs.fileName = ''
-  $rs.fix = $p; $rs.row.Controls.Add($p)
+  $rs.fix = $p; $Script:Review.list.Controls.Add($p)
   if ($rs.f.clues -and $rs.f.clues.title -and $rs.group -eq 'need') { $rs.search.Text = [string]$rs.f.clues.title }
 
   $rs.btnFind.Add_Click({ Find-ForRow $this.Tag.rs })
@@ -2951,7 +4215,7 @@ function New-FixPanel($rs) {
   $rs.btnRemove.Add_Click({
     $rs = $this.Tag.rs; Close-Fix $rs
     $rs.f.action = 'remove'
-    if ($rs.chk) { $rs.chk.Checked = $false }
+    $rs.checked = $false
     Set-GroupView $rs.g
     Update-ReviewCounts
   })
@@ -3245,7 +4509,7 @@ function Set-FixLayout($rs) {
   $rs.pv.Top = $y; $y += $rs.pv.Height + (& $u $Ui.pad)
   $ty = [int](((& $u $Ui.stepNum) - $rs.s1.Height) / 2)
   $rs.n1.Top = $y; $rs.s1.Top = $y + $ty; $rs.s1h.Top = $y + $ty; $y += & $u ($Ui.stepNum + $Ui.small)
-  $rs.kind.Top = $y; $y += $rs.kind.Height + (& $u $Ui.small)
+  $rs.kind.Top = $y; $y += $rs.kind.Height + (& $u $Ui.pad)      # step 2 starts a new block: the same space as above step 1
   $rs.n2.Top = $y; $rs.s2.Top = $y + $ty; $rs.s2h.Top = $y + $ty; $y += & $u ($Ui.stepNum + $Ui.small)
   $rs.rule.Top = $y; $y += $rs.rule.Height
   foreach ($k in @($rs.ways.Keys)) { $rs.ways[$k].Top = $y }
@@ -3257,10 +4521,11 @@ function Set-FixLayout($rs) {
     $rs.msg.Top = $y; $y += $rs.msg.Height + (& $u $Ui.small)
   }
   $rs.fix.Height = $y
-  if ($rs.fix.Visible) { $rs.row.Height = (Get-RowBase $rs) + $y + (& $u $Ui.inner) }
+  if (Test-RowOpen $rs) { Update-ReviewLayout }   # the list makes room under the row
 }
 
 # The fields of one possible paper, to read before confirming.
+# UNUSED since 0.9.59 (the open row shows a preview instead): delete after the test.
 function Format-ItemDetails([string]$json) {
   try { $it = ConvertFrom-Json $json } catch { return '' }
   $names = { param($list) @(@($list) | Where-Object { $_ } | ForEach-Object { if ($_.literal) { [string]$_.literal } else { (@([string]$_.family, [string]$_.given) | Where-Object { $_ }) -join ', ' } }) }
@@ -3319,13 +4584,13 @@ function Complete-RowFix($rs) {
     Set-RowText $rs
     if ($rs.fix) { Update-FixPanel $rs }
     Set-FixMessage $rs ('Still missing: ' + $m + '. Use "Type by hand" to fill them in, or select the row to add it as it is.') $WarnText
-    if ($rs.chk) { $rs.chk.Enabled = $true }
+    $rs.canCheck = $true
     Update-ReviewCounts
     return
   }
   Close-Fix $rs
   Set-RowText $rs
-  if ($rs.chk) { $rs.chk.Enabled = $true; $rs.chk.Checked = $true }
+  $rs.canCheck = $true; $rs.checked = $true
   Update-ReviewCounts
 }
 
@@ -3471,10 +4736,10 @@ function Show-Waiting {
 # Adds findings to the library and files their PDFs. Problems are shown (owner: the window in front).
 function Add-Findings($todo, $found, [string]$lib, [bool]$keep, $owner) {
   $foldersOf = @{}
-  foreach ($f in @($found)) { if ($f.hash) { if (-not $foldersOf.ContainsKey($f.hash)) { $foldersOf[$f.hash] = @() }; $foldersOf[$f.hash] = @($foldersOf[$f.hash] + $f.folders | Select-Object -Unique) } }
+  foreach ($f in @($found)) { if ($f.hash) { if (-not $foldersOf.ContainsKey($f.hash)) { $foldersOf[$f.hash] = @() }; $foldersOf[$f.hash] = @($foldersOf[$f.hash] + @($f.topics) | Where-Object { $_ } | Select-Object -Unique) } }
   $added = @(); $failed = @{}; $problems = @()
   foreach ($f in @($todo)) {
-    try { Complete-PdfFinding $f $lib $keep $(if ($f.hash) { $foldersOf[$f.hash] } else { $f.folders }); $added += $f }
+    try { Complete-PdfFinding $f $lib $keep $(if ($f.hash) { $foldersOf[$f.hash] } else { @($f.topics) }); $added += $f }   # topics: the folder names ticked
     catch { Add-Log ('Problem with ' + $f.name + ': ' + $_.Exception.Message); $problems += ($f.name + ': ' + $_.Exception.Message); $failed[$f] = $_.Exception.Message }
   }
   if ($problems.Count) {
@@ -3520,7 +4785,13 @@ function Finish-Pdfs($found, [string]$mode, [string]$lib, [string]$how = '') {
     # Add without asking: what the gate passed goes in now; what needs you opens the review (only those)
     $todo = @($found | Where-Object { $_.status -eq 'ok' })
     $att = @($found | Where-Object { $_.status -eq 'attention' })
-    foreach ($f in @($found | Where-Object { $_.status -eq 'skip' -and $mode -ne 'watch' })) { Add-Log ('Skipped (' + $f.note + '): ' + $f.name) }
+    $skipped = @($found | Where-Object { $_.status -eq 'skip' -and $mode -ne 'watch' })
+    foreach ($f in $skipped) { Add-Log ('Skipped (' + $f.note + '): ' + $f.name) }
+    # said as for citation files: a notice by the clock (the reference is not changed, no topics added)
+    if ($skipped.Count) {
+      $sw = $(if ($isRef) { 'reference' } else { 'PDF' })
+      Show-Notice 'RefSmith' ('Already in "' + $libName + '": ' + (Get-Plural $skipped.Count $sw) + ', not added again' + $(if ($skipped.Count -eq 1) { ' (' + $skipped[0].note + ')' } else { '' }))
+    }
   }
   $added = 0
   if (@($todo).Count) {
@@ -3536,8 +4807,6 @@ function Finish-Pdfs($found, [string]$mode, [string]$lib, [string]$how = '') {
       $later += @($r.later); $done += @($r.done)
     }
   }
-  # a PDF already kept, found again in a folder: its reference gets that folder's name
-  foreach ($f in @($found | Where-Object { $_.action -eq 'dupe' -and $_.id -and @($_.folders).Count })) { try { Add-FoldersToReference $lib $f.id $f.folders } catch { } }
   foreach ($f in @($done | Where-Object { $_.action -eq 'remove' })) { Add-Log ('Taken off Needs your attention (removed): ' + $f.name) }
   $newLater = 0
   if ($later.Count -or $done.Count) { $newLater = [int](Update-ToCheck $lib $later $done) }
@@ -3595,6 +4864,7 @@ $btnAddPdf.Add_Click({
     if ($fb.ShowDialog($Form) -ne 'OK') { return }
     $list = Get-PdfPaths @($fb.SelectedPath)
     if (-not $list.Count) { [void](Show-Message @($Form, 'There are no PDF files in that folder.', $AppName)); return }
+    if (-not (Ask-FolderTopics $list)) { return }
     Process-Pdfs $list 'manual'
   })
   Set-MenuTheme $m
@@ -3613,6 +4883,7 @@ $DropTimer.Add_Tick({
   # citation files: the files dropped themselves (not searched for inside folders)
   $cites = @($dropped | Where-Object { (Test-Path -LiteralPath $_ -PathType Leaf) -and [IO.Path]::GetExtension($_) -ine '.pdf' })
   if (-not $list.Count -and -not $cites.Count) { [void](Show-Message @($Form, 'There are no PDFs or citation files in what was dropped.', $AppName)); return }
+  if ($list.Count -and -not (Ask-FolderTopics $list)) { return }   # asked before anything is added: Cancel stops this whole add
   if ($cites.Count) {
     if (-not $Script:ReaderChecked) { [void](Show-Message @($Form, 'RefSmith is still starting. Try again in a moment.', $AppName)); return }
     $Script:Busy = $true
@@ -3629,6 +4900,7 @@ foreach ($c in @($Card4) + @($Card4.Controls)) {
 
 # ---------------------------------------------------------------- the question window
 # Returns the library path to add to, or $null for "Don't add".
+# UNUSED (the library is chosen in the review window): delete after the test.
 function Ask-Library($fileName, $labels, [int]$count) {
   $d = New-Object System.Windows.Forms.Form
   $d.Text = $AppName; $d.Font = $Font; $d.AutoScaleMode = 'None'
@@ -3834,6 +5106,8 @@ $Form.Add_FormClosed({
   try { $Mutex.ReleaseMutex() } catch { }
 })
 
+# The opening message closes first: ShowDialog makes the active window the owner, and closing an owner closes its window too
+Close-Splash
 try { [void]$Form.ShowDialog() }
 catch { Show-Error ("RefSmith stopped because of a problem:`r`n" + $_.Exception.Message) }
 finally { try { $Tray.Visible = $false; $Tray.Dispose() } catch { }; Restore-ScriptLimit }

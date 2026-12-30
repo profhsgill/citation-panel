@@ -465,6 +465,7 @@
     return words(n).length >= 3 && (n.match(/[a-z]/gi) || []).length >= 15 ? trim(n) : "";
   }
 
+  // UNUSED (the PDF reader in refsmith-pdf.js gives the clues now): delete after the test.
   function rsPdfClues(text, metaJson) {
     var meta = {}; try { meta = JSON.parse(metaJson || "{}") || {}; } catch (e) { }
     text = str(text);
