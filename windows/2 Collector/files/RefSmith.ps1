@@ -2388,7 +2388,9 @@ function Show-PdfReview($findings, [string]$heading, [string]$subheading, $keepP
       $a = [int]($BtnShadow.A * (5 - $k) / 10); $sb = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb($a, $BtnShadow))
       $g.FillRectangle($sb, ($r.X - [int]($k * $Scale / 2)), ($r.Y - [int]($k * $Scale / 2) + [int](2 * $Scale)), ($r.Width + [int]($k * $Scale)), ($r.Height + [int]($k * $Scale))); $sb.Dispose()
     } })
-  $flow.Add_Scroll({ $this.Invalidate() }); $flow.Add_MouseWheel({ $this.Invalidate() })
+  # on scrolling, only the strips round the open row (where its shadow is) are drawn again, where it was and where it is
+  $flow.Add_Scroll({ Update-OpenRowShadow $this }); $flow.Add_MouseWheel({ Update-OpenRowShadow $this })
+  Set-DoubleBuffered $flow
 
   # Add selected: added here and now; the window stays open (added rows move to "Added", problems stay with their reason)
   $btnAdd.Add_Click({
@@ -2687,7 +2689,7 @@ function New-ReviewRow($f, [string]$group, $g) {
   $w = & $R.width
   $row = New-Object System.Windows.Forms.Panel
   $row.Width = $w; $row.Height = [int]($Ui.rowH * $Scale); $row.BackColor = [System.Drawing.Color]::White; $row.Margin = New-Object System.Windows.Forms.Padding(0)
-  $row.Add_Paint($Script:PaintRowEdge)
+  $row.Add_Paint($Script:PaintRowEdge); Set-DoubleBuffered $row
   $row.Add_Resize({ $this.Invalidate() })   # drawn again when it grows or shrinks: no old bottom line left above an open panel
   $rs = @{ f = $f; group = $group; g = $g; row = $row; fix = $null; chk = $null }
   $row.Tag = $rs
@@ -2823,13 +2825,25 @@ function Switch-Fix($rs) {
   $fl.ScrollControlIntoView($rs.row)
   try { $fl.AllowJump = $false } catch { }
 }
+# The list scrolled: the area round the open row is drawn again (where its shadow was, and where it is now), not the
+# whole list
+function Update-OpenRowShadow($flow) {
+  $t = $Script:FixTarget
+  $was = $Script:Review.shadowRect
+  if ($was) { $flow.Invalidate($was, $false) }
+  if ($t -and $t.raised -and $t.row.Parent -eq $flow) {
+    $m = [int](($Ui.openGap) * $Scale)
+    $r = [System.Drawing.Rectangle]::Inflate($t.row.Bounds, $m, $m)
+    $flow.Invalidate($r, $false); $Script:Review.shadowRect = $r
+  } else { $Script:Review.shadowRect = $null }
+}
 # An open row is a raised card: $Ui.openGap of space round it, an edge all round, a soft shadow (approved G4)
 function Set-RowRaised($rs, [bool]$on) {
   $gap = [int]($Ui.openGap * $Scale)
   $rs.raised = $on
   $rs.row.Margin = $(if ($on) { New-Object System.Windows.Forms.Padding($gap) } else { New-Object System.Windows.Forms.Padding(0) })
   $rs.row.Width = (& $Script:Review.width) - $(if ($on) { 2 * $gap } else { 0 })
-  $rs.row.Invalidate(); $Script:Review.flow.Invalidate()
+  $rs.row.Invalidate(); $Script:Review.flow.Invalidate(); $Script:Review.shadowRect = $null
 }
 function Close-Fix($rs) {
   if ($rs.fix) { $rs.fix.Visible = $false }

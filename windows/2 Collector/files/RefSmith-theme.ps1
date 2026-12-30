@@ -179,6 +179,9 @@ function New-Label([string]$text, $pt, $size) {
 # F1: a button's gold focus edge shows only once the keyboard has been used in its window (Windows' own rule for focus
 # cues), so a mouse click, or a window closing and handing focus back, leaves no gold edge
 $FocusCues = [System.Windows.Forms.Control].GetProperty('ShowFocusCues', [System.Reflection.BindingFlags]'Instance, NonPublic')
+# Drawn out of sight first, then shown in one go (no flicker or building up while scrolling); plain PowerShell, no C#
+$DoubleBufferedProp = [System.Windows.Forms.Control].GetProperty('DoubleBuffered', [System.Reflection.BindingFlags]'Instance, NonPublic')
+function Set-DoubleBuffered($c) { if ($DoubleBufferedProp) { try { $DoubleBufferedProp.SetValue($c, $true, $null) } catch { } } }
 function Test-FocusCue($c) { if (-not $c.Focused) { return $false }; if (-not $FocusCues) { return $true }; try { return [bool]$FocusCues.GetValue($c, $null) } catch { return $true } }
 
 $PaintBtn = {
