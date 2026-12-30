@@ -77,6 +77,8 @@ $Ui = @{
   t2W = 108; t2H = 44            # a two-line button (a small grey word over a bold one; approved T2)
   stepNum = 20                   # the round number before a step (1, 2) in a fix panel
   paperH = 52                    # a paper in a list of possible papers (title, one line under it)
+  openGap = 12                   # the space round an open review row (a raised card, approved G4)
+  arrowW = 14; arrowH = 18       # the drawn arrow after "Click a row below to fix it" (approved A1: a line, 2 units thick)
   btnH = 30                      # a button, a bar item
   barPad = 6                     # space above and below each bar item (the bar's line is under that space)
   bandH = 40; goldLine = 2       # the navy band at the top of a window, and the gold line under it

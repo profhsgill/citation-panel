@@ -2367,7 +2367,7 @@ function Show-PdfReview($findings, [string]$heading, [string]$subheading, $keepP
   # one group: a tinted heading with an "All" box, then its rows
   $R.groupDefs = @(
     @{ key = 'ready'; title = 'Ready'; text = 'Found with confidence'; bg = $OkBg; fg = $OkText; tint = $SoftBg; all = $true }
-    @{ key = 'need'; title = 'Needs your attention'; text = ([string][char]0x2193 + ' Click a row below to fix it'); bg = $OpenGold; fg = $WarnDark; tint = $WarnBg; all = $true }
+    @{ key = 'need'; title = 'Needs your attention'; text = 'Click a row below to fix it'; bg = $OpenGold; fg = $WarnDark; tint = $WarnBg; all = $true }
     @{ key = 'skip'; title = 'Skipped'; text = 'Nothing to do'; bg = $Slate; fg = $Navy; tint = $SoftBg; all = $false }
     @{ key = 'added'; title = 'Added'; text = 'Filed in Papers, in their folders'; bg = $Slate; fg = $Navy; tint = $SoftBg; all = $false }
   )
@@ -2379,7 +2379,16 @@ function Show-PdfReview($findings, [string]$heading, [string]$subheading, $keepP
     foreach ($f in $mine) { [void](New-ReviewRow $f $gd.key $g) }
     Set-GroupView $g
   }
-  $flow.Add_Resize({ $w = & $Script:Review.width; foreach ($c in $this.Controls) { $c.Width = $w } })
+  $flow.Add_Resize({ $w = & $Script:Review.width; foreach ($c in $this.Controls) { $c.Width = $w - $(if ($c.Tag -is [hashtable] -and $c.Tag.raised) { 2 * [int]($Ui.openGap * $Scale) } else { 0 }) } })
+  # the open row's soft shadow, on the list behind it (drawn again when the list scrolls)
+  $flow.Add_Paint({ param($s, $e)
+    $t = $Script:FixTarget; if (-not $t -or -not $t.raised -or $t.row.Parent -ne $s) { return }
+    $r = $t.row.Bounds; $g = $e.Graphics
+    for ($k = 4; $k -ge 1; $k--) {
+      $a = [int]($BtnShadow.A * (5 - $k) / 10); $sb = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb($a, $BtnShadow))
+      $g.FillRectangle($sb, ($r.X - [int]($k * $Scale / 2)), ($r.Y - [int]($k * $Scale / 2) + [int](2 * $Scale)), ($r.Width + [int]($k * $Scale)), ($r.Height + [int]($k * $Scale))); $sb.Dispose()
+    } })
+  $flow.Add_Scroll({ $this.Invalidate() }); $flow.Add_MouseWheel({ $this.Invalidate() })
 
   # Add selected: added here and now; the window stays open (added rows move to "Added", problems stay with their reason)
   $btnAdd.Add_Click({
@@ -2456,6 +2465,17 @@ function New-GroupHeader($gd, [int]$at) {
   $gt = New-Label $gd.text (Pt 0 $gy) $null; $gt.AutoSize = $true; $gt.Font = $Small; $gt.ForeColor = $Muted; $gt.BackColor = $gd.tint
   if ($gd.key -eq 'need') { $gt.Font = $SmallBold; $gt.ForeColor = $Navy }   # what to do, so it is seen (each row says what it lacks)
   $gh.Controls.Add($gt); $g.text = $gt
+  if ($gd.key -eq 'need') {
+    # after the words, a drawn arrow pointing down at the rows (a line 2 units thick, round ends; the font's arrow is too thin)
+    $ar = New-Object System.Windows.Forms.Panel; $ar.Size = (Sz $Ui.arrowW $Ui.arrowH); $ar.BackColor = $gd.tint; $ar.Top = [int](($Ui.groupH - $Ui.arrowH) / 2 * $Scale)
+    $ar.Add_Paint({ param($s, $e) $g = $e.Graphics; $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+      $pen = New-Object System.Drawing.Pen($Navy, [single](2 * $Scale)); $pen.StartCap = 'Round'; $pen.EndCap = 'Round'; $pen.LineJoin = 'Round'
+      $cx = [single]($s.Width / 2); $tip = [single]($s.Height - 3 * $Scale); $hw = [single](4.5 * $Scale)
+      $g.DrawLine($pen, $cx, [single](2 * $Scale), $cx, $tip)
+      $g.DrawLines($pen, [System.Drawing.PointF[]]@((New-Object System.Drawing.PointF(($cx - $hw), ($tip - $hw))), (New-Object System.Drawing.PointF($cx, $tip)), (New-Object System.Drawing.PointF(($cx + $hw), ($tip - $hw)))))
+      $pen.Dispose() })
+    $gh.Controls.Add($ar); $g.arrow = $ar
+  }
   $fold = New-Link 'Collapse'; $fold.BackColor = $gd.tint; $fold.Anchor = 'Top, Right'; $fold.Tag = $g
   $gh.Controls.Add($fold); $fold.Location = New-Object System.Drawing.Point(($gh.Width - $fold.PreferredWidth - [int]($Ui.margin * $Scale)), [int]($gy * $Scale))
   $fold.Add_Click({ $this.Tag.collapsed = -not $this.Tag.collapsed; Set-GroupView $this.Tag })
@@ -2492,6 +2512,7 @@ function Set-GroupHeading($g, [string]$text) {
   $g.pill.Text = $g.gd.title + '  ' + $n
   if ($text) { $g.text.Text = $text }
   $g.text.Left = $g.pill.Left + $g.pill.PreferredWidth + [int]($Ui.inner * $Scale)
+  if ($g.arrow) { $g.arrow.Left = $g.text.Left + $g.text.PreferredWidth + [int]($Ui.small * $Scale) }
   if ($g.again) { $g.again.Visible = @($g.rows | Where-Object { @('add', 'attach', 'remove') -notcontains $_.f.action }).Count -gt 0 }
 }
 
@@ -2656,6 +2677,7 @@ function Get-RowBase($rs) { if ($rs.miss -and $rs.miss.Visible) { return [int]($
 # the thin edge round each row (the rows of a group read as one box)
 $Script:PaintRowEdge = { param($s, $e)
   $pen = New-Object System.Drawing.Pen($Line, [single]$Px); $g = $e.Graphics
+  if ($s.Tag -is [hashtable] -and $s.Tag.raised) { $g.DrawRectangle($pen, 0, 0, $s.Width - $Px, $s.Height - $Px); $pen.Dispose(); return }   # an open row: a card, edge all round
   $g.DrawLine($pen, 0, 0, 0, $s.Height); $g.DrawLine($pen, $s.Width - $Px, 0, $s.Width - $Px, $s.Height)
   $g.DrawLine($pen, 0, $s.Height - $Px, $s.Width, $s.Height - $Px); $pen.Dispose()
 }
@@ -2782,6 +2804,7 @@ function Switch-Fix($rs) {
   if ($rs.group -eq 'added') { return }
   if ($rs.fix -and $rs.fix.Visible) { Close-Fix $rs; return }
   if ($Script:FixTarget -and $Script:FixTarget -ne $rs) { Close-Fix $Script:FixTarget }
+  Set-RowRaised $rs $true
   if (-not $rs.fix) { New-FixPanel $rs }
   # a Ready row: the paper it found is shown first, so it can be read before adding
   if (-not $rs.addedCurrent -and $rs.f.action -eq 'add' -and $rs.f.itemJson) {
@@ -2800,8 +2823,17 @@ function Switch-Fix($rs) {
   $fl.ScrollControlIntoView($rs.row)
   try { $fl.AllowJump = $false } catch { }
 }
+# An open row is a raised card: $Ui.openGap of space round it, an edge all round, a soft shadow (approved G4)
+function Set-RowRaised($rs, [bool]$on) {
+  $gap = [int]($Ui.openGap * $Scale)
+  $rs.raised = $on
+  $rs.row.Margin = $(if ($on) { New-Object System.Windows.Forms.Padding($gap) } else { New-Object System.Windows.Forms.Padding(0) })
+  $rs.row.Width = (& $Script:Review.width) - $(if ($on) { 2 * $gap } else { 0 })
+  $rs.row.Invalidate(); $Script:Review.flow.Invalidate()
+}
 function Close-Fix($rs) {
   if ($rs.fix) { $rs.fix.Visible = $false }
+  if ($rs.raised) { Set-RowRaised $rs $false }
   $rs.row.Height = Get-RowBase $rs
   Set-Toggle $rs $(if ($rs.group -eq 'need' -and @('add', 'attach') -notcontains $rs.f.action) { 'Fix' } else { 'Change' })
   if ($Script:FixTarget -eq $rs) { $Script:FixTarget = $null }
@@ -2814,24 +2846,23 @@ function New-FixPanel($rs) {
   # Nothing is searched by itself when a row opens.
   $fw = [int]($rs.row.Width - ($Ui.rowIndent + $Ui.margin) * $Scale)
   $p = New-Object System.Windows.Forms.Panel
-  $p.Location = New-Object System.Drawing.Point([int]($Ui.rowIndent * $Scale), (Get-RowBase $rs)); $p.Width = $fw; $p.BackColor = $FixBg; $p.Anchor = 'Top, Left, Right'
-  $p.Add_Paint({ param($s, $e) $pen = New-Object System.Drawing.Pen($FixLine, [single]$Px); $e.Graphics.DrawRectangle($pen, 0, 0, $s.Width - $Px, $s.Height - $Px); $pen.Dispose() })
+  $p.Location = New-Object System.Drawing.Point([int]($Ui.rowIndent * $Scale), (Get-RowBase $rs)); $p.Width = $fw; $p.BackColor = [System.Drawing.Color]::White; $p.Anchor = 'Top, Left, Right'   # no grey card: white, inside the raised row
   $iw = [int]($fw - 2 * $Ui.pad * $Scale)                          # the width inside the panel
   $si = $Ui.stepNum + $Ui.inner                                   # a step's contents start after its number (units)
   $sw = $iw - [int]($si * $Scale)                                  # and are this wide
   $rs.si = $si; $rs.sw = $sw
   $edgePaint = { param($s, $e) $pen = New-Object System.Drawing.Pen($FixLine, [single]$Px); $e.Graphics.DrawRectangle($pen, 0, 0, $s.Width - $Px, $s.Height - $Px); $pen.Dispose() }
   # the preview
-  $rs.pvCap = New-Label 'PREVIEW' (Pt $Ui.pad 0) $null; $rs.pvCap.Font = $CapsFont; $rs.pvCap.ForeColor = $Muted; $rs.pvCap.BackColor = $FixBg
+  $rs.pvCap = New-Label 'PREVIEW' (Pt $Ui.pad 0) $null; $rs.pvCap.Font = $CapsFont; $rs.pvCap.ForeColor = $Muted; $rs.pvCap.BackColor = [System.Drawing.Color]::White
   $rs.pv = New-Object System.Windows.Forms.Panel; $rs.pv.Location = (Pt $Ui.pad 0); $rs.pv.Width = $iw; $rs.pv.Anchor = 'Top, Left, Right'
   $rs.pv.BackColor = [System.Drawing.Color]::White; $rs.pv.Add_Paint($edgePaint)
   # 1. classify this PDF file
   $rs.n1 = New-StepNumber '1'; $rs.n1.Left = [int]($Ui.pad * $Scale)
-  $rs.s1 = New-Label 'Classify this PDF file' (Pt ($Ui.pad + $si) 0) $null; $rs.s1.Font = $Bold; $rs.s1.ForeColor = $Navy; $rs.s1.BackColor = $FixBg
-  $rs.s1h = New-Label '(use the links above to see it)' (Pt 0 0) $null; $rs.s1h.ForeColor = $Muted; $rs.s1h.BackColor = $FixBg
-  $rs.kind = New-Object System.Windows.Forms.Panel; $rs.kind.Location = (Pt ($Ui.pad + $si) 0); $rs.kind.Size = New-Object System.Drawing.Size($sw, [int]($Ui.lineH * $Scale)); $rs.kind.Anchor = 'Top, Left, Right'; $rs.kind.BackColor = $FixBg
-  $rs.kindPaper = New-Object System.Windows.Forms.RadioButton; $rs.kindPaper.Text = 'An article'; $rs.kindPaper.AutoSize = $true; $rs.kindPaper.Location = (Pt 0 0); $rs.kindPaper.BackColor = $FixBg
-  $rs.kindSupp = New-Object System.Windows.Forms.RadioButton; $rs.kindSupp.Text = 'Supplement to an article'; $rs.kindSupp.AutoSize = $true; $rs.kindSupp.Location = (Pt $Ui.formLabelW 0); $rs.kindSupp.BackColor = $FixBg
+  $rs.s1 = New-Label 'Classify this PDF file' (Pt ($Ui.pad + $si) 0) $null; $rs.s1.Font = $Bold; $rs.s1.ForeColor = $Navy; $rs.s1.BackColor = [System.Drawing.Color]::White
+  $rs.s1h = New-Label '(use the links above to see it)' (Pt 0 0) $null; $rs.s1h.ForeColor = $Muted; $rs.s1h.BackColor = [System.Drawing.Color]::White
+  $rs.kind = New-Object System.Windows.Forms.Panel; $rs.kind.Location = (Pt ($Ui.pad + $si) 0); $rs.kind.Size = New-Object System.Drawing.Size($sw, [int]($Ui.lineH * $Scale)); $rs.kind.Anchor = 'Top, Left, Right'; $rs.kind.BackColor = [System.Drawing.Color]::White
+  $rs.kindPaper = New-Object System.Windows.Forms.RadioButton; $rs.kindPaper.Text = 'An article'; $rs.kindPaper.AutoSize = $true; $rs.kindPaper.Location = (Pt 0 0); $rs.kindPaper.BackColor = [System.Drawing.Color]::White
+  $rs.kindSupp = New-Object System.Windows.Forms.RadioButton; $rs.kindSupp.Text = 'Supplement to an article'; $rs.kindSupp.AutoSize = $true; $rs.kindSupp.Location = (Pt $Ui.formLabelW 0); $rs.kindSupp.BackColor = [System.Drawing.Color]::White
   $rs.kind.Controls.Add($rs.kindPaper); $rs.kind.Controls.Add($rs.kindSupp)
   $rs.asSupp = [bool]$rs.f.supp
   if ($rs.asSupp) { $rs.kindSupp.Checked = $true } else { $rs.kindPaper.Checked = $true }
@@ -2839,8 +2870,8 @@ function New-FixPanel($rs) {
   $rs.kindSupp.Add_CheckedChanged({ $rs = $this.Tag; $rs.asSupp = $this.Checked; Set-KindWords $rs })
   # 2. the ways, as two-line buttons hanging from a line (the line turns gold while one is open)
   $rs.n2 = New-StepNumber '2'; $rs.n2.Left = [int]($Ui.pad * $Scale)
-  $rs.s2 = New-Label '' (Pt ($Ui.pad + $si) 0) $null; $rs.s2.Font = $Bold; $rs.s2.ForeColor = $Navy; $rs.s2.BackColor = $FixBg
-  $rs.s2h = New-Label '(choose a way)' (Pt 0 0) $null; $rs.s2h.ForeColor = $Muted; $rs.s2h.BackColor = $FixBg
+  $rs.s2 = New-Label '' (Pt ($Ui.pad + $si) 0) $null; $rs.s2.Font = $Bold; $rs.s2.ForeColor = $Navy; $rs.s2.BackColor = [System.Drawing.Color]::White
+  $rs.s2h = New-Label '(choose a way)' (Pt 0 0) $null; $rs.s2h.ForeColor = $Muted; $rs.s2h.BackColor = [System.Drawing.Color]::White
   $rs.rule = New-Object System.Windows.Forms.Panel; $rs.rule.Location = (Pt ($Ui.pad + $si) 0); $rs.rule.Size = New-Object System.Drawing.Size($sw, [int]($Ui.hair * $Scale)); $rs.rule.BackColor = $Line; $rs.rule.Anchor = 'Top, Left, Right'
   $rs.ways = [ordered]@{}
   $rs.ways['find'] = New-T2Btn 'Use' 'DOI or title' 'normal' -Hang
@@ -2883,7 +2914,7 @@ function New-FixPanel($rs) {
   $s = & $mkSec; $rs.secs['sugg'] = $s
   $rs.suggList = & $mkList; $rs.suggList.Top = [int]($Ui.inner * $Scale); $s.Controls.Add($rs.suggList)
   # what is happening (looking up, found, still missing...)
-  $rs.msg = New-Label '' (Pt ($Ui.pad + $si) 0) (Sz ($sw / $Scale) $Ui.textH); $rs.msg.AutoEllipsis = $false; $rs.msg.Font = $Small; $rs.msg.ForeColor = $Muted; $rs.msg.Anchor = 'Top, Left, Right'; $rs.msg.BackColor = $FixBg
+  $rs.msg = New-Label '' (Pt ($Ui.pad + $si) 0) (Sz ($sw / $Scale) $Ui.textH); $rs.msg.AutoEllipsis = $false; $rs.msg.Font = $Small; $rs.msg.ForeColor = $Muted; $rs.msg.Anchor = 'Top, Left, Right'; $rs.msg.BackColor = [System.Drawing.Color]::White
   foreach ($c in $rs.pvCap, $rs.pv, $rs.n1, $rs.s1, $rs.s1h, $rs.kind, $rs.n2, $rs.s2, $rs.s2h, $rs.rule) { $p.Controls.Add($c) }
   foreach ($k in @($rs.ways.Keys)) { $p.Controls.Add($rs.ways[$k]) }
   $p.Controls.Add($rs.btnRemove)
