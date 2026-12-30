@@ -581,7 +581,7 @@ function Create-NewLibrary($owner) {
   })
   $foot = New-Footer $d
   $no = New-FootBtn 'Cancel'; $no.DialogResult = 'Cancel'; $d.CancelButton = $no
-  $ok = New-FootBtn 'Create' 'gold'; $d.AcceptButton = $ok
+  $ok = New-FootBtn 'Create' 'primary'; $d.AcceptButton = $ok
   Set-FootButtons $foot @($no, $ok)
   $Script:NewLibPath = $null
   $ok.Add_Click({
@@ -725,7 +725,7 @@ $lblLibInfo.ForeColor = $Muted
 $lblNoLib = New-Label 'No library yet. Make one for your project, or open one you already have.' (Pt $Ui.pad $y) (Sz $InnerW (2 * $Ui.textH))
 $lblNoLib.ForeColor = $Muted; $lblNoLib.AutoEllipsis = $false
 $y += 2 * $Ui.textH + $Ui.inner
-$btnNewLib = New-AutoBtn 'New library...' 0 0 'gold'
+$btnNewLib = New-AutoBtn 'New library...' 0 0 'primary'
 $btnOpenLib = New-AutoBtn 'Open library...' 0 0
 $btnOpen2 = New-AutoBtn 'Open...' 0 0
 $btnSwitch = New-AutoBtn ('Switch ' + [char]0x25BE) 0 0
@@ -1505,19 +1505,46 @@ function Show-HandForm([string]$type, $prefill, $owner, [string]$EditId = '', [s
     $mustKeys = @{}; foreach ($m in $musts) { foreach ($k in @($m.keys)) { $mustKeys[[string]$k] = $true } }
     $edges = @{}
     # Grouped: What, Who, Where published, Identifiers (then Topics, and Library when reviewing). Hints show inside the
-    # boxes while they are empty. The footer says which must fields are empty; its button then reads "Add anyway".
+    # boxes while they are empty. The strip under the band says which must fields are empty (approved M2); the button
+    # then reads "Add anyway". The window is $Ui.formH high (less on a small screen): the fields scroll, the band, the
+    # strip and the footer stay. It opens scrolled to the first empty must box, with the cursor in it.
     $groupOrder = @('What', 'Who', 'Where published', 'Identifiers', 'Topics')
     $groupOf = { param($k) switch ($k) { 'title' { 'What' } { $_ -in 'author', 'editor' } { 'Who' } { $_ -in 'DOI', 'PMID', 'ISBN', 'URL', 'accessed' } { 'Identifiers' } 'topics' { 'Topics' } default { 'Where published' } } }
     $title = if ($reviewing) { 'RefSmith - add this to a citation library?' } elseif ($editing) { 'RefSmith - edit reference' } else { 'RefSmith - add ' + ([string]$rt.label).ToLower() }
     $bandTitle = if ($reviewing) { 'Add this to a citation library?' } elseif ($editing) { 'Edit reference' } else { 'Add ' + ([string]$rt.label).ToLower() }
-    $d = New-Dialog $title $Ui.formW 400
+    # the height: $Ui.formH, or what the screen leaves (its working area less the window's title bar and edges)
+    $wa = [System.Windows.Forms.Screen]::FromControl($owner).WorkingArea
+    $frame = [System.Windows.Forms.SystemInformation]::CaptionHeight + 2 * [System.Windows.Forms.SystemInformation]::FixedFrameBorderSize.Height
+    $formH = [Math]::Min($Ui.formH, [int](($wa.Height - $frame) / $Scale))
+    $d = New-Dialog $title $Ui.formW $formH
+    $sbW = [int]([System.Windows.Forms.SystemInformation]::VerticalScrollBarWidth / $Scale)
     $fx = $Ui.margin + $Ui.formLabelW                     # where the boxes start
-    $fw = $Ui.formW - $fx - $Ui.margin                   # how wide they are
+    $fw = $Ui.formW - $fx - $Ui.margin - $sbW            # how wide they are (room for the scroll bar)
     $d.BackColor = [System.Drawing.Color]::White
     $band = New-HeadBand $d $bandTitle '' $(if ($formType -ne $type -and $editing) { 'type: ' + $type } else { '' })
-    $y = $band.height + $Ui.pad
+    # the strip: pale amber with a warning icon while must fields are empty; quiet once they are filled
+    $strip = New-Object System.Windows.Forms.Panel; $strip.Location = (Pt 0 $band.height); $strip.Size = (Sz $Ui.formW $Ui.noteH)
+    $strip.Add_Paint({ param($s, $e) $pen = New-Object System.Drawing.Pen($s.Tag, [single]$Px); $e.Graphics.DrawLine($pen, 0, $s.Height - $Px, $s.Width, $s.Height - $Px); $pen.Dispose() })
+    $noteIcon = New-Label '' (Pt $Ui.margin 0) (Sz $Ui.iconW $Ui.noteH); $noteIcon.TextAlign = 'MiddleLeft'
+    if ($IconFont) { $noteIcon.Font = $IconFont; $noteIcon.Text = [string][char]0xE7BA }
+    $noteX = $(if ($IconFont) { $Ui.margin + $Ui.iconW + $Ui.small } else { $Ui.margin })
+    $mustNote = New-Label '' (Pt $noteX 0) (Sz ($Ui.formW - $noteX - $Ui.margin) $Ui.noteH); $mustNote.TextAlign = 'MiddleLeft'; $mustNote.AutoEllipsis = $true; $mustNote.Font = $SemiBold
+    $strip.Controls.Add($noteIcon); $strip.Controls.Add($mustNote); $d.Controls.Add($strip)
+    $setNote = { param([string]$text, [bool]$warn)
+      $mustNote.Text = $text; $noteIcon.Visible = $warn -and [bool]$IconFont
+      $mustNote.Left = [int]($(if ($noteIcon.Visible) { $noteX } else { $Ui.margin }) * $Scale)
+      if ($warn) { $strip.BackColor = $WarnBg; $strip.Tag = $WarnLine; $mustNote.ForeColor = $WarnDark; $noteIcon.ForeColor = $WarnText }
+      else { $strip.BackColor = $SoftBg; $strip.Tag = $Line; $mustNote.ForeColor = $Muted }
+      $strip.Invalidate()
+    }.GetNewClosure()
+    # the fields: in a panel that scrolls, between the strip and the footer
+    $bodyTop = $band.height + $Ui.noteH
+    $body = New-Object System.Windows.Forms.Panel; $body.Location = (Pt 0 $bodyTop); $body.Size = (Sz $Ui.formW ($formH - $bodyTop - $Ui.footH))
+    $body.BackColor = [System.Drawing.Color]::White; $body.AutoScroll = $true; $body.AutoScrollMargin = (Sz 0 $Ui.pad)
+    $d.Controls.Add($body)
+    $y = 0
     $addGroup = { param([string]$name)
-      $g = New-Label $name.ToUpper() (Pt $Ui.margin ($y + $Ui.inner)) $null; $g.Font = $CapsFont; $g.ForeColor = $Muted; $d.Controls.Add($g)
+      $g = New-Label $name.ToUpper() (Pt $Ui.margin ($y + $Ui.inner)) $null; $g.Font = $CapsFont; $g.ForeColor = $Muted; $body.Controls.Add($g)
       $script:formY = $y + $Ui.inner + $Ui.textH + $Ui.small
     }
     $typeBox = $null
@@ -1526,20 +1553,20 @@ function Show-HandForm([string]$type, $prefill, $owner, [string]$EditId = '', [s
       if (-not $inGroup.Count -and -not ($grp -eq 'What' -and $editing)) { continue }
       & $addGroup $grp; $y = $script:formY
       if ($grp -eq 'What' -and $editing) {
-        $d.Controls.Add((New-Label 'Type' (Pt $Ui.margin ($y + [int](($Ui.fieldH - $Ui.textH) / 2))) $null))
+        $body.Controls.Add((New-Label 'Type' (Pt $Ui.margin ($y + [int](($Ui.fieldH - $Ui.textH) / 2))) $null))
         $typeBox = New-Object System.Windows.Forms.ComboBox; $typeBox.DropDownStyle = 'DropDownList'; $typeBox.Location = (Pt $fx $y); $typeBox.Width = [int]($Ui.typeBoxW * $Scale)
         $keys = @(Get-RefTypes | ForEach-Object { [string]$_.type })
         foreach ($tt in Get-RefTypes) { [void]$typeBox.Items.Add([string]$tt.label) }
         if (Test-RefType $type) { $typeBox.SelectedIndex = [array]::IndexOf($keys, $type) }
         else { [void]$typeBox.Items.Add($type); $typeBox.SelectedIndex = $typeBox.Items.Count - 1 }   # its own type, shown as it is
-        $d.Controls.Add($typeBox)
+        $body.Controls.Add($typeBox)
         $y += $Ui.fieldH + $Ui.inner
       }
       foreach ($sp in $inGroup) {
         $key = [string]$sp.key; $lab = [string]$sp.label
-        $l = New-Label $lab (Pt $Ui.margin ($y + [int](($Ui.fieldH - $Ui.textH) / 2))) $null; $d.Controls.Add($l)
+        $l = New-Label $lab (Pt $Ui.margin ($y + [int](($Ui.fieldH - $Ui.textH) / 2))) $null; $body.Controls.Add($l)
         if ($mustKeys.ContainsKey($key)) {
-          $star = New-Label '*' (New-Object System.Drawing.Point(($l.Left + $l.PreferredWidth), $l.Top)) $null; $star.ForeColor = $WarnText; $star.Font = $SemiBold; $d.Controls.Add($star)
+          $star = New-Label '*' (New-Object System.Drawing.Point(($l.Left + $l.PreferredWidth), $l.Top)) $null; $star.ForeColor = $WarnText; $star.Font = $SemiBold; $body.Controls.Add($star)
         }
         $t = New-Object System.Windows.Forms.TextBox
         $t.Location = (Pt $fx $y); $t.Width = [int]($fw * $Scale)
@@ -1547,13 +1574,13 @@ function Show-HandForm([string]$type, $prefill, $owner, [string]$EditId = '', [s
         if ($key -eq 'accessed' -and -not $editing) { $t.Text = (Get-Date).ToString('yyyy-MM-dd') }
         if ($prefill.ContainsKey($key) -and $prefill[$key]) { $t.Text = [string]$prefill[$key] }
         if ($sp.hint) { Add-BoxHint $t ([string]$sp.hint) }
-        $d.Controls.Add($t); $boxes[$key] = $t
+        $body.Controls.Add($t); $boxes[$key] = $t
         if ($mustKeys.ContainsKey($key)) {
           # the edge: an amber panel just behind the box (added after it, so it sits under it)
           $edge = New-Object System.Windows.Forms.Panel; $edge.BackColor = $WarnText; $edge.Visible = $false
           $edge.Location = New-Object System.Drawing.Point(($t.Left - [int]($Ui.edge * $Scale)), ($t.Top - [int]($Ui.edge * $Scale)))
           $edge.Size = New-Object System.Drawing.Size(($t.Width + [int](2 * $Ui.edge * $Scale)), ($t.Height + [int](2 * $Ui.edge * $Scale)))
-          $d.Controls.Add($edge); $edges[$key] = $edge
+          $body.Controls.Add($edge); $edges[$key] = $edge
         }
         $y += $(if ($multi -contains $key) { $Ui.multiH } else { $Ui.fieldH }) + $Ui.inner
       }
@@ -1562,7 +1589,7 @@ function Show-HandForm([string]$type, $prefill, $owner, [string]$EditId = '', [s
     if ($reviewing) {
       # where it came from, and which library it goes into
       & $addGroup 'Library'; $y = $script:formY
-      $d.Controls.Add((New-Label 'Library' (Pt $Ui.margin ($y + [int](($Ui.fieldH - $Ui.textH) / 2))) $null))
+      $body.Controls.Add((New-Label 'Library' (Pt $Ui.margin ($y + [int](($Ui.fieldH - $Ui.textH) / 2))) $null))
       $libBox = New-Object System.Windows.Forms.ComboBox; $libBox.DropDownStyle = 'DropDownList'; $libBox.Location = (Pt $fx $y); $libBox.Width = [int]($fw * $Scale)
       $libs = @(Get-RecentLibraries); foreach ($lp in $libs) { [void]$libBox.Items.Add((Get-LibraryName $lp)) }
       if ($libs.Count) { $libBox.SelectedIndex = 0 }
@@ -1570,17 +1597,14 @@ function Show-HandForm([string]$type, $prefill, $owner, [string]$EditId = '', [s
       $libWhere = New-Label ('Folder: ' + (Split-Path -Parent $lib)) (Pt $fx ($y + $Ui.fieldH + $Ui.small)) (Sz $fw $Ui.textH); $libWhere.ForeColor = $Muted
       $libBox.Add_SelectedIndexChanged({ if ($libBox.SelectedIndex -ge 0) { $libWhere.Text = 'Folder: ' + (Split-Path -Parent @($libBox.Tag)[$libBox.SelectedIndex]) } }.GetNewClosure())
       $src = New-Label ('From: ' + $SourceText) (Pt $fx ($y + $Ui.fieldH + $Ui.small + $Ui.textH)) (Sz $fw $Ui.textH); $src.ForeColor = $Muted
-      $d.Controls.Add($libBox); $d.Controls.Add($libWhere); $d.Controls.Add($src)
+      $body.Controls.Add($libBox); $body.Controls.Add($libWhere); $body.Controls.Add($src)
       $y += $Ui.fieldH + $Ui.small + 2 * $Ui.textH + $Ui.inner
     }
-    # footer: which must fields are empty (amber), or that they are filled; the buttons
-    $y += $Ui.small
-    $d.ClientSize = (Sz $Ui.formW ($y + $Ui.footH))
-    $foot = New-Footer $d $y
-    $mustNote = New-Label '' (Pt $Ui.margin $Ui.inner) (Sz $Ui.noteW ($Ui.footH - 2 * $Ui.inner)); $mustNote.AutoEllipsis = $false; $mustNote.Font = $Small; $foot.Controls.Add($mustNote)
+    # the footer: the buttons
+    $foot = New-Footer $d ($formH - $Ui.footH)
     $adding = -not $editing -or $reviewing
     $okText = if ($reviewing) { 'Add' } elseif ($editing) { 'Save' } else { 'Add' }
-    $ok = New-Btn $okText (Pt 0 0) ([Math]::Max($Ui.dlgBtnW, (Get-BtnW 'Add anyway'))) 'gold'   # wide enough for "Add anyway"
+    $ok = New-Btn $okText (Pt 0 0) ([Math]::Max($Ui.dlgBtnW, (Get-BtnW 'Add anyway'))) 'primary'   # wide enough for "Add anyway"
     $no = New-FootBtn $(if ($reviewing) { "Don't add" } else { 'Cancel' }); $no.DialogResult = 'Cancel'
     Set-FootButtons $foot @($ok, $no); $d.CancelButton = $no
     # an empty must box gets its edge (for "Authors or Editors": both, until one is filled); the footer says which
@@ -1592,10 +1616,8 @@ function Show-HandForm([string]$type, $prefill, $owner, [string]$EditId = '', [s
         foreach ($k in $ks) { if ($edges.ContainsKey($k)) { $edges[$k].Visible = $isEmpty } }
         if ($isEmpty) { $empty += [string]$m.label }
       }
-      if ($empty.Count) {
-        $mustNote.Text = $(if ($empty.Count -eq 1) { '1 must field empty: ' } else { "$($empty.Count) must fields empty: " }) + ($empty -join ', ')
-        $mustNote.ForeColor = $WarnText
-      } else { $mustNote.Text = 'All must fields (*) are filled.'; $mustNote.ForeColor = $Muted }
+      if ($empty.Count) { & $setNote ($(if ($empty.Count -eq 1) { '1 must field empty: ' } else { "$($empty.Count) must fields empty: " }) + ($empty -join ', ')) $true }
+      else { & $setNote 'All must fields (*) are filled.' $false }
       if ($adding) { $ok.Text = $(if ($empty.Count) { 'Add anyway' } else { 'Add' }); $ok.Invalidate() }
     }.GetNewClosure()
     foreach ($k in @($boxes.Keys)) { $boxes[$k].Add_TextChanged($showEdges) }
@@ -1629,7 +1651,7 @@ function Show-HandForm([string]$type, $prefill, $owner, [string]$EditId = '', [s
           if ($r.error) { throw [string]$r.error }
           # "Add" with must fields the reader finds empty: the footer says which and the button becomes "Add anyway"
           $miss = [string](Invoke-Reader 'rsMissing' @([string]$r.itemJson))
-          if ($miss -and $ok.Text -ne 'Add anyway') { $mustNote.Text = 'Must fields empty: ' + $miss; $mustNote.ForeColor = $WarnText; $ok.Text = 'Add anyway'; $ok.Invalidate(); return }
+          if ($miss -and $ok.Text -ne 'Add anyway') { & $setNote ('Must fields empty: ' + $miss) $true; $ok.Text = 'Add anyway'; $ok.Invalidate(); return }
           $to = $(if ($libBox -and $libBox.SelectedIndex -ge 0) { @($libBox.Tag)[$libBox.SelectedIndex] } else { $lib })
           if ($to -ne $lib) { Set-RecentLibrary $to; Add-Log ('Library: "' + (Get-LibraryName $to) + '"') }
           [void](Submit-References @([string]$r.itemJson) $to $SourceText $true)
@@ -1641,7 +1663,7 @@ function Show-HandForm([string]$type, $prefill, $owner, [string]$EditId = '', [s
         } else {
           $arr = [string](Invoke-Reader 'rsMakeItem' @($fieldsJson)); $one = $arr.Substring(1, $arr.Length - 2)   # "[item]" -> item
           $miss = [string](Invoke-Reader 'rsMissing' @($one))
-          if ($miss -and $ok.Text -ne 'Add anyway') { $mustNote.Text = 'Must fields empty: ' + $miss; $mustNote.ForeColor = $WarnText; $ok.Text = 'Add anyway'; $ok.Invalidate(); return }
+          if ($miss -and $ok.Text -ne 'Add anyway') { & $setNote ('Must fields empty: ' + $miss) $true; $ok.Text = 'Add anyway'; $ok.Invalidate(); return }
           # the one way in, with "Add anyway" already said
           $res = Submit-References @($one) $lib 'Typed in' $true
           $Script:HandId = [string]@($res.ids)[0]
@@ -1649,7 +1671,18 @@ function Show-HandForm([string]$type, $prefill, $owner, [string]$EditId = '', [s
         $d.DialogResult = 'OK'; $d.Close()
       } catch { [void](Show-Message @($d, ($(if ($editing) { 'Could not save it: ' } else { 'Could not add it: ' }) + $_.Exception.Message), $AppName)) }
     })
-    $d.Add_Shown({ $boxes['title'].Focus() })
+    # a drop-down that is closed: the wheel scrolls the form, so a turn of the wheel never changes the type or library
+    foreach ($cb in @($typeBox, $libBox)) {
+      if ($cb) { $cb.Add_MouseWheel({ param($s, $e) if (-not $s.DroppedDown) { $e.Handled = $true; $v = $body.VerticalScroll; $body.AutoScrollPosition = New-Object System.Drawing.Point(0, [Math]::Max(0, $v.Value - $e.Delta)) } }.GetNewClosure()) }
+    }
+    # opens scrolled to the first empty must box, with the cursor in it (the title box when all are filled)
+    $d.Add_Shown({
+      $first = $null
+      foreach ($k in @($boxes.Keys)) { if ($mustKeys.ContainsKey($k) -and $edges.ContainsKey($k) -and $edges[$k].Visible) { $first = $boxes[$k]; break } }
+      if (-not $first) { $first = $boxes['title'] }
+      $body.AutoScrollPosition = New-Object System.Drawing.Point(0, [Math]::Max(0, $first.Top - [int](($Ui.textH + 2 * $Ui.inner) * $Scale)))
+      $first.Focus()
+    }.GetNewClosure())
     if ($owner -ne $Form) { $d.TopMost = $true }
     $answer = $d.ShowDialog($owner); $d.Dispose()
     if ($answer -eq 'Retry' -and $Script:HandRetype) { $type = $Script:HandRetype; $keepType = $type; continue }
@@ -1736,7 +1769,7 @@ function Show-AddById {
   $d.ClientSize = (Sz $Ui.addIdW ($y + $Ui.footH))
   $foot = New-Footer $d
   $no = New-FootBtn 'Cancel'; $no.DialogResult = 'Cancel'
-  $ok = New-FootBtn 'Fetch and add' 'gold'; $ok.DialogResult = 'OK'
+  $ok = New-FootBtn 'Fetch and add' 'primary'; $ok.DialogResult = 'OK'
   Set-FootButtons $foot @($no, $ok); $d.CancelButton = $no
   $answer = $d.ShowDialog($Form); $raw = $t.Text; $d.Dispose()
   if ($answer -ne 'OK' -or -not $raw.Trim()) { return }
@@ -2321,7 +2354,7 @@ function Show-PdfReview($findings, [string]$heading, [string]$subheading, $keepP
   $note.Font = $Small; $note.ForeColor = $Muted; $note.AutoEllipsis = $false; $note.Anchor = 'Top, Left, Right'
   $btnLater = New-FootBtn 'Close'
   $Script:Tips.SetToolTip($btnLater, 'Close this window. Anything not added waits in "Needs your attention".')
-  $btnAdd = New-Btn 'Add selected' (Pt 0 0) ([Math]::Max($Ui.dlgBtnW, (Get-BtnW 'Add 99 selected'))) 'gold'   # wide enough for its count
+  $btnAdd = New-Btn 'Add selected' (Pt 0 0) ([Math]::Max($Ui.dlgBtnW, (Get-BtnW 'Add 99 selected'))) 'primary'   # wide enough for its count
   $ft.Controls.Add($note); Set-FootButtons $ft @($btnLater, $btnAdd)
   $flow = $null; try { $flow = New-Object RefSmith.StayList } catch { }
   if (-not $flow) { $flow = New-Object System.Windows.Forms.FlowLayoutPanel }
@@ -2816,7 +2849,7 @@ function New-FixPanel($rs) {
   $rs.lnkDoi.Add_Click({ if ($this.Tag) { Start-Process ([string]$this.Tag) } }); $rs.lnkPm.Add_Click({ if ($this.Tag) { Start-Process ([string]$this.Tag) } })
   $rs.detLinks.Controls.Add($rs.lnkDoi); $rs.detLinks.Controls.Add($rs.lnkPm)
   # Edit..., Cancel, Confirm: to the right edge, $Ui.inner apart (Confirm wide enough for "Confirm as supplement")
-  $rs.btnConfirm = New-Btn 'Confirm' (Pt 0 0) (Get-BtnW 'Confirm as supplement') 'gold'
+  $rs.btnConfirm = New-Btn 'Confirm' (Pt 0 0) (Get-BtnW 'Confirm as supplement') 'primary'
   $rs.btnCancel = New-AutoBtn 'Cancel' 0 0; $rs.btnEdit = New-AutoBtn 'Edit...' 0 0
   $bx = $dw - [int]($Ui.pad * $Scale)
   foreach ($b in $rs.btnConfirm, $rs.btnCancel, $rs.btnEdit) { $b.Height = [int]($Ui.smallBtnH * $Scale); $b.Anchor = 'Top, Right'; $bx -= $b.Width; $b.Left = $bx; $bx -= [int]($Ui.inner * $Scale); $b.Tag.rs = $rs }
@@ -2944,7 +2977,7 @@ function Update-QuickCard($rs) {
       $q.Controls.Add($t); $rs.qboxes[$k] = $t
       $y += $t.Height + (& $u $Ui.inner)
     }
-    $sv = & $btn 'Save' 'gold'
+    $sv = & $btn 'Save' 'primary'
     $sv.Add_Click({
       $rs = $this.Tag.rs
       $fo = ConvertFrom-Json (Invoke-Reader 'rsFieldsOfItem' @([string]$rs.f.itemJson))
@@ -2979,7 +3012,7 @@ function Update-QuickCard($rs) {
     $x = $pad
     if ($doi) { $ld = New-Link ('Open at DOI ' + [char]0x2197); $ld.Margin = New-Object System.Windows.Forms.Padding(0); $ld.Left = $x; $ld.Top = $y + (& $u $Ui.small); $ld.Tag = 'https://doi.org/' + $doi; $ld.Add_Click({ Start-Process ([string]$this.Tag) }); $q.Controls.Add($ld); $x += $ld.PreferredWidth + $pad }
     if ($pmid) { $lp = New-Link ('PubMed ' + [char]0x2197); $lp.Margin = New-Object System.Windows.Forms.Padding(0); $lp.Left = $x; $lp.Top = $y + (& $u $Ui.small); $lp.Tag = 'https://pubmed.ncbi.nlm.nih.gov/' + $pmid + '/'; $lp.Add_Click({ Start-Process ([string]$this.Tag) }); $q.Controls.Add($lp) }
-    $yes = & $btn $(if ($rs.asSupp) { 'Yes, a supplement of it' } else { "Yes, that's it" }) 'gold'; $yes.Tag.i = $i
+    $yes = & $btn $(if ($rs.asSupp) { 'Yes, a supplement of it' } else { "Yes, that's it" }) 'primary'; $yes.Tag.i = $i
     $no = & $btn 'No' 'normal'; $no.Tag.i = $i
     $ed = & $btn 'Edit...' 'normal'; $ed.Tag.i = $i
     & $toRight @($ed, $no, $yes)
@@ -2990,7 +3023,7 @@ function Update-QuickCard($rs) {
   } else {
     [void](& $head 'Nothing found'); $y += & $u ($Ui.textH + $Ui.small)
     $l = New-Label 'Paste a DOI, PMID, link or title, or type author + year + a few words:' (Pt $Ui.pad 0) $null; $l.Top = $y; $l.ForeColor = $Muted; $q.Controls.Add($l); $y += & $u ($Ui.textH + $Ui.small)
-    $fb = & $btn 'Find' 'gold'; $fb.Height = & $u $Ui.fieldH; & $toRight @($fb); $fb.Tag.box = $t
+    $fb = & $btn 'Find' 'primary'; $fb.Height = & $u $Ui.fieldH; & $toRight @($fb); $fb.Tag.box = $t
     $t = New-Object System.Windows.Forms.TextBox; $t.Left = $pad; $t.Top = $y; $t.Width = $fb.Left - $pad - (& $u $Ui.inner); $t.Anchor = 'Top, Left, Right'; $t.Text = $rs.search.Text; $t.Tag = $rs
     $q.Controls.Add($t); $fb.Tag.box = $t
     $fb.Add_Click({ $rs = $this.Tag.rs; $rs.search.Text = $this.Tag.box.Text; Find-ForRow $rs })
@@ -3524,7 +3557,7 @@ function Ask-Library($fileName, $labels, [int]$count) {
   })
   $c.SelectedIndex = if ($recent.Count) { 0 } else { $c.Items.Count - 1 }
 
-  $ok = New-Btn 'Add' (Pt 270 228) 90 'gold'
+  $ok = New-Btn 'Add' (Pt 270 228) 90 'primary'
   $d.Controls.Add($ok); $d.AcceptButton = $ok
 
   $no = New-Btn "Don't add" (Pt 366 228) 90 'normal'

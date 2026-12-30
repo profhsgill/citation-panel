@@ -94,8 +94,10 @@ THE REFERENCE FORM (By hand, Edit)
 The fields come in groups: What, Who, Where published, Identifiers (and
 Topics when you edit a library reference). Hints such as "One per line:
 Family, Given" show inside a box while it is empty. Must fields have a *; an
-empty one has an amber edge. The bottom line says which must fields are still
-empty, and the button then reads "Add anyway".
+empty one has an amber edge. The strip at the top says which must fields are
+still empty, and the button then reads "Add anyway". The window keeps one
+height: the fields scroll, the buttons stay at the bottom. It opens at the
+first empty must field, with the cursor in it.
 
 ONE WAY IN
 ----------

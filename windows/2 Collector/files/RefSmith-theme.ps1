@@ -24,6 +24,8 @@ $HoverGrey = Rgb 241 241 241; $DownGrey = Rgb 228 228 228         # a bar item o
 # and its own hover and pressed colours (darker than the shade), so bar items and tabs keep $HoverGrey and $DownGrey
 $BtnShade = Rgb 235 239 245; $BtnEdge = Rgb 201 211 226; $BtnHover = Rgb 227 231 238; $BtnDown = Rgb 214 220 230
 $BtnShadow = [System.Drawing.Color]::FromArgb(41, 18, 32, 56)     # navy at 16%, under a normal button
+# the navy button (primary; approved H5): a clearly lighter navy under the mouse, $Navy2 pressed, a stronger shadow
+$NavyHover = Rgb 44 74 126; $NavyShadow = [System.Drawing.Color]::FromArgb(77, 18, 32, 56)   # navy at 30%
 # the drop area (approved E1b): white, with a faint navy shade inside its dashed edge that fades out $Ui.dropShade in
 $DropShade = [System.Drawing.Color]::FromArgb(28, 45, 59, 92)     # the shade at the edge (11%)
 $LinkBlue = Rgb 29 78 216                                         # links in the Preview
@@ -105,6 +107,8 @@ $Ui = @{
   previewW = 280; previewMinW = 200; splitW = 6   # Show / edit references: the Preview pane, and the bar between it and the list
   textBoxH = 86                  # a box for several lines (PMID / DOI)
   formLabelW = 136               # the reference form: the labels' column; the boxes start after it
+  formH = 560                    # the reference form's height (shorter on a small screen); its fields scroll inside it
+  noteH = 32                     # the strip under a window's band that says what is missing (the reference form)
   multiH = 46                    # a box for names, one per line (authors, editors, topics)
   dot = 7                        # the gold dot before a card's title
   hair = 2                       # a hair's nudge (text against a box, a line inside an edge)
@@ -112,22 +116,23 @@ $Ui = @{
   groupH = 30; rowH = 46; rowMissH = 62; rowIndent = 32; fileShare = 0.55; dropSmallH = 36
   typeBoxW = 200                 # the Type drop-down
   edge = 2                       # the amber edge round an empty must box
-  noteW = 320                    # the words at the left of the reference form's footer
+  noteW = 320                    # the words at the left of the review window's footer
   listCols = @{ Year = 52; 'First author' = 120; Title = 250; Journal = 110; PDF = 44; Cite = 40; Topics = 90; Added = 80 }
 }
 $Script:Tips = New-Object System.Windows.Forms.ToolTip
 
 # ================================================================ drawing parts
-# Buttons, bar items and tabs are rounded; a normal button has a faint shade and a soft shadow; hover = a grey with a gold line along the bottom that follows the rounded
+# Buttons, bar items and tabs are rounded; normal and navy buttons have a soft shadow (normal: a faint shade too), and
+# under the mouse the gold line takes the shadow's place (approved G1: one shape, over the bottom edge); others: hover = a grey with a gold line along the bottom that follows the rounded
 # corners; click = a darker grey; an open tab = pale gold + the gold line.
 # Kinds: normal (white, edge), primary (navy, gold text), gold (gold, navy text), danger (pale red), slate (quiet),
 #        cmd (a bar item: no edge, the bar's colour at rest), cmdDanger (a red bar item), tab (a bar item that can be open).
 $BtnColors = @{
-  normal    = @{ bg = $White; shade = $BtnShade; hover = $BtnHover; down = $BtnDown; fg = $Ink; line = $BtnEdge; shadow = $true }
+  normal    = @{ bg = $White; shade = $BtnShade; hover = $BtnHover; down = $BtnDown; fg = $Ink; line = $BtnEdge; shadow = $BtnShadow }
   cmd       = @{ bg = $null; hover = $HoverGrey; down = $DownGrey; fg = $Navy; line = $null }
   cmdDanger = @{ bg = $null; hover = $HoverGrey; down = $DownGrey; fg = $Red; line = $null }
   tab       = @{ bg = $null; hover = $HoverGrey; down = $DownGrey; fg = $Navy; line = $null }
-  primary   = @{ bg = $Navy; hover = $Navy2; down = $Navy2; fg = $Gold; line = $Navy }
+  primary   = @{ bg = $Navy; hover = $NavyHover; down = $Navy2; fg = $Gold; line = $Navy; shadow = $NavyShadow }
   gold      = @{ bg = $Gold; hover = $GoldHover; down = $GoldDown; fg = $Navy; line = $Gold }
   slate     = @{ bg = $SlateBg; hover = $SlateHover; down = $SlateDown; fg = $Navy2; line = $SlateBg }
   danger    = @{ bg = $DangerBg; hover = $DangerHover; down = $SlateBg; fg = $Red; line = $DangerLine }
@@ -160,6 +165,11 @@ function New-Label([string]$text, $pt, $size) {
   return $l
 }
 
+# F1: a button's gold focus edge shows only once the keyboard has been used in its window (Windows' own rule for focus
+# cues), so a mouse click, or a window closing and handing focus back, leaves no gold edge
+$FocusCues = [System.Windows.Forms.Control].GetProperty('ShowFocusCues', [System.Reflection.BindingFlags]'Instance, NonPublic')
+function Test-FocusCue($c) { if (-not $c.Focused) { return $false }; if (-not $FocusCues) { return $true }; try { return [bool]$FocusCues.GetValue($c, $null) } catch { return $true } }
+
 $PaintBtn = {
   param($s, $e)
   $st = $s.Tag; $pal = $BtnColors[$st.kind]; $g = $e.Graphics
@@ -171,13 +181,15 @@ $PaintBtn = {
   $fg = $pal.fg; $ln = $pal.line
   if (-not $s.Enabled) { $bg = Blend $bg $s.Parent.BackColor 0.55; $fg = Blend $fg $s.Parent.BackColor 0.55; if (-not $flat) { $ln = Blend $ln $s.Parent.BackColor 0.55 } }
   $w = $s.Width; $h = $s.Height
+  $sh = 0; $hov = ($s.Enabled -and $st.hover -and -not $st.open)
   if ($pal.shadow) {
-    # the soft shadow: the button's shape moved down 1, 2 ... px, fainter the further down; the button is drawn over it
+    # the soft shadow: the button's shape moved down 1, 2 ... px, fainter the further down; the button is drawn over it.
+    # Under the mouse there is no shadow: the gold line takes its place (below)
     $sh = [Math]::Max(1, [int]($Ui.shadow * $Scale)); $h = $h - $sh
-    for ($k = $sh; $k -ge 1; $k--) {
+    for ($k = $sh; $k -ge 1 -and -not $hov; $k--) {
       $sp = Get-RoundPath $w $h ($Ui.radius * $Scale) ($Px / 2.0)
       $mx = New-Object System.Drawing.Drawing2D.Matrix; $mx.Translate(0, [single]$k); $sp.Transform($mx); $mx.Dispose()
-      $sc = [System.Drawing.Color]::FromArgb([int]($BtnShadow.A * ($sh - $k + 1) / ($sh + 1)), $BtnShadow)
+      $sc = [System.Drawing.Color]::FromArgb([int]($pal.shadow.A * ($sh - $k + 1) / ($sh + 1)), $pal.shadow)
       if (-not $s.Enabled) { $sc = [System.Drawing.Color]::FromArgb([int]($sc.A * 0.45), $sc) }
       $sb = New-Object System.Drawing.SolidBrush($sc); $g.FillPath($sb, $sp); $sb.Dispose(); $sp.Dispose()
     }
@@ -189,7 +201,7 @@ $PaintBtn = {
     $br = New-Object System.Drawing.Drawing2D.LinearGradientBrush((New-Object System.Drawing.RectangleF(0, 0, $w, $h)), $bg, $c2, [single]90)
   } else { $br = New-Object System.Drawing.SolidBrush($bg) }
   $g.FillPath($br, $path); $br.Dispose()
-  if ($s.Enabled -and ($st.open -or ($st.hover -and -not $st.down)) -and $st.kind -ne 'primary' -and $st.kind -ne 'gold') {
+  if (-not $pal.shadow -and $s.Enabled -and ($st.open -or ($st.hover -and -not $st.down)) -and $st.kind -ne 'primary' -and $st.kind -ne 'gold') {
     # the gold line as the Word panel draws it (inset 0 -3px 0 gold): the rounded shape minus the same shape moved up
     # 3 px, so the line bends up around the bottom corners
     $up = Get-RoundPath $w $h ($Ui.radius * $Scale) ($Px / 2.0)
@@ -198,8 +210,18 @@ $PaintBtn = {
     $gb = New-Object System.Drawing.SolidBrush($Gold); $g.FillRegion($gb, $rg); $gb.Dispose(); $rg.Dispose(); $up.Dispose()
   }
   if (-not $flat) {
-    $edge = if ($s.Focused -and $s.Enabled -and $st.kind -eq 'normal') { $Gold } else { $ln }
+    $edge = if ($s.Enabled -and $st.kind -eq 'normal' -and (Test-FocusCue $s)) { $Gold } elseif ($st.kind -eq 'primary') { $bg } else { $ln }   # navy: its edge is its own colour
     $pen = New-Object System.Drawing.Pen($edge, [single]$Px); $g.DrawPath($pen, $path); $pen.Dispose()
+  }
+  if ($pal.shadow -and $hov -and -not $st.down) {
+    # G1: one gold shape where the shadow was: the button's outline moved down by the shadow's height, minus the outline
+    # moved up so the whole line is $Ui.hoverLine thick; it covers the bottom edge and bends round both corners
+    $dn = Get-RoundPath $w $h ($Ui.radius * $Scale) ($Px / 2.0)
+    $mx = New-Object System.Drawing.Drawing2D.Matrix; $mx.Translate(0, [single]$sh); $dn.Transform($mx); $mx.Dispose()
+    $up = Get-RoundPath $w $h ($Ui.radius * $Scale) ($Px / 2.0)
+    $mx = New-Object System.Drawing.Drawing2D.Matrix; $mx.Translate(0, [single]($sh - [int]($Ui.hoverLine * $Scale))); $up.Transform($mx); $mx.Dispose()
+    $rg = New-Object System.Drawing.Region($dn); $rg.Exclude($up)
+    $gb = New-Object System.Drawing.SolidBrush($Gold); $g.FillRegion($gb, $rg); $gb.Dispose(); $rg.Dispose(); $up.Dispose(); $dn.Dispose()
   }
   $path.Dispose()
   if ($st.icon) {
@@ -245,7 +267,7 @@ function New-Btn([string]$text, $pt, [int]$w, [string]$kind) {
   $b.Add_MouseDown({ $this.Tag.down = $true; $this.Invalidate() })
   $b.Add_MouseUp({ $this.Tag.down = $false; $this.Invalidate() })
   $b.Add_EnabledChanged({ $this.Invalidate() })
-  $b.Add_GotFocus({ $this.Invalidate() }); $b.Add_LostFocus({ $this.Invalidate() })
+  $b.Add_GotFocus({ $this.Invalidate() }); $b.Add_LostFocus({ $this.Invalidate() }); $b.Add_ChangeUICues({ $this.Invalidate() })
   return $b
 }
 
@@ -420,11 +442,11 @@ function Show-Message([object[]]$a) {
   $mk = { param($t, $kind, $res, [int]$x) $b = New-Btn $t (Pt $x ([int](($Ui.footH - $Ui.btnH) / 2))) $Ui.dlgBtnW $kind; $b.DialogResult = $res; $foot.Controls.Add($b); $b }
   if ($buttons -eq 'YesNo') {
     $no = & $mk 'No' 'normal' 'No' ($w - $Ui.margin - 2 * $Ui.dlgBtnW - $Ui.inner)
-    $yes = & $mk 'Yes' $(if ($icon -eq 'Warning') { 'danger' } else { 'gold' }) 'Yes' ($w - $Ui.margin - $Ui.dlgBtnW)
+    $yes = & $mk 'Yes' $(if ($icon -eq 'Warning') { 'danger' } else { 'primary' }) 'Yes' ($w - $Ui.margin - $Ui.dlgBtnW)
     $d.CancelButton = $no; $d.AcceptButton = $(if ($noFirst) { $no } else { $yes })
     $first = $(if ($noFirst) { $no } else { $yes })
   } else {
-    $ok = & $mk 'OK' 'gold' 'OK' ($w - $Ui.margin - $Ui.dlgBtnW); $d.AcceptButton = $ok; $d.CancelButton = $ok; $first = $ok
+    $ok = & $mk 'OK' 'primary' 'OK' ($w - $Ui.margin - $Ui.dlgBtnW); $d.AcceptButton = $ok; $d.CancelButton = $ok; $first = $ok
   }
   $d.Add_Shown({ $first.Focus() })
   $r = if ($owner) { $d.ShowDialog($owner) } else { $d.ShowDialog() }
