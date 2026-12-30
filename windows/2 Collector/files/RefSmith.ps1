@@ -697,7 +697,7 @@ function Set-Pill([bool]$isPaused) {
 
 # Tabs (the theme's bar): Library, Monitor, References, About; under the open page, the activity log.
 # Opens on Library while no library is chosen, otherwise on References.
-$TabBar = New-Bar $Form ($Ui.headerH + $Ui.goldLine)
+$TabBar = New-Bar $Form ($Ui.headerH + $Ui.goldLine) -Hang
 $TabTop = [int]($TabBar.Bottom / $Scale)
 $Pages = [ordered]@{}; $Tabs = @{}
 foreach ($t in @(@('library', 'Library'), @('monitor', 'Monitor'), @('refs', 'References'), @('about', 'About'))) {
@@ -2367,7 +2367,7 @@ function Show-PdfReview($findings, [string]$heading, [string]$subheading, $keepP
   # one group: a tinted heading with an "All" box, then its rows
   $R.groupDefs = @(
     @{ key = 'ready'; title = 'Ready'; text = 'Found with confidence'; bg = $OkBg; fg = $OkText; tint = $SoftBg; all = $true }
-    @{ key = 'need'; title = 'Needs your attention'; text = 'Not sure, or details missing: click a row to fix it'; bg = $OpenGold; fg = $WarnDark; tint = $WarnBg; all = $true }
+    @{ key = 'need'; title = 'Needs your attention'; text = ([string][char]0x2193 + ' Click a row below to fix it'); bg = $OpenGold; fg = $WarnDark; tint = $WarnBg; all = $true }
     @{ key = 'skip'; title = 'Skipped'; text = 'Nothing to do'; bg = $Slate; fg = $Navy; tint = $SoftBg; all = $false }
     @{ key = 'added'; title = 'Added'; text = 'Filed in Papers, in their folders'; bg = $Slate; fg = $Navy; tint = $SoftBg; all = $false }
   )
@@ -2454,6 +2454,7 @@ function New-GroupHeader($gd, [int]$at) {
   $pill.BackColor = $gd.bg; $pill.ForeColor = $gd.fg; $pill.Padding = New-Object System.Windows.Forms.Padding([int]($Ui.small * $Scale), 0, [int]($Ui.small * $Scale), [int]($Ui.hair * $Scale))
   $gh.Controls.Add($pill); $g.pill = $pill
   $gt = New-Label $gd.text (Pt 0 $gy) $null; $gt.AutoSize = $true; $gt.Font = $Small; $gt.ForeColor = $Muted; $gt.BackColor = $gd.tint
+  if ($gd.key -eq 'need') { $gt.Font = $SmallBold; $gt.ForeColor = $Navy }   # what to do, so it is seen (each row says what it lacks)
   $gh.Controls.Add($gt); $g.text = $gt
   $fold = New-Link 'Collapse'; $fold.BackColor = $gd.tint; $fold.Anchor = 'Top, Right'; $fold.Tag = $g
   $gh.Controls.Add($fold); $fold.Location = New-Object System.Drawing.Point(($gh.Width - $fold.PreferredWidth - [int]($Ui.margin * $Scale)), [int]($gy * $Scale))
@@ -2682,19 +2683,22 @@ function New-ReviewRow($f, [string]$group, $g) {
   $chip.Padding = New-Object System.Windows.Forms.Padding([int]($Ui.small * $Scale), 0, [int]($Ui.small * $Scale), 0)
   $row.Controls.Add($chip); $rs.chip = $chip
   $sub = New-Object System.Windows.Forms.FlowLayoutPanel
-  $sub.Location = (Pt $Ui.rowIndent ($Ui.small + $Ui.textH + $Ui.hair)); $sub.AutoSize = $false; $sub.Size = New-Object System.Drawing.Size([int]($w - ($Ui.rowIndent + $Ui.margin) * $Scale), [int]($Ui.textH * $Scale))
+  $sub.Location = (Pt $Ui.rowIndent ($Ui.small + $Ui.textH + $Ui.hair)); $sub.AutoSize = $false; $sub.Size = New-Object System.Drawing.Size([int]($w - ($Ui.rowIndent + $Ui.margin) * $Scale), [int]($Ui.miniBtnH * $Scale))
   $sub.Anchor = 'Top, Left, Right'; $sub.WrapContents = $false; $sub.BackColor = [System.Drawing.Color]::White
   $file = New-Object System.Windows.Forms.Label; $file.AutoSize = $true; $file.Font = $Small; $file.ForeColor = $Muted; $file.Margin = New-Object System.Windows.Forms.Padding(0)
   $file.AutoSize = $false; $file.AutoEllipsis = $true; $file.Height = [int]($Ui.check * $Scale)
+  $file.Margin = New-Object System.Windows.Forms.Padding(0, [int](($Ui.miniBtnH - $Ui.check) / 2 * $Scale), 0, 0)   # in the middle of the small buttons' height
   $sub.Controls.Add($file); $rs.file = $file
   if ($f.path) {   # a reference with no PDF has nothing to open
-    $open = New-IconLink ([char]0xE8A5) 'Open PDF'; $open.Tag = $rs
-    $open.Add_Click({ $p = $this.Tag.f.path; if (Test-Path -LiteralPath $p) { try { Start-Process -FilePath $p } catch { [void](Show-Message @($Script:Review.dialog, ('Could not open it: ' + $_.Exception.Message), $AppName)) } } })
+    $open = New-MiniBtn 'PDF' 'Open the PDF'; $open.Tag.rs = $rs
+    $open.Margin = New-Object System.Windows.Forms.Padding([int]($Ui.pad * $Scale), 0, 0, 0)
+    $open.Add_Click({ $p = $this.Tag.rs.f.path; if (Test-Path -LiteralPath $p) { try { Start-Process -FilePath $p } catch { [void](Show-Message @($Script:Review.dialog, ('Could not open it: ' + $_.Exception.Message), $AppName)) } } })
     $sub.Controls.Add($open)
   }
   if ($group -eq 'need') {
-    $sch = New-IconLink ([char]0xE721) 'Search Google Scholar'; $sch.Tag = $rs; $rs.scholar = $sch
-    $sch.Add_Click({ Start-Process ('https://scholar.google.com/scholar?q=' + [Uri]::EscapeDataString((Get-ScholarQuery $this.Tag.f))) })
+    $sch = New-MiniBtn 'Google Scholar' 'Search Google Scholar'; $sch.Tag.rs = $rs; $rs.scholar = $sch
+    $sch.Margin = New-Object System.Windows.Forms.Padding([int]($Ui.inner * $Scale), 0, 0, 0)
+    $sch.Add_Click({ Start-Process ('https://scholar.google.com/scholar?q=' + [Uri]::EscapeDataString((Get-ScholarQuery $this.Tag.rs.f))) })
     $sub.Controls.Add($sch)
   }
   if ($group -ne 'skip') {
@@ -2703,7 +2707,7 @@ function New-ReviewRow($f, [string]$group, $g) {
     $sub.Controls.Add($tg); $rs.toggle = $tg; Set-Toggle $rs $(if ($group -eq 'need') { 'Fix' } else { 'Change' })
   }
   $row.Controls.Add($sub)
-  $miss = New-Label '' (Pt $Ui.rowIndent ($Ui.small + 2 * ($Ui.textH + $Ui.hair) + $Ui.hair)) $null; $miss.Font = $SemiBold; $miss.ForeColor = $WarnText; $miss.Visible = $false; $miss.Tag = $rs
+  $miss = New-Label '' (Pt $Ui.rowIndent ($Ui.small + $Ui.textH + $Ui.hair + $Ui.miniBtnH + 2 * $Ui.hair)) $null; $miss.Font = $SemiBold; $miss.ForeColor = $WarnText; $miss.Visible = $false; $miss.Tag = $rs
   $row.Controls.Add($miss); $rs.miss = $miss
   if ($group -ne 'skip') {
     # the whole row opens it (its words too), not only the icon
@@ -2779,7 +2783,6 @@ function Switch-Fix($rs) {
   if ($rs.fix -and $rs.fix.Visible) { Close-Fix $rs; return }
   if ($Script:FixTarget -and $Script:FixTarget -ne $rs) { Close-Fix $Script:FixTarget }
   if (-not $rs.fix) { New-FixPanel $rs }
-  $rs.moreShown = $false        # every time a row opens: its card, with "Other ways to fix" closed
   # a Ready row: the paper it found is shown first, so it can be read before adding
   if (-not $rs.addedCurrent -and $rs.f.action -eq 'add' -and $rs.f.itemJson) {
     $rs.addedCurrent = $true
@@ -2787,7 +2790,8 @@ function Switch-Fix($rs) {
       $rs.f.candidates = @([pscustomobject]@{ label = $rs.f.label; itemJson = $rs.f.itemJson; score = 1.0 }) + @(@($rs.f.candidates) | Where-Object { $_ })
     }
   }
-  Set-Candidates $rs
+  if ($rs.open) { Open-FixWay $rs $rs.open }    # every time a row opens: no way open
+  Update-FixPanel $rs
   $rs.fix.Visible = $true; $Script:FixTarget = $rs
   Set-Toggle $rs 'Close'
   Set-FixLayout $rs
@@ -2804,70 +2808,89 @@ function Close-Fix($rs) {
 }
 
 function New-FixPanel($rs) {
+  # An open row (approved 2026-12-30): a preview of the required fields (missing ones marked) with links to see the
+  # reference; 1. classify the PDF; 2. a row of two-line buttons hanging from a line, each opening its own section:
+  # Use DOI or title, Use citation file, Type by hand, Check suggestions (when RefSmith has some), Remove (not a paper).
+  # Nothing is searched by itself when a row opens.
   $fw = [int]($rs.row.Width - ($Ui.rowIndent + $Ui.margin) * $Scale)
   $p = New-Object System.Windows.Forms.Panel
   $p.Location = New-Object System.Drawing.Point([int]($Ui.rowIndent * $Scale), (Get-RowBase $rs)); $p.Width = $fw; $p.BackColor = $FixBg; $p.Anchor = 'Top, Left, Right'
   $p.Add_Paint({ param($s, $e) $pen = New-Object System.Drawing.Pen($FixLine, [single]$Px); $e.Graphics.DrawRectangle($pen, 0, 0, $s.Width - $Px, $s.Height - $Px); $pen.Dispose() })
-  $iw = [int]($fw - 2 * $Ui.pad * $Scale)          # the width inside the panel
-  $mk = { param($t) $l = New-Label $t (Pt $Ui.pad 0) (Sz ($fw / $Scale - 2 * $Ui.pad) $Ui.textH); $l.Font = $FixHeadFont; $l.ForeColor = $FixLabel; $l.Anchor = 'Top, Left, Right'; $l }
-  $rs.lblKind = & $mk 'This PDF is'
-  $rs.kind = New-Object System.Windows.Forms.Panel; $rs.kind.Location = (Pt $Ui.pad 0); $rs.kind.Size = New-Object System.Drawing.Size($iw, [int]($Ui.lineH * $Scale)); $rs.kind.Anchor = 'Top, Left, Right'; $rs.kind.BackColor = $FixBg
-  $rs.kindPaper = New-Object System.Windows.Forms.RadioButton; $rs.kindPaper.Text = 'the paper itself'; $rs.kindPaper.AutoSize = $true; $rs.kindPaper.Location = (Pt 0 0); $rs.kindPaper.BackColor = $FixBg
-  $rs.kindSupp = New-Object System.Windows.Forms.RadioButton; $rs.kindSupp.Text = 'a supplement to a paper'; $rs.kindSupp.AutoSize = $true; $rs.kindSupp.Location = (Pt ($Ui.margin + $Ui.formLabelW) 0); $rs.kindSupp.BackColor = $FixBg
+  $iw = [int]($fw - 2 * $Ui.pad * $Scale)                          # the width inside the panel
+  $si = $Ui.stepNum + $Ui.inner                                   # a step's contents start after its number (units)
+  $sw = $iw - [int]($si * $Scale)                                  # and are this wide
+  $rs.si = $si; $rs.sw = $sw
+  $edgePaint = { param($s, $e) $pen = New-Object System.Drawing.Pen($FixLine, [single]$Px); $e.Graphics.DrawRectangle($pen, 0, 0, $s.Width - $Px, $s.Height - $Px); $pen.Dispose() }
+  # the preview
+  $rs.pvCap = New-Label 'PREVIEW' (Pt $Ui.pad 0) $null; $rs.pvCap.Font = $CapsFont; $rs.pvCap.ForeColor = $Muted; $rs.pvCap.BackColor = $FixBg
+  $rs.pv = New-Object System.Windows.Forms.Panel; $rs.pv.Location = (Pt $Ui.pad 0); $rs.pv.Width = $iw; $rs.pv.Anchor = 'Top, Left, Right'
+  $rs.pv.BackColor = [System.Drawing.Color]::White; $rs.pv.Add_Paint($edgePaint)
+  # 1. classify this PDF file
+  $rs.n1 = New-StepNumber '1'; $rs.n1.Left = [int]($Ui.pad * $Scale)
+  $rs.s1 = New-Label 'Classify this PDF file' (Pt ($Ui.pad + $si) 0) $null; $rs.s1.Font = $Bold; $rs.s1.ForeColor = $Navy; $rs.s1.BackColor = $FixBg
+  $rs.s1h = New-Label '(use the links above to see it)' (Pt 0 0) $null; $rs.s1h.ForeColor = $Muted; $rs.s1h.BackColor = $FixBg
+  $rs.kind = New-Object System.Windows.Forms.Panel; $rs.kind.Location = (Pt ($Ui.pad + $si) 0); $rs.kind.Size = New-Object System.Drawing.Size($sw, [int]($Ui.lineH * $Scale)); $rs.kind.Anchor = 'Top, Left, Right'; $rs.kind.BackColor = $FixBg
+  $rs.kindPaper = New-Object System.Windows.Forms.RadioButton; $rs.kindPaper.Text = 'An article'; $rs.kindPaper.AutoSize = $true; $rs.kindPaper.Location = (Pt 0 0); $rs.kindPaper.BackColor = $FixBg
+  $rs.kindSupp = New-Object System.Windows.Forms.RadioButton; $rs.kindSupp.Text = 'Supplement to an article'; $rs.kindSupp.AutoSize = $true; $rs.kindSupp.Location = (Pt $Ui.formLabelW 0); $rs.kindSupp.BackColor = $FixBg
   $rs.kind.Controls.Add($rs.kindPaper); $rs.kind.Controls.Add($rs.kindSupp)
   $rs.asSupp = [bool]$rs.f.supp
   if ($rs.asSupp) { $rs.kindSupp.Checked = $true } else { $rs.kindPaper.Checked = $true }
   $rs.kindSupp.Tag = $rs
-  $rs.kindSupp.Add_CheckedChanged({ $rs = $this.Tag; $rs.asSupp = $this.Checked; Set-KindWords $rs; if ($rs.det.Visible) { Show-Details $rs ([int]$rs.detIndex) } })
-  $rs.lblCands = & $mk 'Possible papers'
-  $rs.cands = New-Object System.Windows.Forms.Panel; $rs.cands.Location = (Pt $Ui.pad 0); $rs.cands.Width = $iw; $rs.cands.Anchor = 'Top, Left, Right'; $rs.cands.BackColor = $FixBg
-  $rs.lblSearch = & $mk 'Paste a DOI, PMID, link or title, or type author + year + a few words'
-  $rs.btnFind = New-AutoBtn 'Find' 0 0; $rs.btnFind.Height = [int]($Ui.fieldH * $Scale); $rs.btnFind.Anchor = 'Top, Right'; $rs.btnFind.Left = $fw - [int]($Ui.pad * $Scale) - $rs.btnFind.Width; $rs.btnFind.Tag.rs = $rs
-  $rs.search = New-Object System.Windows.Forms.TextBox; $rs.search.Location = (Pt $Ui.pad 0); $rs.search.Width = $rs.btnFind.Left - [int](($Ui.pad + $Ui.inner) * $Scale); $rs.search.Anchor = 'Top, Left, Right'
-  $rs.msg = New-Label '' (Pt $Ui.pad 0) (Sz ($fw / $Scale - 2 * $Ui.pad) $Ui.textH); $rs.msg.Font = $Small; $rs.msg.ForeColor = $Muted; $rs.msg.Anchor = 'Top, Left, Right'
-  $rs.lblFile = & $mk 'Or use a citation file'
+  $rs.kindSupp.Add_CheckedChanged({ $rs = $this.Tag; $rs.asSupp = $this.Checked; Set-KindWords $rs })
+  # 2. the ways, as two-line buttons hanging from a line (the line turns gold while one is open)
+  $rs.n2 = New-StepNumber '2'; $rs.n2.Left = [int]($Ui.pad * $Scale)
+  $rs.s2 = New-Label '' (Pt ($Ui.pad + $si) 0) $null; $rs.s2.Font = $Bold; $rs.s2.ForeColor = $Navy; $rs.s2.BackColor = $FixBg
+  $rs.s2h = New-Label '(choose a way)' (Pt 0 0) $null; $rs.s2h.ForeColor = $Muted; $rs.s2h.BackColor = $FixBg
+  $rs.rule = New-Object System.Windows.Forms.Panel; $rs.rule.Location = (Pt ($Ui.pad + $si) 0); $rs.rule.Size = New-Object System.Drawing.Size($sw, [int]($Ui.hair * $Scale)); $rs.rule.BackColor = $Line; $rs.rule.Anchor = 'Top, Left, Right'
+  $rs.ways = [ordered]@{}
+  $rs.ways['find'] = New-T2Btn 'Use' 'DOI or title' 'normal' -Hang
+  $rs.ways['file'] = New-T2Btn 'Use' 'citation file' 'normal' -Hang
+  $rs.ways['hand'] = New-T2Btn 'Type by' 'hand' 'normal' -Hang
+  $rs.ways['sugg'] = New-T2Btn 'Check' 'suggestions' 'normal' -Hang
+  $x = [int](($Ui.pad + $si) * $Scale)
+  foreach ($k in @($rs.ways.Keys)) { $b = $rs.ways[$k]; $b.Left = $x; $x += $b.Width + [int]($Ui.small * $Scale); $b.Tag.rs = $rs; $b.Tag.way = $k; $b.Add_Click({ Open-FixWay $this.Tag.rs $this.Tag.way }) }
+  $rs.btnRemove = New-T2Btn 'Remove' 'Not a paper' 'danger' -Hang; $rs.btnRemove.Tag.rs = $rs
+  $rs.btnRemove.Left = [int]($Ui.pad * $Scale) + $iw - $rs.btnRemove.Width; $rs.btnRemove.Anchor = 'Top, Right'
+  $Script:Tips.SetToolTip($rs.btnRemove, 'This PDF is not a paper: it is not added')
+  # the sections (one open at a time), under the buttons
+  $mkSec = { $s = New-Object System.Windows.Forms.Panel; $s.Location = (Pt ($Ui.pad + $si) 0); $s.Width = $sw; $s.Anchor = 'Top, Left, Right'; $s.BackColor = [System.Drawing.Color]::White; $s.Visible = $false; $s.Add_Paint($edgePaint); $s }
+  $mkHint = { param($t) $l = New-Label $t (Pt $Ui.pad $Ui.inner) (Sz ($sw / $Scale - 2 * $Ui.pad) $Ui.textH); $l.Font = $Small; $l.ForeColor = $Muted; $l.Anchor = 'Top, Left, Right'; $l }
+  $mkList = { $l = New-Object System.Windows.Forms.Panel; $l.Location = (Pt $Ui.pad 0); $l.Width = $sw - [int](2 * $Ui.pad * $Scale); $l.Height = 0; $l.Anchor = 'Top, Left, Right'; $l.BackColor = [System.Drawing.Color]::White; $l }
+  $rs.secs = @{}
+  # Use DOI or title
+  $s = & $mkSec; $rs.secs['find'] = $s
+  $h = & $mkHint 'Paste a DOI, PMID or link, or type the title (or author + year + a few words).'
+  $rs.btnFind = New-AutoBtn 'Find' 0 0; $rs.btnFind.Height = [int]($Ui.fieldH * $Scale); $rs.btnFind.Anchor = 'Top, Right'; $rs.btnFind.Tag.rs = $rs
+  $rs.btnFind.Left = $sw - [int]($Ui.pad * $Scale) - $rs.btnFind.Width; $rs.btnFind.Top = [int](($Ui.inner + $Ui.textH + $Ui.small) * $Scale)
+  $rs.search = New-Object System.Windows.Forms.TextBox; $rs.search.Location = New-Object System.Drawing.Point([int]($Ui.pad * $Scale), $rs.btnFind.Top); $rs.search.Width = $rs.btnFind.Left - [int](($Ui.pad + $Ui.inner) * $Scale); $rs.search.Anchor = 'Top, Left, Right'
+  $rs.foundList = & $mkList; $rs.foundList.Top = $rs.btnFind.Top + [int](($Ui.fieldH + $Ui.inner) * $Scale)
+  foreach ($c in $h, $rs.search, $rs.btnFind, $rs.foundList) { $s.Controls.Add($c) }
+  # Use citation file
+  $s = & $mkSec; $rs.secs['file'] = $s
+  $h = & $mkHint 'Download it from the publisher''s page (.ris .nbib .bib .enw), then drop it here or choose it. One you download while this is open is used here by itself.'
+  $h.Height = [int](2 * $Ui.textH * $Scale)
   $rs.drop = New-Object System.Windows.Forms.Label
-  $rs.drop.Text = 'Drop a citation file here (.ris .nbib .bib .enw), or click to choose one.' + "`r`n" + 'A citation file you download from the journal page now is used here by itself.'
-  $rs.drop.TextAlign = 'MiddleCenter'; $rs.drop.Location = (Pt $Ui.pad 0); $rs.drop.Size = New-Object System.Drawing.Size($iw, [int]($Ui.dropSmallH * $Scale)); $rs.drop.Anchor = 'Top, Left, Right'
+  $rs.drop.Text = 'Drop the citation file here, or click to choose it'
+  $rs.drop.TextAlign = 'MiddleCenter'; $rs.drop.Location = (Pt $Ui.pad ($Ui.inner + 2 * $Ui.textH + $Ui.small)); $rs.drop.Size = New-Object System.Drawing.Size(($sw - [int](2 * $Ui.pad * $Scale)), [int]($Ui.dropSmallH * $Scale)); $rs.drop.Anchor = 'Top, Left, Right'
   $rs.drop.BackColor = [System.Drawing.Color]::White; $rs.drop.ForeColor = $Muted; $rs.drop.Font = $Small; $rs.drop.Cursor = $HandCursor; $rs.drop.AllowDrop = $true; $rs.drop.Tag = $rs
   $rs.drop.Add_Paint({ param($s, $e) $pen = New-Object System.Drawing.Pen($Line, [single]($Px * 1.5)); $pen.DashStyle = [System.Drawing.Drawing2D.DashStyle]::Dash
     $e.Graphics.DrawRectangle($pen, [int]$Px, [int]$Px, $s.Width - 2 * $Px, $s.Height - 2 * $Px); $pen.Dispose() })
-  $rs.btnHand = New-AutoBtn 'Type by hand...' 0 0; $rs.btnHand.Height = [int]($Ui.smallBtnH * $Scale); $rs.btnHand.Tag.rs = $rs
-  $rs.btnRemove = New-AutoBtn 'Not a paper: remove' 0 0 'danger'; $rs.btnRemove.Height = [int]($Ui.smallBtnH * $Scale); $rs.btnRemove.Tag.rs = $rs
-  [void](Set-InRow @($rs.btnHand, $rs.btnRemove) $Ui.pad 0)
-  # the chosen paper, in full: read it (and open it at its DOI) before confirming
-  $dw = $iw
-  $rs.det = New-Object System.Windows.Forms.Panel; $rs.det.Location = (Pt $Ui.pad 0); $rs.det.Width = $dw; $rs.det.Anchor = 'Top, Left, Right'
-  $rs.det.BackColor = [System.Drawing.Color]::White; $rs.det.Visible = $false
-  $rs.det.Add_Paint({ param($s, $e) $pen = New-Object System.Drawing.Pen($FixLine, [single]$Px); $e.Graphics.DrawRectangle($pen, 0, 0, $s.Width - $Px, $s.Height - $Px); $pen.Dispose() })
-  $rs.detText = New-Object System.Windows.Forms.Label; $rs.detText.AutoSize = $false; $rs.detText.Location = (Pt $Ui.pad $Ui.inner); $rs.detText.Width = [int]($dw - 2 * $Ui.pad * $Scale)
-  $rs.detText.Anchor = 'Top, Left, Right'; $rs.detText.ForeColor = $Ink; $rs.detText.BackColor = [System.Drawing.Color]::White; $rs.detText.UseMnemonic = $false
-  $rs.detLinks = New-Object System.Windows.Forms.FlowLayoutPanel; $rs.detLinks.Location = (Pt $Ui.pad 0); $rs.detLinks.Size = New-Object System.Drawing.Size([int]($dw / 3), [int]($Ui.lineH * $Scale))
-  $rs.detLinks.WrapContents = $false; $rs.detLinks.BackColor = [System.Drawing.Color]::White; $rs.detLinks.Anchor = 'Top, Left, Right'
-  $rs.lnkDoi = New-Link ('Open at DOI ' + [char]0x2197); $rs.lnkDoi.Margin = New-Object System.Windows.Forms.Padding(0, [int]($Ui.small * $Scale), [int]($Ui.pad * $Scale), 0)
-  $rs.lnkPm = New-Link ('PubMed ' + [char]0x2197); $rs.lnkPm.Margin = New-Object System.Windows.Forms.Padding(0, [int]($Ui.small * $Scale), 0, 0)
-  $rs.lnkDoi.Add_Click({ if ($this.Tag) { Start-Process ([string]$this.Tag) } }); $rs.lnkPm.Add_Click({ if ($this.Tag) { Start-Process ([string]$this.Tag) } })
-  $rs.detLinks.Controls.Add($rs.lnkDoi); $rs.detLinks.Controls.Add($rs.lnkPm)
-  # Edit..., Cancel, Confirm: to the right edge, $Ui.inner apart (Confirm wide enough for "Confirm as supplement")
-  $rs.btnConfirm = New-Btn 'Confirm' (Pt 0 0) (Get-BtnW 'Confirm as supplement') 'primary'
-  $rs.btnCancel = New-AutoBtn 'Cancel' 0 0; $rs.btnEdit = New-AutoBtn 'Edit...' 0 0
-  $bx = $dw - [int]($Ui.pad * $Scale)
-  foreach ($b in $rs.btnConfirm, $rs.btnCancel, $rs.btnEdit) { $b.Height = [int]($Ui.smallBtnH * $Scale); $b.Anchor = 'Top, Right'; $bx -= $b.Width; $b.Left = $bx; $bx -= [int]($Ui.inner * $Scale); $b.Tag.rs = $rs }
-  foreach ($c in $rs.detText, $rs.detLinks, $rs.btnConfirm, $rs.btnCancel, $rs.btnEdit) { $rs.det.Controls.Add($c) }
-  # The card for this row comes first (Update-QuickCard): missing details, "Is this the paper?", or nothing found.
-  # Every other way to fix it is under "Other ways to fix" (all of it, as before).
-  $rs.quick = New-Object System.Windows.Forms.Panel; $rs.quick.Location = (Pt $Ui.pad $Ui.inner); $rs.quick.Width = $iw; $rs.quick.Anchor = 'Top, Left, Right'
-  $rs.quick.BackColor = [System.Drawing.Color]::White
-  $rs.quick.Add_Paint({ param($s, $e) $pen = New-Object System.Drawing.Pen($FixLine, [single]$Px); $e.Graphics.DrawRectangle($pen, 0, 0, $s.Width - $Px, $s.Height - $Px); $pen.Dispose() })
-  $rs.lnkMore = New-Object System.Windows.Forms.Label; $rs.lnkMore.AutoSize = $true; $rs.lnkMore.Font = $LinkFont; $rs.lnkMore.ForeColor = $Navy2; $rs.lnkMore.Cursor = $HandCursor
-  $rs.lnkMore.Location = (Pt $Ui.pad 0); $rs.lnkMore.Tag = $rs; $rs.lnkMore.BackColor = $FixBg
-  $rs.lnkMore.Add_Click({ $rs = $this.Tag; $rs.moreShown = -not $rs.moreShown; Set-FixLayout $rs })
-  $rs.more = New-Object System.Windows.Forms.Panel; $rs.more.Location = (Pt 0 0); $rs.more.Width = $fw; $rs.more.Anchor = 'Top, Left, Right'; $rs.more.BackColor = $FixBg
-  foreach ($c in $rs.lblKind, $rs.kind, $rs.lblCands, $rs.cands, $rs.det, $rs.lblSearch, $rs.search, $rs.btnFind, $rs.msg, $rs.lblFile, $rs.drop, $rs.btnHand, $rs.btnRemove) { $rs.more.Controls.Add($c) }
-  foreach ($c in $rs.quick, $rs.lnkMore, $rs.more) { $p.Controls.Add($c) }
-  $rs.moreShown = $false
+  $rs.fileList = & $mkList; $rs.fileList.Top = $rs.drop.Bottom + [int]($Ui.inner * $Scale)
+  foreach ($c in $h, $rs.drop, $rs.fileList) { $s.Controls.Add($c) }
+  # Type by hand (filled in when it opens)
+  $s = & $mkSec; $rs.secs['hand'] = $s
+  # Check suggestions
+  $s = & $mkSec; $rs.secs['sugg'] = $s
+  $rs.suggList = & $mkList; $rs.suggList.Top = [int]($Ui.inner * $Scale); $s.Controls.Add($rs.suggList)
+  # what is happening (looking up, found, still missing...)
+  $rs.msg = New-Label '' (Pt ($Ui.pad + $si) 0) (Sz ($sw / $Scale) $Ui.textH); $rs.msg.AutoEllipsis = $false; $rs.msg.Font = $Small; $rs.msg.ForeColor = $Muted; $rs.msg.Anchor = 'Top, Left, Right'; $rs.msg.BackColor = $FixBg
+  foreach ($c in $rs.pvCap, $rs.pv, $rs.n1, $rs.s1, $rs.s1h, $rs.kind, $rs.n2, $rs.s2, $rs.s2h, $rs.rule) { $p.Controls.Add($c) }
+  foreach ($k in @($rs.ways.Keys)) { $p.Controls.Add($rs.ways[$k]) }
+  $p.Controls.Add($rs.btnRemove)
+  foreach ($k in @($rs.secs.Keys)) { $p.Controls.Add($rs.secs[$k]) }
+  $p.Controls.Add($rs.msg)
+  $rs.open = ''; $rs.found = @(); $rs.fileCands = @(); $rs.fileName = ''
   $rs.fix = $p; $rs.row.Controls.Add($p)
-  Set-KindWords $rs
   if ($rs.f.clues -and $rs.f.clues.title -and $rs.group -eq 'need') { $rs.search.Text = [string]$rs.f.clues.title }
 
   $rs.btnFind.Add_Click({ Find-ForRow $this.Tag.rs })
@@ -2880,21 +2903,6 @@ function New-FixPanel($rs) {
   })
   $rs.drop.Add_DragEnter({ param($s, $e) if ($e.Data.GetDataPresent([System.Windows.Forms.DataFormats]::FileDrop)) { $e.Effect = [System.Windows.Forms.DragDropEffects]::Copy } })
   $rs.drop.Add_DragDrop({ param($s, $e) $files = @($e.Data.GetData([System.Windows.Forms.DataFormats]::FileDrop)); if ($files.Count) { Use-CitationFileForRow $s.Tag ([string]$files[0]) } })
-  $rs.btnConfirm.Add_Click({ Confirm-Candidate $this.Tag.rs ([int]$this.Tag.rs.detIndex) })
-  $rs.btnEdit.Add_Click({ Edit-Candidate $this.Tag.rs ([int]$this.Tag.rs.detIndex) })
-  $rs.btnCancel.Add_Click({ Remove-Candidate $this.Tag.rs ([int]$this.Tag.rs.detIndex) })
-  $rs.btnHand.Add_Click({
-    $rs = $this.Tag.rs; $pre = @{}
-    if ($rs.f.clues) { $pre['title'] = $rs.f.clues.title; $pre['year'] = $rs.f.clues.year; $pre['DOI'] = $rs.f.clues.doi; $pre['author'] = $rs.f.clues.author }
-    $newId = Show-HandForm 'article-journal' $pre $Script:Review.dialog
-    if ($newId) {
-      $rs.f.action = 'attach'; $rs.f.id = $newId; $rs.f.itemJson = ''
-      $rs.f.supp = [bool]$rs.asSupp
-      if ($rs.f.supp) { $rs.f.paperPdf = [bool](ConvertFrom-Json (Invoke-Reader 'rsItemInfo' @((Read-TextFile (Get-CurrentLibrary)), $newId))).pdf }
-      $rs.f.label = [string](ConvertFrom-Json (Invoke-Reader 'rsItemInfo' @((Read-TextFile (Get-CurrentLibrary)), $newId))).label
-      Complete-RowFix $rs
-    }
-  })
   $rs.btnRemove.Add_Click({
     $rs = $this.Tag.rs; Close-Fix $rs
     $rs.f.action = 'remove'
@@ -2904,42 +2912,33 @@ function New-FixPanel($rs) {
   })
 }
 
-# Confirm (or "Yes, that's it"): this possible paper is the one.
-function Confirm-Candidate($rs, [int]$i) {
-  $c = @($rs.f.candidates | Where-Object { $_ })[$i]
-  if (-not $c) { return }
-  $rs.f.action = 'add'; $rs.f.itemJson = [string]$c.itemJson; $rs.f.label = [string]$c.label; $rs.f.id = ''
-  Set-RowSupp $rs
-  $rs.msg.Text = ''
-  Complete-RowFix $rs
+# Opens one way (its section) and closes the others; the same button again closes it.
+function Open-FixWay($rs, [string]$key) {
+  $rs.open = $(if ($rs.open -eq $key) { '' } else { $key })
+  foreach ($k in @($rs.ways.Keys)) { $rs.ways[$k].Tag.open = ($k -eq $rs.open); $rs.ways[$k].Invalidate() }
+  foreach ($k in @($rs.secs.Keys)) { $rs.secs[$k].Visible = ($k -eq $rs.open) }
+  $rs.rule.BackColor = $(if ($rs.open) { $Gold } else { $Line })
+  if ($rs.open) { Update-Section $rs $rs.open }
+  Set-FixLayout $rs
+  if ($rs.open -eq 'find') { $rs.search.Focus() | Out-Null; $rs.search.SelectAll() }
 }
-# Edit: this paper in the Add by hand form, filled in. Save changes only this possible paper (not the library);
-# Confirm then takes the edited one.
-function Edit-Candidate($rs, [int]$i) {
-  $c = @($rs.f.candidates | Where-Object { $_ })[$i]
-  if (-not $c) { return }
-  $e = Show-HandForm '' $null $Script:Review.dialog -EditItemJson ([string]$c.itemJson)
-  if ($e -and $e.itemJson) {
-    # a Ready row whose paper is this one: it takes the edited paper too, so Add selected adds what was edited
-    if ($rs.f.action -eq 'add' -and [string]$rs.f.itemJson -eq [string]$c.itemJson) { $rs.f.itemJson = [string]$e.itemJson; $rs.f.label = [string]$e.label; Invoke-Gate $rs.f; Set-RowText $rs }
-    $c.itemJson = [string]$e.itemJson; $c.label = [string]$e.label
-    Show-Details $rs $i
-    try { $rb = $rs.cands.Controls[$i]; if ($rb -is [System.Windows.Forms.RadioButton]) { $rb.Text = [string]$e.label + '   (edited)' } } catch { }
-    Update-QuickCard $rs; Set-FixLayout $rs
-  }
+
+# Everything in an open row that follows the reference: the preview, the step words, the suggestions button, and
+# the open section.
+function Update-FixPanel($rs) {
+  Update-Preview $rs
+  $n = @($rs.f.candidates | Where-Object { $_ }).Count
+  $rs.ways['sugg'].Visible = [bool]$n
+  $rs.ways['sugg'].Tag.t2 = @('Check', ('suggestions (' + $n + ')')); $rs.ways['sugg'].Text = 'Check suggestions (' + $n + ')'; $rs.ways['sugg'].Invalidate()
+  if (-not $n -and $rs.open -eq 'sugg') { Open-FixWay $rs 'sugg' }        # it had none left: closed
+  # the buttons after a hidden one move left
+  $x = [int](($Ui.pad + $rs.si) * $Scale)
+  foreach ($k in @($rs.ways.Keys)) { $b = $rs.ways[$k]; if ($b.Visible) { $b.Left = $x; $x += $b.Width + [int]($Ui.small * $Scale) } }
+  Set-KindWords $rs
 }
-# Cancel (or "No"): this paper is not it. It leaves the list; a list from a file or search that is then empty
-# gives back the papers there were before.
-function Remove-Candidate($rs, [int]$i) {
-  $list = @($rs.f.candidates | Where-Object { $_ }); $keep = @()
-  for ($k = 0; $k -lt $list.Count; $k++) { if ($k -ne $i) { $keep += $list[$k] } }
-  if (-not $keep.Count -and $rs.prevCands) { $keep = @($rs.prevCands); $rs.prevCands = $null }
-  $rs.f.candidates = $keep
-  $rs.msg.Text = ''
-  Set-Candidates $rs $true
-}
-# Which card a row opens with: 'missing' (found, but must fields empty), 'which' (not sure which paper),
-# 'none' (nothing found), or '' (a found row: no card; its other ways show at once, as before).
+
+# Which kind of row this is: 'missing' (found, but must fields empty), 'which' (not sure which paper),
+# 'none' (nothing found), or '' (found: it can still be changed).
 function Get-FixKind($rs) {
   $f = $rs.f; $fixed = @('add', 'attach') -contains $f.action
   if ($fixed -and $f.itemJson -and (Get-Missing $f)) { return 'missing' }
@@ -2947,37 +2946,192 @@ function Get-FixKind($rs) {
   if (@($f.candidates | Where-Object { $_ }).Count) { return 'which' }
   return 'none'
 }
-# The card at the top of an open row.
-#   missing: only the empty must fields, Save, and "Edit all fields..."
-#   which:   "Is this the paper?" with its details; Yes, that's it / No / Edit...
-#   none:    "Nothing found": a box to paste a DOI, PMID, link or title, and Find
-function Update-QuickCard($rs) {
-  $q = $rs.quick; $kind = Get-FixKind $rs; $rs.fixKind = $kind
-  foreach ($c in @($q.Controls)) { $q.Controls.Remove($c); $c.Dispose() }
-  if (-not $kind) { $q.Visible = $false; return }
-  $q.Visible = $true
-  $w = $q.Width; $y = [int]($Ui.inner * $Scale); $pad = [int]($Ui.pad * $Scale)   # (in pixels here)
-  $u = { param([double]$n) [int]($n * $Scale) }                                     # units -> pixels
-  $head = { param([string]$t) $l = New-Label $t (Pt $Ui.pad 0) $null; $l.Top = $y; $l.Font = $SemiBold; $l.ForeColor = $Ink; $q.Controls.Add($l); $l }
-  $btn = { param([string]$t, [string]$kindB) $b = New-AutoBtn $t 0 0 $kindB; $b.Height = & $u $Ui.smallBtnH; $b.Top = $y; $b.Anchor = 'Top, Right'; $b.Tag.rs = $rs; $q.Controls.Add($b); $b }
-  # buttons kept to the card's right edge, $Ui.inner apart, in the order given (left to right)
-  $toRight = { param($list) $x = $w - $pad; foreach ($b in @($list)[($list.Count - 1)..0]) { $x -= $b.Width; $b.Left = $x; $x -= & $u $Ui.inner } }
+
+# The words that follow the reference's state and the choice "an article / supplement to an article"
+function Set-KindWords($rs) {
+  $rs.fixKind = Get-FixKind $rs
+  $rs.s2.Text = switch ($rs.fixKind) { 'missing' { 'Provide the missing information' } '' { 'Change the reference' } default { 'Find which paper this PDF is' } }
+  $rs.s1h.Left = $rs.s1.Left + $rs.s1.PreferredWidth + [int]($Ui.small * $Scale)
+  $rs.s2h.Left = $rs.s2.Left + $rs.s2.PreferredWidth + [int]($Ui.small * $Scale)
+  if ($rs.open -and $rs.open -ne 'hand') { Update-Section $rs $rs.open }
+  Set-FixLayout $rs
+}
+
+# The preview: the required fields of the reference (from what RefSmith found), the missing ones marked; or what it
+# read from the PDF when it has not found the paper. Under it, links to see the reference.
+function Update-Preview($rs) {
+  $pv = $rs.pv
+  foreach ($c in @($pv.Controls)) { $pv.Controls.Remove($c); $c.Dispose() }
+  $u = { param([double]$n) [int]($n * $Scale) }
+  $lw = $Ui.formLabelW; $vw = $pv.Width - (& $u ($Ui.pad * 2 + $lw))
+  $y = & $u $Ui.inner
+  $rows = @(); $doi = ''; $pmid = ''
+  if ($rs.f.itemJson) {
+    $rs.pvCap.Text = 'PREVIEW'
+    $fo = $null; try { $fo = ConvertFrom-Json (Invoke-Reader 'rsFieldsOfItem' @([string]$rs.f.itemJson)) } catch { }
+    if ($fo) {
+      foreach ($m in @(Get-JsonList (Invoke-Reader 'rsMustFields' @([string]$fo.type)))) {
+        $v = ''; foreach ($k in @($m.keys)) { if (-not $v -and [string]$fo.$k) { $v = [string]$fo.$k } }
+        $rows += , @([string]$m.label, (($v -split "`r?`n" | Where-Object { $_.Trim() }) -join '; '), $true)
+      }
+      $doi = [string]$fo.DOI; $pmid = [string]$fo.PMID
+      $rows += , @('DOI', $doi, $false)
+    }
+  } elseif ($rs.f.clues -and ($rs.f.clues.title -or $rs.f.clues.doi -or $rs.f.clues.author)) {
+    $rs.pvCap.Text = 'READ FROM THE PDF'
+    $cl = $rs.f.clues
+    $rows += , @('Title', [string]$cl.title, $false)
+    $rows += , @('First author', [string]$cl.author, $false)
+    $rows += , @('Year', [string]$cl.year, $false)
+    $rows += , @('DOI', [string]$cl.doi, $false)
+    $doi = [string]$cl.doi
+  } else {
+    $rs.pvCap.Text = 'PREVIEW'
+    $l = New-Label 'Nothing read from this PDF yet.' (Pt $Ui.pad 0) $null; $l.Top = $y; $l.ForeColor = $Muted; $pv.Controls.Add($l); $y += & $u ($Ui.textH + $Ui.small)
+  }
+  foreach ($r in $rows) {
+    $l = New-Label ([string]$r[0]) (Pt $Ui.pad 0) (Sz $lw $Ui.textH); $l.Top = $y; $l.ForeColor = $Muted; $pv.Controls.Add($l)
+    $v = New-Label '' (Pt ($Ui.pad + $lw) 0) $null; $v.AutoSize = $false; $v.AutoEllipsis = $true; $v.Top = $y; $v.Width = $vw; $v.Height = & $u $Ui.textH; $v.Anchor = 'Top, Left, Right'; $v.UseMnemonic = $false
+    if ([string]$r[1]) { $v.Text = [string]$r[1]; $v.ForeColor = $Ink }
+    elseif ($r[2]) { $v.Text = 'missing'; $v.ForeColor = $WarnText; $v.Font = $Bold }
+    else { $v.Text = 'none'; $v.ForeColor = $HintGrey }
+    $pv.Controls.Add($v); $y += & $u $Ui.textH
+  }
+  # a thin line, then "See the reference:" and its links
+  $y += & $u $Ui.small
+  $ln = New-Object System.Windows.Forms.Panel; $ln.Location = New-Object System.Drawing.Point((& $u $Ui.pad), $y); $ln.Size = New-Object System.Drawing.Size(($pv.Width - (& $u (2 * $Ui.pad))), $Px); $ln.BackColor = $Line; $ln.Anchor = 'Top, Left, Right'; $pv.Controls.Add($ln)
+  $y += & $u $Ui.small
+  $see = New-Label 'See the reference:' (Pt $Ui.pad 0) $null; $see.Top = $y; $see.Font = $SmallBold; $see.ForeColor = $Muted; $pv.Controls.Add($see)
+  $x = $see.Left + $see.PreferredWidth + (& $u $Ui.inner)
+  $links = @()
+  if ($rs.f.path) { $links += , @(('Open PDF ' + [char]0x2197), ('file:' + [string]$rs.f.path), '') }
+  $links += , @(('Publisher page (DOI) ' + [char]0x2197), $(if ($doi) { 'https://doi.org/' + $doi } else { '' }), 'No DOI yet')
+  if ($pmid) { $links += , @(('PubMed ' + [char]0x2197), ('https://pubmed.ncbi.nlm.nih.gov/' + $pmid + '/'), '') }
+  $links += , @(('Google Scholar ' + [char]0x2197), ('https://scholar.google.com/scholar?q=' + [Uri]::EscapeDataString((Get-ScholarQuery $rs.f))), '')
+  foreach ($lk in $links) {
+    $a = New-Link ([string]$lk[0]); $a.Margin = New-Object System.Windows.Forms.Padding(0); $a.Left = $x; $a.Top = $y; $a.Font = $SmallLink
+    if ([string]$lk[1]) { $a.Tag = [string]$lk[1]; $a.Add_Click({ $t = [string]$this.Tag; if ($t.StartsWith('file:')) { $t = $t.Substring(5); if (-not (Test-Path -LiteralPath $t)) { return } }; try { Start-Process $t } catch { [void](Show-Message @($Script:Review.dialog, ('Could not open it: ' + $_.Exception.Message), $AppName)) } }) }
+    else { $a.ForeColor = $HintGrey; $a.Font = $Small; $a.Cursor = [System.Windows.Forms.Cursors]::Default; if ([string]$lk[2]) { $Script:Tips.SetToolTip($a, [string]$lk[2]) } }
+    $pv.Controls.Add($a); $x += $a.PreferredWidth + (& $u $Ui.pad)
+  }
+  $y += & $u ($Ui.textH + $Ui.inner)
+  $pv.Height = $y
+}
+
+# A section's contents, when it opens (or what it shows changes).
+function Update-Section($rs, [string]$key) {
+  $sup = [bool]$rs.asSupp
+  $pick = $(if ($sup) { 'pick the paper this PDF is a supplement of' } else { 'check one against the PDF' })
+  switch ($key) {
+    'find' {
+      $n = @($rs.found).Count
+      $hd = $(if ($n) { 'Possible matches (' + $n + '): ' + $pick } else { '' })
+      Set-PaperList $rs $rs.foundList 'found' $hd
+      $rs.secs['find'].Height = $rs.foundList.Top + $rs.foundList.Height + [int]($Ui.inner * $Scale) - $(if ($n) { 0 } else { [int]($Ui.inner * $Scale) })
+    }
+    'file' {
+      $n = @($rs.fileCands).Count
+      $hd = $(if ($n) { 'From ' + $rs.fileName + ' (' + $n + '): ' + $pick } else { '' })
+      Set-PaperList $rs $rs.fileList 'file' $hd
+      $rs.secs['file'].Height = $rs.fileList.Top + $rs.fileList.Height + [int]($Ui.inner * $Scale) - $(if ($n) { 0 } else { [int]($Ui.inner * $Scale) })
+    }
+    'sugg' {
+      $n = @($rs.f.candidates | Where-Object { $_ }).Count
+      Set-PaperList $rs $rs.suggList 'sugg' ('Suggestions (' + $n + '): ' + $pick)
+      $rs.secs['sugg'].Height = $rs.suggList.Top + $rs.suggList.Height + [int]($Ui.inner * $Scale)
+    }
+    'hand' { Update-HandSection $rs }
+  }
+}
+
+# The papers of one list, each with what it is, View, Edit... and Use this (the first in navy).
+function Get-PaperList($rs, [string]$key) {
+  switch ($key) { 'found' { return @($rs.found | Where-Object { $_ }) } 'file' { return @($rs.fileCands | Where-Object { $_ }) } default { return @($rs.f.candidates | Where-Object { $_ }) } }
+}
+function Set-PaperList($rs, $panel, [string]$key, [string]$head) {
+  foreach ($c in @($panel.Controls)) { $panel.Controls.Remove($c); $c.Dispose() }
+  $u = { param([double]$n) [int]($n * $Scale) }
+  $list = @(Get-PaperList $rs $key)
+  $y = 0
+  if (-not $list.Count) { $panel.Height = 0; return }
+  if ($head) { $l = New-Label $head (Pt 0 0) (Sz ($panel.Width / $Scale) $Ui.textH); $l.Font = $SmallBold; $l.ForeColor = $OkText; $l.Anchor = 'Top, Left, Right'; $panel.Controls.Add($l); $y += & $u ($Ui.textH + $Ui.small) }
+  $libText = ''; try { $libText = [string](Read-TextFile (Get-CurrentLibrary)) } catch { }
+  for ($i = 0; $i -lt [Math]::Min(6, $list.Count); $i++) {
+    $c = $list[$i]
+    $card = New-Object System.Windows.Forms.Panel; $card.Location = New-Object System.Drawing.Point(0, $y); $card.Size = New-Object System.Drawing.Size($panel.Width, (& $u $Ui.paperH)); $card.Anchor = 'Top, Left, Right'; $card.BackColor = [System.Drawing.Color]::White
+    $card.Add_Paint({ param($s, $e) $pen = New-Object System.Drawing.Pen($Line, [single]$Px); $e.Graphics.DrawRectangle($pen, 0, 0, $s.Width - $Px, $s.Height - $Px); $pen.Dispose() })
+    $it = $null; try { $it = ConvertFrom-Json ([string]$c.itemJson) } catch { }
+    $doi = [string]$it.DOI; $pmid = [string]$it.PMID
+    # the buttons and View, from the right edge
+    $use = New-AutoBtn 'Use this' 0 0 $(if ($i -eq 0) { 'primary' } else { 'normal' }); $use.Height = & $u $Ui.smallBtnH
+    $ed = New-AutoBtn 'Edit...' 0 0; $ed.Height = & $u $Ui.smallBtnH
+    $bx = $card.Width - (& $u $Ui.pad); $by = [int](($card.Height - $use.Height) / 2)
+    foreach ($b in $use, $ed) { $bx -= $b.Width; $b.Left = $bx; $b.Top = $by; $b.Anchor = 'Top, Right'; $b.Tag.rs = $rs; $b.Tag.key = $key; $b.Tag.i = $i; $card.Controls.Add($b); $bx -= & $u $Ui.inner }
+    $use.Add_Click({ $c = @(Get-PaperList $this.Tag.rs $this.Tag.key)[[int]$this.Tag.i]; if ($c) { Use-Paper $this.Tag.rs $c } })
+    $ed.Add_Click({ Edit-Paper $this.Tag.rs $this.Tag.key ([int]$this.Tag.i) })
+    $view = $(if ($doi) { 'https://doi.org/' + $doi } elseif ($pmid) { 'https://pubmed.ncbi.nlm.nih.gov/' + $pmid + '/' } else { '' })
+    if ($view) {
+      $v = New-Link ('View ' + [char]0x2197); $v.Font = $SmallLink; $v.Margin = New-Object System.Windows.Forms.Padding(0); $v.Tag = $view; $v.Anchor = 'Top, Right'
+      $bx -= $v.PreferredWidth; $v.Left = $bx; $v.Top = $by + (& $u (($Ui.smallBtnH - $Ui.textH) / 2)); $v.Add_Click({ Start-Process ([string]$this.Tag) }); $card.Controls.Add($v); $bx -= & $u $Ui.inner
+    }
+    # what it is: its title (bold), and under it the journal, year, how close it is, and whether you have it
+    $tw = $bx - (& $u $Ui.pad)
+    $t = New-Label '' (Pt $Ui.pad $Ui.small) $null; $t.AutoSize = $false; $t.AutoEllipsis = $true; $t.UseMnemonic = $false; $t.Width = $tw; $t.Height = & $u $Ui.textH; $t.Anchor = 'Top, Left, Right'; $t.Font = $SemiBold
+    $t.Text = $(if ($it -and $it.title) { [string]@($it.title)[0] } else { [string]$c.label }) + $(if ($c.edited) { '   (edited)' } else { '' })
+    $meta = @()
+    if ($it) {
+      $in = [string]@($it.'container-title' | Where-Object { $_ })[0]; if ($in) { $meta += $in }
+      try { $yr = [string]$it.issued.'date-parts'[0][0]; if ($yr) { $meta += $yr } } catch { }
+      $a = @($it.author | Where-Object { $_ }); if ($a.Count) { $meta += ([string]$(if ($a[0].family) { $a[0].family } else { $a[0].literal }) + $(if ($a.Count -gt 1) { ' et al.' } else { '' })) }
+    }
+    if ($key -ne 'file') { $meta += $(if ([double]$c.score -ge 0.9) { 'title matches' } elseif ([double]$c.score -ge 0.6) { 'close' } else { 'unlikely' }) }
+    try { if ($doi -and $libText) { $have = ConvertFrom-Json (Invoke-Reader 'rsItemByDoi' @($libText, $doi)); if ($have.id) { $meta += 'already in your library' } } } catch { }
+    $m = New-Label ($meta -join '  ·  ') (Pt $Ui.pad ($Ui.small + $Ui.textH)) $null; $m.AutoSize = $false; $m.AutoEllipsis = $true; $m.UseMnemonic = $false; $m.Width = $tw; $m.Height = & $u $Ui.textH; $m.Anchor = 'Top, Left, Right'; $m.Font = $Small; $m.ForeColor = $Muted
+    $card.Controls.Add($t); $card.Controls.Add($m)
+    $panel.Controls.Add($card); $y += $card.Height + (& $u $Ui.small)
+  }
+  $panel.Height = $y
+}
+
+# Type by hand: the empty must fields to fill in (when the paper is found), Edit all fields..., or a new reference.
+function Update-HandSection($rs) {
+  $s = $rs.secs['hand']
+  foreach ($c in @($s.Controls)) { $s.Controls.Remove($c); $c.Dispose() }
+  $u = { param([double]$n) [int]($n * $Scale) }
+  $w = $s.Width; $pad = & $u $Ui.pad; $y = & $u $Ui.inner
+  $kind = Get-FixKind $rs
+  $rs.qboxes = @{}
   if ($kind -eq 'missing') {
-    [void](& $head 'Details missing: fill them in'); $y += & $u ($Ui.textH + $Ui.inner)
+    $l = New-Label 'Fill in what is missing:' (Pt $Ui.pad 0) $null; $l.Top = $y; $l.Font = $SmallBold; $l.ForeColor = $Ink; $s.Controls.Add($l); $y += & $u ($Ui.textH + $Ui.small)
     $fo = ConvertFrom-Json (Invoke-Reader 'rsFieldsOfItem' @([string]$rs.f.itemJson))
-    $musts = @(Get-JsonList (Invoke-Reader 'rsMustFields' @([string]$fo.type)))
-    $rs.qboxes = @{}
-    foreach ($m in $musts) {
+    foreach ($m in @(Get-JsonList (Invoke-Reader 'rsMustFields' @([string]$fo.type)))) {
       $ks = @(@($m.keys) | ForEach-Object { [string]$_ })
       if (@($ks | Where-Object { [string]$fo.$_ }).Count) { continue }        # filled: not shown
       $k = $ks[0]
-      $l = New-Label ([string]$m.label) (Pt $Ui.pad 0) $null; $l.Top = $y + (& $u (($Ui.fieldH - $Ui.textH) / 2)); $q.Controls.Add($l)
-      $t = New-Object System.Windows.Forms.TextBox; $t.Left = & $u ($Ui.margin + $Ui.formLabelW); $t.Top = $y; $t.Width = $w - $t.Left - $pad; $t.Anchor = 'Top, Left, Right'
+      $l = New-Label ([string]$m.label) (Pt $Ui.pad 0) $null; $l.Top = $y + (& $u (($Ui.fieldH - $Ui.textH) / 2)); $s.Controls.Add($l)
+      $t = New-Object System.Windows.Forms.TextBox; $t.Left = & $u ($Ui.pad + $Ui.formLabelW); $t.Top = $y; $t.Width = $w - $t.Left - $pad; $t.Anchor = 'Top, Left, Right'
       if ($k -eq 'author' -or $k -eq 'editor') { $t.Multiline = $true; $t.Height = & $u $Ui.multiH; Add-BoxHint $t 'One per line: Family, Given' }
-      $q.Controls.Add($t); $rs.qboxes[$k] = $t
+      $s.Controls.Add($t); $rs.qboxes[$k] = $t
       $y += $t.Height + (& $u $Ui.inner)
     }
-    $sv = & $btn 'Save' 'primary'
+  } else {
+    $txt = $(if ($rs.f.itemJson) { 'Change any field of this reference, or type a new reference by hand.' } else { 'Type the reference in a new form, filled with what RefSmith read from the PDF.' })
+    $l = New-Label $txt (Pt $Ui.pad 0) (Sz ($w / $Scale - 2 * $Ui.pad) $Ui.textH); $l.Top = $y; $l.Font = $Small; $l.ForeColor = $Muted; $l.Anchor = 'Top, Left, Right'; $s.Controls.Add($l); $y += & $u ($Ui.textH + $Ui.small)
+  }
+  # the buttons, to the right edge
+  $btns = @()
+  $nb = New-AutoBtn 'New reference by hand...' 0 0; $btns += $nb
+  $nb.Add_Click({ New-HandReference $this.Tag.rs })
+  if ($rs.f.itemJson) {
+    $ea = New-AutoBtn 'Edit all fields...' 0 0; $btns += $ea
+    $ea.Add_Click({
+      $rs = $this.Tag.rs
+      $e = Show-HandForm '' $null $Script:Review.dialog -EditItemJson ([string]$rs.f.itemJson)
+      if ($e -and $e.itemJson) { $rs.f.itemJson = [string]$e.itemJson; $rs.f.label = [string]$e.label; Complete-RowFix $rs; if ($rs.fix.Visible) { Update-FixPanel $rs; if ($rs.open -eq 'hand') { Update-HandSection $rs; Set-FixLayout $rs } } }
+    })
+  }
+  if ($kind -eq 'missing' -and $rs.qboxes.Count) {
+    $sv = New-AutoBtn 'Save' 0 0 'primary'; $btns += $sv
     $sv.Add_Click({
       $rs = $this.Tag.rs
       $fo = ConvertFrom-Json (Invoke-Reader 'rsFieldsOfItem' @([string]$rs.f.itemJson))
@@ -2986,81 +3140,79 @@ function Update-QuickCard($rs) {
       if ($r.error) { Set-FixMessage $rs ('Could not save: ' + [string]$r.error) $WarnText; return }
       $rs.f.itemJson = [string]$r.itemJson; $rs.f.label = [string]$r.label
       Complete-RowFix $rs
-      if ($rs.fix.Visible) { Update-QuickCard $rs; Set-FixLayout $rs }
+      if ($rs.fix.Visible) { Update-FixPanel $rs; if ($rs.open -eq 'hand') { Update-HandSection $rs; Set-FixLayout $rs } }
     })
-    $ea = & $btn 'Edit all fields...' 'normal'
-    & $toRight @($ea, $sv)
-    $ea.Add_Click({
-      $rs = $this.Tag.rs
-      $e = Show-HandForm '' $null $Script:Review.dialog -EditItemJson ([string]$rs.f.itemJson)
-      if ($e -and $e.itemJson) { $rs.f.itemJson = [string]$e.itemJson; $rs.f.label = [string]$e.label; Complete-RowFix $rs; if ($rs.fix.Visible) { Update-QuickCard $rs; Set-FixLayout $rs } }
-    })
-    $y += & $u $Ui.smallBtnH
-  } elseif ($kind -eq 'which') {
-    $list = @($rs.f.candidates | Where-Object { $_ })
-    $i = [int]$rs.detIndex; if ($i -lt 0 -or $i -ge $list.Count) { $i = 0 }
-    [void](& $head $(if ($rs.asSupp) { 'Is this the paper it is a supplement of?' } else { 'Is this the paper?' }))
-    if ($list.Count -gt 1) { $n = New-Label ('possible paper ' + ($i + 1) + ' of ' + $list.Count) (Pt 0 0) $null; $n.Font = $Small; $n.ForeColor = $Muted; $n.Top = $y + (& $u $Ui.hair); $n.Left = $w - $n.PreferredWidth - $pad; $n.Anchor = 'Top, Right'; $q.Controls.Add($n) }
-    $y += & $u ($Ui.textH + $Ui.inner)
-    $c = $list[$i]
-    $txt = Format-ItemDetails ([string]$c.itemJson)
-    $doi = ''; $pmid = ''; try { $it = ConvertFrom-Json ([string]$c.itemJson); $doi = [string]$it.DOI; $pmid = [string]$it.PMID } catch { }
-    try { if ($doi) { $have = ConvertFrom-Json (Invoke-Reader 'rsItemByDoi' @((Read-TextFile (Get-CurrentLibrary)), $doi)); if ($have.id) { $txt += "`r`n" + 'Already in your library' + $(if ($rs.asSupp) { ': the supplement is attached to it' } else { ': the PDF is attached to it' }) } } } catch { }
-    $dt = New-Object System.Windows.Forms.Label; $dt.AutoSize = $false; $dt.UseMnemonic = $false; $dt.Left = $pad; $dt.Top = $y; $dt.Width = $w - 2 * $pad; $dt.Anchor = 'Top, Left, Right'
-    $dt.Text = $txt; $dt.Height = [System.Windows.Forms.TextRenderer]::MeasureText($txt, $Font, (New-Object System.Drawing.Size($dt.Width, 0)), [System.Windows.Forms.TextFormatFlags]'WordBreak, NoPrefix').Height + (& $u $Ui.hair)
-    $q.Controls.Add($dt); $y += $dt.Height + (& $u $Ui.inner)
-    $x = $pad
-    if ($doi) { $ld = New-Link ('Open at DOI ' + [char]0x2197); $ld.Margin = New-Object System.Windows.Forms.Padding(0); $ld.Left = $x; $ld.Top = $y + (& $u $Ui.small); $ld.Tag = 'https://doi.org/' + $doi; $ld.Add_Click({ Start-Process ([string]$this.Tag) }); $q.Controls.Add($ld); $x += $ld.PreferredWidth + $pad }
-    if ($pmid) { $lp = New-Link ('PubMed ' + [char]0x2197); $lp.Margin = New-Object System.Windows.Forms.Padding(0); $lp.Left = $x; $lp.Top = $y + (& $u $Ui.small); $lp.Tag = 'https://pubmed.ncbi.nlm.nih.gov/' + $pmid + '/'; $lp.Add_Click({ Start-Process ([string]$this.Tag) }); $q.Controls.Add($lp) }
-    $yes = & $btn $(if ($rs.asSupp) { 'Yes, a supplement of it' } else { "Yes, that's it" }) 'primary'; $yes.Tag.i = $i
-    $no = & $btn 'No' 'normal'; $no.Tag.i = $i
-    $ed = & $btn 'Edit...' 'normal'; $ed.Tag.i = $i
-    & $toRight @($ed, $no, $yes)
-    $yes.Add_Click({ Confirm-Candidate $this.Tag.rs ([int]$this.Tag.i) })
-    $no.Add_Click({ Remove-Candidate $this.Tag.rs ([int]$this.Tag.i) })
-    $ed.Add_Click({ Edit-Candidate $this.Tag.rs ([int]$this.Tag.i) })
-    $y += & $u $Ui.smallBtnH
-  } else {
-    [void](& $head 'Nothing found'); $y += & $u ($Ui.textH + $Ui.small)
-    $l = New-Label 'Paste a DOI, PMID, link or title, or type author + year + a few words:' (Pt $Ui.pad 0) $null; $l.Top = $y; $l.ForeColor = $Muted; $q.Controls.Add($l); $y += & $u ($Ui.textH + $Ui.small)
-    $fb = & $btn 'Find' 'primary'; $fb.Height = & $u $Ui.fieldH; & $toRight @($fb); $fb.Tag.box = $t
-    $t = New-Object System.Windows.Forms.TextBox; $t.Left = $pad; $t.Top = $y; $t.Width = $fb.Left - $pad - (& $u $Ui.inner); $t.Anchor = 'Top, Left, Right'; $t.Text = $rs.search.Text; $t.Tag = $rs
-    $q.Controls.Add($t); $fb.Tag.box = $t
-    $fb.Add_Click({ $rs = $this.Tag.rs; $rs.search.Text = $this.Tag.box.Text; Find-ForRow $rs })
-    $t.Add_KeyDown({ param($s, $e) if ($e.KeyCode -eq 'Return') { $e.SuppressKeyPress = $true; $rs = $s.Tag; $rs.search.Text = $s.Text; Find-ForRow $rs } })
-    $y += & $u ($Ui.fieldH + $Ui.small)
   }
-  # what is happening (looking up, found, still missing...), shown in the card too
-  $rs.qmsg = New-Label '' (Pt $Ui.pad 0) $null; $rs.qmsg.AutoSize = $false; $rs.qmsg.Left = $pad; $rs.qmsg.Width = $w - 2 * $pad; $rs.qmsg.Height = & $u $Ui.textH; $rs.qmsg.Font = $Small; $rs.qmsg.Anchor = 'Top, Left, Right'
-  $rs.qmsg.Top = $y; $rs.qmsg.Text = $rs.msg.Text; $rs.qmsg.ForeColor = $rs.msg.ForeColor; $rs.qmsg.Visible = [bool]$rs.msg.Text; $q.Controls.Add($rs.qmsg)
-  if ($rs.qmsg.Visible) { $y += $rs.qmsg.Height + (& $u $Ui.hair) }
-  $q.Height = $y + (& $u $Ui.inner)
+  $x = $w - $pad
+  foreach ($b in @($btns)[($btns.Count - 1)..0]) { $b.Height = & $u $Ui.smallBtnH; $x -= $b.Width; $b.Left = $x; $b.Top = $y; $b.Anchor = 'Top, Right'; $b.Tag.rs = $rs; $s.Controls.Add($b); $x -= & $u $Ui.inner }
+  $s.Height = $y + (& $u ($Ui.smallBtnH + $Ui.inner))
 }
 
-# The possible papers as choices (the first is chosen).
-function Set-Candidates($rs, [bool]$noneChosen = $false) {
-  $rs.cands.Controls.Clear(); $rs.det.Visible = $false
-  $list = @($rs.f.candidates | Where-Object { $_ })
-  $y = 0
-  if (-not $list.Count) {
-    $l = New-Label 'None found yet. Use one of the ways below.' (Pt 0 $Ui.hair) (Sz ($rs.cands.Width / $Scale) $Ui.textH); $l.ForeColor = $Muted; $l.Font = $Small
-    $rs.cands.Controls.Add($l); $y = [int]($Ui.lineH * $Scale)
+# A new reference typed in for this PDF (it is filed with it)
+function New-HandReference($rs) {
+  $pre = @{}
+  if ($rs.f.clues) { $pre['title'] = $rs.f.clues.title; $pre['year'] = $rs.f.clues.year; $pre['DOI'] = $rs.f.clues.doi; $pre['author'] = $rs.f.clues.author }
+  $newId = Show-HandForm 'article-journal' $pre $Script:Review.dialog
+  if ($newId) {
+    $rs.f.action = 'attach'; $rs.f.id = $newId; $rs.f.itemJson = ''
+    $rs.f.supp = [bool]$rs.asSupp
+    if ($rs.f.supp) { $rs.f.paperPdf = [bool](ConvertFrom-Json (Invoke-Reader 'rsItemInfo' @((Read-TextFile (Get-CurrentLibrary)), $newId))).pdf }
+    $rs.f.label = [string](ConvertFrom-Json (Invoke-Reader 'rsItemInfo' @((Read-TextFile (Get-CurrentLibrary)), $newId))).label
+    Complete-RowFix $rs
   }
-  for ($i = 0; $i -lt [Math]::Min(6, $list.Count); $i++) {
-    $c = $list[$i]
-    $rb = New-Object System.Windows.Forms.RadioButton
-    $how = if ([double]$c.score -ge 0.9) { 'title matches' } elseif ([double]$c.score -ge 0.6) { 'close' } else { 'unlikely' }
-    $rb.Text = [string]$c.label + '   (' + $how + ')'; $rb.AutoSize = $false; $rb.AutoEllipsis = $true
-    $rb.Location = New-Object System.Drawing.Point(0, $y); $rb.Size = New-Object System.Drawing.Size($rs.cands.Width, [int]($Ui.textH * $Scale)); $rb.Anchor = 'Top, Left, Right'
-    $rb.Tag = @{ i = $i; rs = $rs }; $rb.BackColor = $FixBg
-    $rb.Add_CheckedChanged({ if ($this.Checked) { Show-Details $this.Tag.rs $this.Tag.i } })
-    $rs.cands.Controls.Add($rb); $y += [int]($Ui.lineH * $Scale)
+}
+
+# Use this: this paper is the one (or, for a supplement, the paper it belongs to).
+function Use-Paper($rs, $c) {
+  if (-not $c) { return }
+  $rs.f.action = 'add'; $rs.f.itemJson = [string]$c.itemJson; $rs.f.label = [string]$c.label; $rs.f.id = ''
+  Set-RowSupp $rs
+  $rs.msg.Text = ''
+  Complete-RowFix $rs
+}
+# Edit...: this paper in the reference form, filled in. Save changes only this paper in the list (not the library);
+# Use this then takes the edited one.
+function Edit-Paper($rs, [string]$key, [int]$i) {
+  $c = @(Get-PaperList $rs $key)[$i]
+  if (-not $c) { return }
+  $e = Show-HandForm '' $null $Script:Review.dialog -EditItemJson ([string]$c.itemJson)
+  if ($e -and $e.itemJson) {
+    # a Ready row whose paper is this one: it takes the edited paper too, so Add selected adds what was edited
+    if ($rs.f.action -eq 'add' -and [string]$rs.f.itemJson -eq [string]$c.itemJson) { $rs.f.itemJson = [string]$e.itemJson; $rs.f.label = [string]$e.label; Invoke-Gate $rs.f; Set-RowText $rs; Update-Preview $rs }
+    $c.itemJson = [string]$e.itemJson; $c.label = [string]$e.label
+    $c | Add-Member -NotePropertyName edited -NotePropertyValue $true -Force
+    Update-Section $rs $key; Set-FixLayout $rs
   }
-  $rs.cands.Height = [Math]::Max([int]($Ui.small * $Scale), $y)
-  if ($list.Count -and -not $noneChosen) { $rs.cands.Controls[0].Checked = $true }   # shows its details
-  if (-not $list.Count -or $noneChosen) { $rs.detIndex = 0 }
-  Update-QuickCard $rs
-  Set-FixLayout $rs
+}
+
+# What is happening (looking up, found, still missing...), under the ways
+function Set-FixMessage($rs, [string]$text, $color) {
+  $rs.msg.Text = $text; $rs.msg.ForeColor = $(if ($color) { $color } else { $Muted })
+  Set-FixLayout $rs; [System.Windows.Forms.Application]::DoEvents()
+}
+
+# Stacks the parts of the open row and sizes the row to fit.
+function Set-FixLayout($rs) {
+  if (-not $rs.fix -or -not $rs.pv) { return }
+  $u = { param([double]$n) [int]($n * $Scale) }
+  $y = & $u $Ui.inner
+  $rs.pvCap.Top = $y; $y += $rs.pvCap.Height + (& $u $Ui.hair)
+  $rs.pv.Top = $y; $y += $rs.pv.Height + (& $u $Ui.pad)
+  $ty = [int](((& $u $Ui.stepNum) - $rs.s1.Height) / 2)
+  $rs.n1.Top = $y; $rs.s1.Top = $y + $ty; $rs.s1h.Top = $y + $ty; $y += & $u ($Ui.stepNum + $Ui.small)
+  $rs.kind.Top = $y; $y += $rs.kind.Height + (& $u $Ui.small)
+  $rs.n2.Top = $y; $rs.s2.Top = $y + $ty; $rs.s2h.Top = $y + $ty; $y += & $u ($Ui.stepNum + $Ui.small)
+  $rs.rule.Top = $y; $y += $rs.rule.Height
+  foreach ($k in @($rs.ways.Keys)) { $rs.ways[$k].Top = $y }
+  $rs.btnRemove.Top = $y; $y += $rs.btnRemove.Height + (& $u $Ui.inner)
+  if ($rs.open) { $s = $rs.secs[$rs.open]; $s.Top = $y; $y += $s.Height + (& $u $Ui.inner) }
+  $rs.msg.Visible = [bool]$rs.msg.Text
+  if ($rs.msg.Visible) {
+    $rs.msg.Height = [System.Windows.Forms.TextRenderer]::MeasureText($rs.msg.Text, $rs.msg.Font, (New-Object System.Drawing.Size($rs.msg.Width, 0)), [System.Windows.Forms.TextFormatFlags]'WordBreak, NoPrefix').Height + $Px
+    $rs.msg.Top = $y; $y += $rs.msg.Height + (& $u $Ui.small)
+  }
+  $rs.fix.Height = $y
+  if ($rs.fix.Visible) { $rs.row.Height = (Get-RowBase $rs) + $y + (& $u $Ui.inner) }
 }
 
 # The fields of one possible paper, to read before confirming.
@@ -3097,11 +3249,6 @@ function Format-ItemDetails([string]$json) {
   return ($lines -join "`r`n")
 }
 
-# The words that follow the choice "the paper itself / a supplement to a paper"
-function Set-KindWords($rs) {
-  $rs.btnConfirm.Text = $(if ($rs.asSupp) { 'Confirm as supplement' } else { 'Confirm' })
-  $rs.lblCands.Text = $(if ($rs.asSupp) { 'Which paper is it a supplement of? Possible papers' } else { 'Possible papers' })
-}
 # Confirmed: a supplement (or not), and whether its paper already has its PDF
 function Set-RowSupp($rs) {
   $rs.f.supp = [bool]$rs.asSupp
@@ -3112,78 +3259,6 @@ function Set-RowSupp($rs) {
     if ($d) { $rs.f.paperPdf = [bool](ConvertFrom-Json (Invoke-Reader 'rsItemByDoi' @((Read-TextFile (Get-CurrentLibrary)), $d))).pdf }
     if (-not $rs.f.paperPdf) { foreach ($o in $Script:Review.rows) { if ($o -ne $rs -and -not $o.f.supp -and $o.f.itemJson -and ([string](ConvertFrom-Json $o.f.itemJson).DOI) -eq $d) { $rs.f.paperPdf = $true } } }
   } catch { }
-}
-
-function Show-Details($rs, [int]$i) {
-  $c = @($rs.f.candidates | Where-Object { $_ })[$i]
-  if (-not $c) { $rs.det.Visible = $false; Set-FixLayout $rs; return }
-  $rs.detIndex = $i
-  $doi = ''; $pmid = ''
-  try { $it = ConvertFrom-Json ([string]$c.itemJson); $doi = [string]$it.DOI; $pmid = [string]$it.PMID } catch { }
-  $txt = Format-ItemDetails ([string]$c.itemJson)
-  # already in the library? (then it is attached to that reference, not added again)
-  try {
-    if ($doi) {
-      $have = ConvertFrom-Json (Invoke-Reader 'rsItemByDoi' @((Read-TextFile (Get-CurrentLibrary)), $doi))
-      if ($have.id) { $txt += "`r`n" + 'Already in your library' + $(if ($rs.asSupp) { ': the supplement is attached to it' } else { ': the PDF is attached to it' }) }
-    }
-  } catch { }
-  $rs.detText.Text = $txt
-  $rs.lnkDoi.Visible = [bool]$doi; $rs.lnkDoi.Tag = $(if ($doi) { 'https://doi.org/' + $doi } else { '' })
-  $rs.lnkPm.Visible = [bool]$pmid; $rs.lnkPm.Tag = $(if ($pmid) { 'https://pubmed.ncbi.nlm.nih.gov/' + $pmid + '/' } else { '' })
-  $rs.det.Visible = $true
-  Set-FixLayout $rs
-}
-
-function Set-FixMessage($rs, [string]$text, $color) {
-  $rs.msg.Text = $text; $rs.msg.ForeColor = $(if ($color) { $color } else { $Muted })
-  if ($rs.quick -and $rs.quick.Visible -and $rs.qmsg -and -not $rs.qmsg.IsDisposed) {
-    $was = $rs.qmsg.Visible; $rs.qmsg.Text = $text; $rs.qmsg.ForeColor = $rs.msg.ForeColor; $rs.qmsg.Visible = [bool]$text
-    if ($was -ne $rs.qmsg.Visible) { $rs.quick.Height += $(if ($rs.qmsg.Visible) { 1 } else { -1 }) * ($rs.qmsg.Height + [int]($Ui.hair * $Scale)) }
-  }
-  Set-FixLayout $rs; [System.Windows.Forms.Application]::DoEvents()
-}
-
-# Stacks the parts of the fix panel and sizes the row to fit.
-function Set-FixLayout($rs) {
-  if (-not $rs.fix) { return }
-  # the card, then "Other ways to fix", then (when open) every other way, stacked in their own panel
-  $top = [int]($Ui.inner * $Scale)
-  $showMore = $rs.moreShown -or -not $rs.quick.Visible
-  if ($rs.quick.Visible) { $rs.quick.Top = $top; $top += $rs.quick.Height + [int]($Ui.inner * $Scale); $rs.lnkMore.Visible = $true }
-  else { $rs.lnkMore.Visible = $false }
-  if ($rs.lnkMore.Visible) {
-    $rs.lnkMore.Text = 'Other ways to fix ' + $(if ($rs.moreShown) { [char]0x25B4 } else { [char]0x25BE })
-    $rs.lnkMore.Top = $top; $top += $rs.lnkMore.Height + [int]($Ui.small * $Scale)
-  }
-  $rs.more.Visible = $showMore; $rs.more.Top = $top
-  $y = 0; $gap = [int]($Ui.inner * $Scale); $hair = [int]($Ui.hair * $Scale)
-  $rs.lblKind.Top = $y; $y += $rs.lblKind.Height + $hair
-  $rs.kind.Top = $y; $y += $rs.kind.Height + $gap
-  $rs.lblCands.Top = $y; $y += $rs.lblCands.Height + $hair
-  $rs.cands.Top = $y; $y += $rs.cands.Height + $gap
-  if ($rs.det.Visible) {
-    $flags = [System.Windows.Forms.TextFormatFlags]'WordBreak, NoPrefix'
-    $th = [System.Windows.Forms.TextRenderer]::MeasureText($rs.detText.Text, $rs.detText.Font, (New-Object System.Drawing.Size($rs.detText.Width, 0)), $flags).Height
-    $rs.detText.Height = $th + $hair
-    $ly = $rs.detText.Top + $rs.detText.Height + $gap
-    $rs.detLinks.Top = $ly + $hair; $rs.btnConfirm.Top = $ly; $rs.btnCancel.Top = $ly; $rs.btnEdit.Top = $ly
-    $rs.det.Height = $ly + $rs.btnConfirm.Height + [int]($Ui.inner * $Scale)
-    $rs.det.Top = $y; $y += $rs.det.Height + $gap
-  }
-  $rs.lblSearch.Top = $y; $y += $rs.lblSearch.Height + $hair
-  $rs.search.Top = $y; $rs.btnFind.Top = $y; $y += [int](($Ui.fieldH + $Ui.hair) * $Scale)
-  $rs.msg.Visible = [bool]$rs.msg.Text
-  if ($rs.msg.Visible) { $rs.msg.Top = $y; $y += $rs.msg.Height + $hair }
-  $y += $gap
-  $rs.lblFile.Top = $y; $y += $rs.lblFile.Height + $hair
-  $rs.drop.Top = $y; $y += $rs.drop.Height + $gap
-  foreach ($c in $rs.btnHand, $rs.btnRemove) { $c.Top = $y }
-  $y += $rs.btnHand.Height + $gap
-  $rs.more.Height = $y
-  $y = $(if ($showMore) { $top + $y } else { $top + [int]($Ui.small * $Scale) })
-  $rs.fix.Height = $y
-  if ($rs.fix.Visible) { $rs.row.Height = (Get-RowBase $rs) + $y + [int]($Ui.inner * $Scale) }
 }
 
 # The row is fixed: it is selected and closes.
@@ -3197,8 +3272,8 @@ function Complete-RowFix($rs) {
     # the paper is chosen, but must fields are empty: the panel stays open (its card now asks for those fields)
     # and the row is not selected
     Set-RowText $rs
-    if ($rs.quick) { Update-QuickCard $rs }
-    Set-FixMessage $rs ('Still missing: ' + $m + '. Fill them in above (or Edit all fields...), or select the row to add it as it is.') $WarnText
+    if ($rs.fix) { Update-FixPanel $rs }
+    Set-FixMessage $rs ('Still missing: ' + $m + '. Use "Type by hand" to fill them in, or select the row to add it as it is.') $WarnText
     if ($rs.chk) { $rs.chk.Enabled = $true }
     Update-ReviewCounts
     return
@@ -3236,10 +3311,9 @@ function Find-ForRow($rs) {
       $found = @($c.candidates | Where-Object { $_ })
       if (-not $found.Count) { Set-FixMessage $rs 'Nothing found. Try other words, or the DOI.' $WarnText; return }
     }
-    $rs.prevCands = @($rs.f.candidates | Where-Object { $_ })
-    $rs.f.candidates = $found
-    Set-Candidates $rs
-    Set-FixMessage $rs ('Found ' + (Get-Plural $found.Count 'paper') + '. Check it below, then Confirm or Cancel.') $OkText
+    $rs.found = $found
+    Update-Section $rs 'find'
+    Set-FixMessage $rs '' $null
   } catch { Set-FixMessage $rs ('Could not search: ' + $_.Exception.Message) $WarnText }
   finally { $rs.fix.Cursor = $old }
 }
@@ -3266,15 +3340,15 @@ function Use-CitationFileForRow($rs, [string]$path) {
   try {
     $p = ConvertFrom-Json (Invoke-Reader 'rsParse' @((Read-TextFile $path)))
     if ([int]$p.count -lt 1) { Set-FixMessage $rs ($name + ' is not a citation file RefSmith can read.') $WarnText; return }
-    $rs.prevCands = @($rs.f.candidates | Where-Object { $_ })
     # each paper from it carries its own record (kept when the one confirmed goes into the library);
     # a file that cannot be cut is kept whole now, and its papers record it
     $ci = Get-CitationItems $path (Read-TextFile $path)
     $its = @($ci.items)
     if ($ci.whole) { try { $lib = Get-CurrentLibrary; if ($lib) { $rel = Save-CitationFile $path $lib $its; $its = @($its | ForEach-Object { [string](Invoke-Reader 'rsStampRecord' @([string]$_, $rel)) }) } } catch { } }
-    $rs.f.candidates = @($its | ForEach-Object { [pscustomobject]@{ label = [string](Invoke-Reader 'rsLabel' @([string]$_)); itemJson = [string]$_; score = 1 } })
-    Set-Candidates $rs
-    Set-FixMessage $rs ('Read from ' + $name + $(if (@($rs.f.candidates).Count -gt 1) { ' (' + @($rs.f.candidates).Count + ' references: choose one)' } else { '' }) + '. Check it below, then Confirm or Cancel.') $OkText
+    $rs.fileCands = @($its | ForEach-Object { [pscustomobject]@{ label = [string](Invoke-Reader 'rsLabel' @([string]$_)); itemJson = [string]$_; score = 1 } })
+    $rs.fileName = $name
+    if ($rs.open -ne 'file') { Open-FixWay $rs 'file' } else { Update-Section $rs 'file'; Set-FixLayout $rs }
+    Set-FixMessage $rs '' $null
     Add-Log ('Citation file ' + $name + ' used for ' + $rs.f.name)
   } catch { Set-FixMessage $rs ('Could not read ' + $name + ': ' + $_.Exception.Message) $WarnText }
 }

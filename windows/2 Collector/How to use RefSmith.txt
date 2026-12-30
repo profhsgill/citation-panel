@@ -109,8 +109,8 @@ or the monitored Downloads folder), goes through the same gate:
      empty fields (Crossref's are never replaced).
   3  The verdict: ok (all must fields filled, the paper certain) or needs your
      attention (a must field missing, or not sure which paper). The verdict is
-     kept with it; windows only show it. When you change it (Edit, Confirm,
-     choosing a paper), it goes through the gate again.
+     kept with it; windows only show it. When you change it (Edit, Use this,
+     typing missing fields), it goes through the gate again.
 Then each place follows its own choice (downloaded citation files, downloaded
 PDFs, what you add):
   Add without asking     ok ones go in (a notice next to the clock says how
@@ -148,21 +148,29 @@ only what needs your attention is shown):
   Needs your attention
              not sure which paper, or found but must fields are empty
              (the row says "Missing: ..."). Click anywhere on a row to open
-             it; it starts with one card:
-               Details missing   only the empty must fields: fill them in and
-                                 Save (or "Edit all fields...").
-               Is this the paper?  the possible paper in full (with "Open at
-                                 DOI"): "Yes, that's it" (selects the row),
-                                 "No" (the next possible paper) or "Edit..."
-                                 (correct it first; the library is changed
-                                 only when it is added).
-               Nothing found     paste a DOI, PMID, link or title, and Find.
-             "Other ways to fix" opens everything else: the list of possible
-             papers, the paper or a supplement, a citation file (drop or
-             choose), Type by hand, and "Not a paper: remove".
-             The small icons on a row: open the PDF, search Google Scholar,
-             open / close the row (point at one for its name).
-             Tip: click the PDF icon, go to the journal page and download its
+             it ("Click a row below to fix it"). It shows:
+               Preview           the required fields, the empty ones marked
+                                 "missing" (or what was read from the PDF),
+                                 and "See the reference": Open PDF, Publisher
+                                 page (DOI; grey when there is none), PubMed,
+                                 Google Scholar.
+               1 Classify        An article / Supplement to an article.
+               2 Choose a way    buttons that each open their own part:
+                 Use DOI or title    paste a DOI, PMID, link or title; Find
+                                     lists the possible matches.
+                 Use citation file   drop or choose one (one you download
+                                     while the row is open is used by itself).
+                 Type by hand        fill in the missing fields and Save,
+                                     "Edit all fields..." or a new reference.
+                 Check suggestions   the papers RefSmith found (when it has
+                                     some).
+                 Remove              not a paper: it is not added.
+             Each paper listed has View, "Edit..." (correct it first; the
+             library is changed only when it is added) and "Use this" (it is
+             chosen and the row is selected). Nothing is searched by itself.
+             On a row: the small buttons PDF (opens it) and Google Scholar
+             (searches for it), and the arrow that opens / closes the row.
+             Tip: click PDF, go to the journal page and download its
              citation file - it fills in the open row.
              "Check again" in its heading reads these PDFs again.
   Skipped    already in the library, or the same file twice.
@@ -178,8 +186,8 @@ reference, next to the paper's PDF: "Kong 2026 - Microneedle - Supplement.pdf"
 (then "Supplement 2", ...). When RefSmith finds the paper's DOI it goes to
 Ready under its paper (chip "supplement"; "no paper PDF" if the paper's own
 PDF is not kept yet - add it later and it joins the same reference).
-Otherwise fix it: choose "a supplement to a paper", find the paper, and
-"Confirm as supplement". Show references shows "PDF +1"; Word shows
+Otherwise fix it: choose "Supplement to an article", find the paper, and
+click "Use this" on it. Show references shows "PDF +1"; Word shows
 "+1 supplement" on the card, and searching "supplement" lists them.
 
 NEEDS YOUR ATTENTION

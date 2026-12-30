@@ -24,7 +24,7 @@ $HoverGrey = Rgb 241 241 241; $DownGrey = Rgb 228 228 228         # a bar item o
 # and its own hover and pressed colours (darker than the shade), so bar items and tabs keep $HoverGrey and $DownGrey
 $BtnShade = Rgb 235 239 245; $BtnEdge = Rgb 201 211 226; $BtnHover = Rgb 227 231 238; $BtnDown = Rgb 214 220 230
 $BtnShadow = [System.Drawing.Color]::FromArgb(41, 18, 32, 56)     # navy at 16%, under a normal button
-# the navy button (primary; approved H5): a clearly lighter navy under the mouse, $Navy2 pressed, a stronger shadow
+# the navy button (primary; approved R1): rests on $Navy2, a clearly lighter navy under the mouse, $Navy pressed, a stronger shadow
 $NavyHover = Rgb 44 74 126; $NavyShadow = [System.Drawing.Color]::FromArgb(77, 18, 32, 56)   # navy at 30%
 # the drop area (approved E1b): white, with a faint navy shade inside its dashed edge that fades out $Ui.dropShade in
 $DropShade = [System.Drawing.Color]::FromArgb(28, 45, 59, 92)     # the shade at the edge (11%)
@@ -52,6 +52,8 @@ $SmallBold = New-Object System.Drawing.Font('Segoe UI', 8.25, [System.Drawing.Fo
 $SmallLink = New-Object System.Drawing.Font('Segoe UI', 8.25, [System.Drawing.FontStyle]::Underline)
 $LinkFont = New-Object System.Drawing.Font('Segoe UI Semibold', 8.25, [System.Drawing.FontStyle]::Underline)
 $BtnFont = New-Object System.Drawing.Font('Segoe UI Semibold', 8.6)
+$T2Font = New-Object System.Drawing.Font('Segoe UI', 8.6, [System.Drawing.FontStyle]::Bold)           # the bold second line of a two-line button
+$MiniBtnFont = New-Object System.Drawing.Font('Segoe UI Semibold', 8.25)                    # a small low button (PDF, Google Scholar)
 $TabOpenFont = New-Object System.Drawing.Font('Segoe UI', 8.6, [System.Drawing.FontStyle]::Bold)
 $TitleFont = New-Object System.Drawing.Font('Segoe UI', 11.25, [System.Drawing.FontStyle]::Bold)   # "RefSmith" in the main header
 $BandFont = New-Object System.Drawing.Font('Segoe UI', 10.5, [System.Drawing.FontStyle]::Bold)     # a window's title on its band
@@ -70,9 +72,13 @@ $Icons = @{ edit = [char]0xE70F; attach = [char]0xE723; doc = [char]0xE8A5; add 
 # ================================================================ sizes (units at 100%; Pt / Sz scale them)
 $Ui = @{
   radius = 6; cardRadius = 8     # rounded corners: buttons and bar items; cards
-  hoverLine = 3                  # the gold line under a button, bar item or tab (hover, open tab)
+  hoverLine = 3                  # the gold line along the bottom of the open tab
+  hangRadius = 8                 # a hanging tab or button (square top, rounded bottom; approved): its bottom corners
+  t2W = 108; t2H = 44            # a two-line button (a small grey word over a bold one; approved T2)
+  stepNum = 20                   # the round number before a step (1, 2) in a fix panel
+  paperH = 52                    # a paper in a list of possible papers (title, one line under it)
   btnH = 30                      # a button, a bar item
-  barPad = 4                     # space above and below each bar item (the bar's line is under that space)
+  barPad = 6                     # space above and below each bar item (the bar's line is under that space)
   bandH = 40; goldLine = 2       # the navy band at the top of a window, and the gold line under it
   footH = 50                     # a window's footer (grey, with its buttons)
   # inside a card (approved S2): the heading 12 from the top, the content from 36, lines of a list 23 apart
@@ -113,7 +119,8 @@ $Ui = @{
   dot = 7                        # the gold dot before a card's title
   hair = 2                       # a hair's nudge (text against a box, a line inside an edge)
   # the review window: a group heading; a row (two lines, three with "Missing: ..."); its words start after the box
-  groupH = 30; rowH = 46; rowMissH = 62; rowIndent = 32; fileShare = 0.55; dropSmallH = 36
+  groupH = 30; rowH = 48; rowMissH = 70; rowIndent = 32; fileShare = 0.55; dropSmallH = 36
+  miniBtnH = 20; miniPadX = 8    # a small low button inside a line of text (PDF, Google Scholar on a review row; approved W4)
   typeBoxW = 200                 # the Type drop-down
   edge = 2                       # the amber edge round an empty must box
   noteW = 320                    # the words at the left of the review window's footer
@@ -122,9 +129,10 @@ $Ui = @{
 $Script:Tips = New-Object System.Windows.Forms.ToolTip
 
 # ================================================================ drawing parts
-# Buttons, bar items and tabs are rounded; normal and navy buttons have a soft shadow (normal: a faint shade too), and
-# under the mouse the gold line takes the shadow's place (approved G1: one shape, over the bottom edge); others: hover = a grey with a gold line along the bottom that follows the rounded
-# corners; click = a darker grey; an open tab = pale gold + the gold line.
+# Buttons, bar items and tabs are rounded; normal and navy buttons have a soft shadow (normal: a faint shade too).
+# Under the mouse only the fill changes (approved: the typical hover, no gold line); pressed = darker again.
+# The gold line along the bottom is only for the open tab (pale gold + the gold line). Tabs (and the two-line buttons that
+# open sections) can hang from the line above them: square top corners, rounded bottom ones.
 # Kinds: normal (white, edge), primary (navy, gold text), gold (gold, navy text), danger (pale red), slate (quiet),
 #        cmd (a bar item: no edge, the bar's colour at rest), cmdDanger (a red bar item), tab (a bar item that can be open).
 $BtnColors = @{
@@ -132,7 +140,7 @@ $BtnColors = @{
   cmd       = @{ bg = $null; hover = $HoverGrey; down = $DownGrey; fg = $Navy; line = $null }
   cmdDanger = @{ bg = $null; hover = $HoverGrey; down = $DownGrey; fg = $Red; line = $null }
   tab       = @{ bg = $null; hover = $HoverGrey; down = $DownGrey; fg = $Navy; line = $null }
-  primary   = @{ bg = $Navy; hover = $NavyHover; down = $Navy2; fg = $Gold; line = $Navy; shadow = $NavyShadow }
+  primary   = @{ bg = $Navy2; hover = $NavyHover; down = $Navy; fg = $Gold; line = $Navy2; shadow = $NavyShadow }
   gold      = @{ bg = $Gold; hover = $GoldHover; down = $GoldDown; fg = $Navy; line = $Gold }
   slate     = @{ bg = $SlateBg; hover = $SlateHover; down = $SlateDown; fg = $Navy2; line = $SlateBg }
   danger    = @{ bg = $DangerBg; hover = $DangerHover; down = $SlateBg; fg = $Red; line = $DangerLine }
@@ -150,10 +158,11 @@ function Blend($c, $toward, [double]$t) {
   [System.Drawing.Color]::FromArgb([int]($c.R + ($toward.R - $c.R) * $t), [int]($c.G + ($toward.G - $c.G) * $t), [int]($c.B + ($toward.B - $c.B) * $t))
 }
 
-function Get-RoundPath([double]$w, [double]$h, [double]$r, [double]$inset) {
+function Get-RoundPath([double]$w, [double]$h, [double]$r, [double]$inset, [switch]$Hang) {
+  # -Hang: square top corners, rounded bottom ones (a tab or button hanging from the line above it)
   $p = New-Object System.Drawing.Drawing2D.GraphicsPath; $d = [single](2 * $r)
   $x0 = [single]$inset; $y0 = [single]$inset; $x1 = [single]($w - $inset); $y1 = [single]($h - $inset)
-  $p.AddArc($x0, $y0, $d, $d, 180, 90); $p.AddArc($x1 - $d, $y0, $d, $d, 270, 90)
+  if ($Hang) { $p.AddLine($x0, $y0, $x1, $y0) } else { $p.AddArc($x0, $y0, $d, $d, 180, 90); $p.AddArc($x1 - $d, $y0, $d, $d, 270, 90) }
   $p.AddArc($x1 - $d, $y1 - $d, $d, $d, 0, 90); $p.AddArc($x0, $y1 - $d, $d, $d, 90, 90); $p.CloseFigure()
   return ,$p
 }
@@ -181,47 +190,38 @@ $PaintBtn = {
   $fg = $pal.fg; $ln = $pal.line
   if (-not $s.Enabled) { $bg = Blend $bg $s.Parent.BackColor 0.55; $fg = Blend $fg $s.Parent.BackColor 0.55; if (-not $flat) { $ln = Blend $ln $s.Parent.BackColor 0.55 } }
   $w = $s.Width; $h = $s.Height
-  $sh = 0; $hov = ($s.Enabled -and $st.hover -and -not $st.open)
+  $hang = [bool]$st.hang; $rad = $(if ($hang) { $Ui.hangRadius } else { $Ui.radius }) * $Scale
+  $sh = 0
   if ($pal.shadow) {
     # the soft shadow: the button's shape moved down 1, 2 ... px, fainter the further down; the button is drawn over it.
-    # Under the mouse there is no shadow: the gold line takes its place (below)
+    # Pressed: no shadow (it is pushed down)
     $sh = [Math]::Max(1, [int]($Ui.shadow * $Scale)); $h = $h - $sh
-    for ($k = $sh; $k -ge 1 -and -not $hov; $k--) {
-      $sp = Get-RoundPath $w $h ($Ui.radius * $Scale) ($Px / 2.0)
+    for ($k = $sh; $k -ge 1 -and -not ($s.Enabled -and $st.down); $k--) {
+      $sp = Get-RoundPath $w $h $rad ($Px / 2.0) -Hang:$hang
       $mx = New-Object System.Drawing.Drawing2D.Matrix; $mx.Translate(0, [single]$k); $sp.Transform($mx); $mx.Dispose()
       $sc = [System.Drawing.Color]::FromArgb([int]($pal.shadow.A * ($sh - $k + 1) / ($sh + 1)), $pal.shadow)
       if (-not $s.Enabled) { $sc = [System.Drawing.Color]::FromArgb([int]($sc.A * 0.45), $sc) }
       $sb = New-Object System.Drawing.SolidBrush($sc); $g.FillPath($sb, $sp); $sb.Dispose(); $sp.Dispose()
     }
   }
-  $path = Get-RoundPath $w $h ($Ui.radius * $Scale) ($Px / 2.0)
+  $path = Get-RoundPath $w $h $rad ($Px / 2.0) -Hang:$hang
   if ($pal.shade -and ((-not $s.Enabled) -or -not ($st.hover -or $st.down -or $st.open))) {
     # at rest: the faint shade, white at the top to $pal.shade at the bottom
     $c2 = $pal.shade; if (-not $s.Enabled) { $c2 = Blend $c2 $s.Parent.BackColor 0.55 }
     $br = New-Object System.Drawing.Drawing2D.LinearGradientBrush((New-Object System.Drawing.RectangleF(0, 0, $w, $h)), $bg, $c2, [single]90)
   } else { $br = New-Object System.Drawing.SolidBrush($bg) }
   $g.FillPath($br, $path); $br.Dispose()
-  if (-not $pal.shadow -and $s.Enabled -and ($st.open -or ($st.hover -and -not $st.down)) -and $st.kind -ne 'primary' -and $st.kind -ne 'gold') {
-    # the gold line as the Word panel draws it (inset 0 -3px 0 gold): the rounded shape minus the same shape moved up
+  if ($s.Enabled -and $st.open) {
+    # the open tab's gold line, as the Word panel draws it (inset 0 -3px 0 gold): the rounded shape minus the same shape moved up
     # 3 px, so the line bends up around the bottom corners
-    $up = Get-RoundPath $w $h ($Ui.radius * $Scale) ($Px / 2.0)
+    $up = Get-RoundPath $w $h $rad ($Px / 2.0) -Hang:$hang
     $mx = New-Object System.Drawing.Drawing2D.Matrix; $mx.Translate(0, [single](-$Ui.hoverLine * $Scale)); $up.Transform($mx); $mx.Dispose()
     $rg = New-Object System.Drawing.Region($path); $rg.Exclude($up)
     $gb = New-Object System.Drawing.SolidBrush($Gold); $g.FillRegion($gb, $rg); $gb.Dispose(); $rg.Dispose(); $up.Dispose()
   }
   if (-not $flat) {
-    $edge = if ($s.Enabled -and $st.kind -eq 'normal' -and (Test-FocusCue $s)) { $Gold } elseif ($st.kind -eq 'primary') { $bg } else { $ln }   # navy: its edge is its own colour
+    $edge = if ($s.Enabled -and $st.kind -eq 'normal' -and ($st.open -or (Test-FocusCue $s))) { $Gold } elseif ($st.kind -eq 'primary') { $bg } else { $ln }   # navy: its edge is its own colour; an open one: gold
     $pen = New-Object System.Drawing.Pen($edge, [single]$Px); $g.DrawPath($pen, $path); $pen.Dispose()
-  }
-  if ($pal.shadow -and $hov -and -not $st.down) {
-    # G1: one gold shape where the shadow was: the button's outline moved down by the shadow's height, minus the outline
-    # moved up so the whole line is $Ui.hoverLine thick; it covers the bottom edge and bends round both corners
-    $dn = Get-RoundPath $w $h ($Ui.radius * $Scale) ($Px / 2.0)
-    $mx = New-Object System.Drawing.Drawing2D.Matrix; $mx.Translate(0, [single]$sh); $dn.Transform($mx); $mx.Dispose()
-    $up = Get-RoundPath $w $h ($Ui.radius * $Scale) ($Px / 2.0)
-    $mx = New-Object System.Drawing.Drawing2D.Matrix; $mx.Translate(0, [single]($sh - [int]($Ui.hoverLine * $Scale))); $up.Transform($mx); $mx.Dispose()
-    $rg = New-Object System.Drawing.Region($dn); $rg.Exclude($up)
-    $gb = New-Object System.Drawing.SolidBrush($Gold); $g.FillRegion($gb, $rg); $gb.Dispose(); $rg.Dispose(); $up.Dispose(); $dn.Dispose()
   }
   $path.Dispose()
   if ($st.icon) {
@@ -233,6 +233,14 @@ $PaintBtn = {
       $x += [int](($Ui.iconW + $Ui.small + 2) * $Scale)
     }
     [System.Windows.Forms.TextRenderer]::DrawText($g, $s.Text, $font, (New-Object System.Drawing.Rectangle($x, 0, ($w - $x), $h)), $fg, [System.Windows.Forms.TextFormatFlags]'Left, VerticalCenter, EndEllipsis, SingleLine')
+    return
+  }
+  if ($st.t2) {
+    # a two-line button (T2): a small grey word, and under it the bold one
+    $half = [int]($h / 2); $top = [string]$st.t2[0]; $low = [string]$st.t2[1]
+    $mut = $(if ($st.kind -eq 'normal') { $Muted } else { Blend $fg $bg 0.25 }); if (-not $s.Enabled) { $mut = Blend $mut $s.Parent.BackColor 0.55 }
+    [System.Windows.Forms.TextRenderer]::DrawText($g, $top, $Small, (New-Object System.Drawing.Rectangle(0, 0, $w, ($half + [int]($Ui.hair * $Scale)))), $mut, [System.Windows.Forms.TextFormatFlags]'HorizontalCenter, Bottom, EndEllipsis, SingleLine')
+    [System.Windows.Forms.TextRenderer]::DrawText($g, $low, $T2Font, (New-Object System.Drawing.Rectangle(0, ($half + [int]($Ui.hair * $Scale)), $w, ($half - [int]($Ui.hair * $Scale)))), $fg, [System.Windows.Forms.TextFormatFlags]'HorizontalCenter, Top, EndEllipsis, SingleLine')
     return
   }
   if ($st.sub) {
@@ -252,7 +260,16 @@ $PaintBtn = {
     return
   }
   $flags = [System.Windows.Forms.TextFormatFlags]'HorizontalCenter, VerticalCenter, EndEllipsis, SingleLine'
-  [System.Windows.Forms.TextRenderer]::DrawText($g, $s.Text, $BtnFont, (New-Object System.Drawing.Rectangle(0, 0, $s.Width, $s.Height)), $fg, $flags)
+  $font = $BtnFont; $ty = 0
+  if ($st.mini) {
+    # a small low button: the smaller font, and its capitals in the middle of the button. Windows centres the whole line,
+    # with room under it for letters such as g and p, so words such as PDF sit low; move them up by that difference
+    $font = $MiniBtnFont; $ff = $font.FontFamily; $fs = $font.Style
+    $lineH = $font.GetHeight($g); $em = $font.SizeInPoints * $g.DpiY / 72
+    $asc = $lineH * $ff.GetCellAscent($fs) / $ff.GetLineSpacing($fs)
+    $ty = [int][Math]::Round($lineH / 2 - $asc + 0.7 * $em / 2)   # Segoe UI capitals: 0.7 of the font size
+  }
+  [System.Windows.Forms.TextRenderer]::DrawText($g, $s.Text, $font, (New-Object System.Drawing.Rectangle(0, $ty, $w, $h)), $fg, $flags)
 }
 
 function New-Btn([string]$text, $pt, [int]$w, [string]$kind) {
@@ -289,19 +306,22 @@ function New-BarItem([string]$text, [string]$icon, [string]$kind = 'cmd') {
 }
 
 # A white bar across a window (commands, or tabs), with a line under it. Items go in with Add-BarItem.
-function New-Bar($parent, [int]$y) {
+function New-Bar($parent, [int]$y, [switch]$Hang) {
   $p = New-Object System.Windows.Forms.Panel
-  # the same space above and below each item (4 units); the line under the bar comes after that space
-  $p.Location = (Pt 0 $y); $p.Size = New-Object System.Drawing.Size($parent.ClientSize.Width, (2 * [int]($Ui.barPad * $Scale) + [int]($Ui.btnH * $Scale) + $Px))
+  # the same space above and below each item ($Ui.barPad); the line under the bar comes after that space.
+  # -Hang (the main window's tabs): the items hang from the line above the bar, so space below them only
+  $above = $(if ($Hang) { 0 } else { [int]($Ui.barPad * $Scale) })
+  $p.Location = (Pt 0 $y); $p.Size = New-Object System.Drawing.Size($parent.ClientSize.Width, ($above + [int]($Ui.barPad * $Scale) + [int]($Ui.btnH * $Scale) + $Px))
   $p.BackColor = [System.Drawing.Color]::White; $p.Anchor = 'Top, Left, Right'
-  $p.Tag = @{ x = [int]($Ui.inner * $Scale); rx = $p.Width - [int]($Ui.inner * $Scale) }
+  $p.Tag = @{ x = [int]($Ui.inner * $Scale); rx = $p.Width - [int]($Ui.inner * $Scale); above = $above; hang = [bool]$Hang }
   $p.Add_Paint({ param($s, $e) $pen = New-Object System.Drawing.Pen($Line, [single]$Px); $e.Graphics.DrawLine($pen, 0, $s.Height - $Px, $s.Width, $s.Height - $Px); $pen.Dispose() })
   $parent.Controls.Add($p)
   return $p
 }
 
 function Add-BarItem($bar, $item, [switch]$Right) {
-  $y = [int]($Ui.barPad * $Scale)
+  $y = $bar.Tag.above
+  if ($bar.Tag.hang) { $item.Tag.hang = $true }
   if ($Right) { $bar.Tag.rx -= $item.Width; $item.Location = New-Object System.Drawing.Point($bar.Tag.rx, $y); $item.Anchor = 'Top, Right'; $bar.Tag.rx -= [int]($Ui.small * $Scale) }
   else { $item.Location = New-Object System.Drawing.Point($bar.Tag.x, $y); $bar.Tag.x += $item.Width + [int]($Ui.small * $Scale) }
   $bar.Controls.Add($item)
@@ -339,7 +359,6 @@ $PaintMenuItem = {
   $g = $e.Graphics; $w = $s.Width; $h = $s.Height
   $bg = if ($s.Selected -and $s.Enabled) { $FooterBg } else { $White }
   $br = New-Object System.Drawing.SolidBrush($bg); $g.FillRectangle($br, 0, 0, $w, $h); $br.Dispose()
-  if ($s.Selected -and $s.Enabled) { $gb = New-Object System.Drawing.SolidBrush($Gold); $g.FillRectangle($gb, 0, 0, [int]($Ui.hoverLine * $Scale), $h); $gb.Dispose() }
   $fg = if ($s.Enabled) { $Ink } else { $Muted }
   $text = $s.Text; if ($s.DropDownItems.Count) { $text += '  ' + [char]0x25B8 }
   [System.Windows.Forms.TextRenderer]::DrawText($g, $text, $s.Font, (New-Object System.Drawing.Rectangle([int]($Ui.margin * $Scale), 0, ($w - [int](($Ui.margin + $Ui.small) * $Scale)), $h)), $fg, [System.Windows.Forms.TextFormatFlags]'Left, VerticalCenter, SingleLine, EndEllipsis')
@@ -474,6 +493,28 @@ function Set-ListWidth($box, [string]$text) {
 
 # A button as wide as its words (with $Ui.btnPadX each side). Its width in units: Get-BtnW.
 function Get-BtnW([string]$text) { [int]([System.Windows.Forms.TextRenderer]::MeasureText($text, $BtnFont).Width / $Scale) + 2 * $Ui.btnPadX }
+# A two-line button (approved T2): a small grey word over a bold one, e.g. "Use" over "DOI or title"; -Hang for a row of
+# them hanging from a line (they open sections, like tabs)
+function New-T2Btn([string]$top, [string]$low, [string]$kind = 'normal', [switch]$Hang) {
+  $b = New-Btn ($top + ' ' + $low) (Pt 0 0) $Ui.t2W $kind; $b.Height = [int]($Ui.t2H * $Scale)
+  $b.Tag.t2 = @($top, $low); $b.Tag.open = $false; if ($Hang) { $b.Tag.hang = $true }
+  return $b
+}
+# The round number before a step in a fix panel: navy, its number in gold
+function New-StepNumber([string]$n) {
+  $p = New-Object System.Windows.Forms.Panel; $p.Size = (Sz $Ui.stepNum $Ui.stepNum); $p.Tag = $n
+  $p.Add_Paint({ param($s, $e) $g = $e.Graphics; $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias; $g.Clear($s.Parent.BackColor)
+    $b = New-Object System.Drawing.SolidBrush($Navy2); $g.FillEllipse($b, 0, 0, $s.Width - 1, $s.Height - 1); $b.Dispose()
+    [System.Windows.Forms.TextRenderer]::DrawText($g, [string]$s.Tag, $SmallBold, (New-Object System.Drawing.Rectangle(0, 0, $s.Width, $s.Height)), $Gold, [System.Windows.Forms.TextFormatFlags]'HorizontalCenter, VerticalCenter, SingleLine') })
+  return $p
+}
+# A small low button in a line of text: a normal button, $Ui.miniBtnH high, as wide as its words
+function New-MiniBtn([string]$text, [string]$tip) {
+  $w = [int]([System.Windows.Forms.TextRenderer]::MeasureText($text, $MiniBtnFont).Width / $Scale) + 2 * $Ui.miniPadX
+  $b = New-Btn $text (Pt 0 0) $w 'normal'; $b.Height = [int]($Ui.miniBtnH * $Scale); $b.Tag.mini = $true
+  if ($tip) { $Script:Tips.SetToolTip($b, $tip) }
+  return $b
+}
 function New-AutoBtn([string]$text, [int]$x, [int]$y, [string]$kind = 'normal') { New-Btn $text (Pt $x $y) (Get-BtnW $text) $kind }
 # A footer button: at least $Ui.dlgBtnW wide, wider if its words need it
 function New-FootBtn([string]$text, [string]$kind = 'normal') { $w = [Math]::Max($Ui.dlgBtnW, (Get-BtnW $text)); New-Btn $text (Pt 0 0) $w $kind }
