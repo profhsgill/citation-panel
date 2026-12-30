@@ -789,9 +789,16 @@ $Card4 = Add-ToPage 'refs' (New-Card $Ui.gap 100 $Ui.margin $CardW 'Top, Left, R
 $y = $Ui.contentTop
 $Drop = New-Object System.Windows.Forms.Label
 $Drop.Text = "Drop PDFs, folders or citation files here`r`nRefSmith works out which is which"; $Drop.TextAlign = 'MiddleCenter'
-$Drop.Location = (Pt $Ui.pad $y); $Drop.Size = (Sz $InnerW $Ui.dropH); $Drop.ForeColor = $Navy2; $Drop.BackColor = $SoftBg
+$Drop.Location = (Pt $Ui.pad $y); $Drop.Size = (Sz $InnerW $Ui.dropH); $Drop.ForeColor = $Navy2; $Drop.BackColor = $White
 $Drop.Anchor = 'Top, Left, Right'
 $Drop.Add_Paint({ param($s, $e)
+  # the faint shade inside the edge: rings 1 px apart, fading to nothing $Ui.dropShade in
+  $n = [Math]::Max(1, [int]($Ui.dropShade * $Scale))
+  for ($i = 0; $i -lt $n -and (2 * $i + 2) -lt $s.Width -and (2 * $i + 2) -lt $s.Height; $i++) {
+    $t = 1.0 - ($i / $n); $a = [int]($DropShade.A * $t * $t); if ($a -lt 1) { break }
+    $sp = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb($a, $DropShade), [single]1)
+    $e.Graphics.DrawRectangle($sp, $i, $i, $s.Width - 1 - 2 * $i, $s.Height - 1 - 2 * $i); $sp.Dispose()
+  }
   $pen = New-Object System.Drawing.Pen($Navy2, [single]$Px); $pen.DashStyle = [System.Drawing.Drawing2D.DashStyle]::Dash
   $e.Graphics.DrawRectangle($pen, [int]($Px / 2), [int]($Px / 2), $s.Width - $Px, $s.Height - $Px); $pen.Dispose()
 })
@@ -827,12 +834,12 @@ $halfH = $Ui.contentTop + $Ui.smallBtnH + $Ui.pad
 # what needs your attention (amber while something waits)
 $WaitBox = Add-ToPage 'refs' (New-Card $rowTop $halfH $Ui.margin $halfW 'Top, Left')
 $lblWait = New-Label '' (Pt $Ui.pad $Ui.headTop) (Sz ($halfW - 2 * $Ui.pad) $Ui.textH); $lblWait.Font = $Bold
-$btnCheck = New-AutoBtn 'Check now...' $Ui.pad $Ui.contentTop 'gold'; $btnCheck.Height = [int]($Ui.smallBtnH * $Scale)
+$btnCheck = New-AutoBtn 'Check now...' $Ui.pad $Ui.contentTop 'normal'; $btnCheck.Height = [int]($Ui.smallBtnH * $Scale)
 $WaitBox.Controls.Add($lblWait); $WaitBox.Controls.Add($btnCheck)
 # the library's references
 $RefsBox = Add-ToPage 'refs' (New-Card $rowTop $halfH ($Ui.margin + $halfW + $Ui.gap) ($CardW - $halfW - $Ui.gap) 'Top, Left, Right')
 $lblRefCount = New-Label '' (Pt $Ui.pad $Ui.headTop) (Sz ($CardW - $halfW - $Ui.gap - 2 * $Ui.pad) $Ui.textH); $lblRefCount.Font = $Bold; $lblRefCount.Anchor = 'Top, Left, Right'
-$btnList = New-AutoBtn 'Show / edit references...' $Ui.pad $Ui.contentTop 'gold'; $btnList.Height = [int]($Ui.smallBtnH * $Scale)
+$btnList = New-AutoBtn 'Show / edit references...' $Ui.pad $Ui.contentTop 'normal'; $btnList.Height = [int]($Ui.smallBtnH * $Scale)
 $RefsBox.Controls.Add($lblRefCount); $RefsBox.Controls.Add($btnList)
 
 # -- About tab
@@ -3400,7 +3407,7 @@ function Update-Waiting {
   $Script:WaitingCount = $n
   if ($n) {
     $lblWait.Text = [string]$n + ' need' + $(if ($n -eq 1) { 's' } else { '' }) + ' your attention'
-    $lblWait.ForeColor = $WarnDark; $WaitBox.BackColor = $WarnBg; $WaitBox.Tag = $WarnLine
+    $lblWait.ForeColor = $WarnText; $WaitBox.BackColor = $White; $WaitBox.Tag = $null
   } else {
     $lblWait.Text = 'Nothing needs your attention'
     $lblWait.ForeColor = $Muted; $WaitBox.BackColor = $White; $WaitBox.Tag = $null

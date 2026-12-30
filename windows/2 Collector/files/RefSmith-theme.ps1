@@ -19,7 +19,13 @@ $Page = Rgb 244 246 250                                           # window backg
 $SoftBg = Rgb 248 250 252                                         # drop areas, quiet boxes, status-line words
 $Line = Rgb 215 223 236                                           # edges and dividing lines
 $FooterBg = Rgb 244 244 244                                       # window footers, a menu item under the mouse
-$HoverGrey = Rgb 241 241 241; $DownGrey = Rgb 228 228 228         # a button or bar item under the mouse / pressed
+$HoverGrey = Rgb 241 241 241; $DownGrey = Rgb 228 228 228         # a bar item or tab under the mouse / pressed
+# the normal button (approved N2 + N3): a faint shade from white down to $BtnShade, its edge, a soft shadow under it,
+# and its own hover and pressed colours (darker than the shade), so bar items and tabs keep $HoverGrey and $DownGrey
+$BtnShade = Rgb 235 239 245; $BtnEdge = Rgb 201 211 226; $BtnHover = Rgb 227 231 238; $BtnDown = Rgb 214 220 230
+$BtnShadow = [System.Drawing.Color]::FromArgb(41, 18, 32, 56)     # navy at 16%, under a normal button
+# the drop area (approved E1b): white, with a faint navy shade inside its dashed edge that fades out $Ui.dropShade in
+$DropShade = [System.Drawing.Color]::FromArgb(28, 45, 59, 92)     # the shade at the edge (11%)
 $LinkBlue = Rgb 29 78 216                                         # links in the Preview
 # slate (quiet buttons such as Pause, chips)
 $Slate = Rgb 226 232 240; $SlateBg = Rgb 230 236 245; $SlateHover = Rgb 218 226 238; $SlateDown = Rgb 205 215 231
@@ -83,6 +89,8 @@ $Ui = @{
   check = 16                     # a check box or radio button without words
   tileH = 46; tileW = 110        # the add buttons (name and a line under it), centred in their row (approved F)
   dropH = 88                     # the drop area
+  dropShade = 18                 # how far in the drop area's shade reaches from its edge
+  shadow = 2                     # the soft shadow under a normal button (the button is that much shorter than its control)
   # the main window
   winW = 640; headerH = 56; logo = 32; logoRadius = 7; pillW = 90; pillH = 20; statusH = 24
   gridLabelW = 130; gridColW = 48 # the Monitor grid: the words column; each column of boxes
@@ -110,12 +118,12 @@ $Ui = @{
 $Script:Tips = New-Object System.Windows.Forms.ToolTip
 
 # ================================================================ drawing parts
-# Buttons, bar items and tabs are rounded; hover = light grey with a gold line along the bottom that follows the rounded
+# Buttons, bar items and tabs are rounded; a normal button has a faint shade and a soft shadow; hover = a grey with a gold line along the bottom that follows the rounded
 # corners; click = a darker grey; an open tab = pale gold + the gold line.
 # Kinds: normal (white, edge), primary (navy, gold text), gold (gold, navy text), danger (pale red), slate (quiet),
 #        cmd (a bar item: no edge, the bar's colour at rest), cmdDanger (a red bar item), tab (a bar item that can be open).
 $BtnColors = @{
-  normal    = @{ bg = $White; hover = $HoverGrey; down = $DownGrey; fg = $Ink; line = $Line }
+  normal    = @{ bg = $White; shade = $BtnShade; hover = $BtnHover; down = $BtnDown; fg = $Ink; line = $BtnEdge; shadow = $true }
   cmd       = @{ bg = $null; hover = $HoverGrey; down = $DownGrey; fg = $Navy; line = $null }
   cmdDanger = @{ bg = $null; hover = $HoverGrey; down = $DownGrey; fg = $Red; line = $null }
   tab       = @{ bg = $null; hover = $HoverGrey; down = $DownGrey; fg = $Navy; line = $null }
@@ -163,8 +171,24 @@ $PaintBtn = {
   $fg = $pal.fg; $ln = $pal.line
   if (-not $s.Enabled) { $bg = Blend $bg $s.Parent.BackColor 0.55; $fg = Blend $fg $s.Parent.BackColor 0.55; if (-not $flat) { $ln = Blend $ln $s.Parent.BackColor 0.55 } }
   $w = $s.Width; $h = $s.Height
+  if ($pal.shadow) {
+    # the soft shadow: the button's shape moved down 1, 2 ... px, fainter the further down; the button is drawn over it
+    $sh = [Math]::Max(1, [int]($Ui.shadow * $Scale)); $h = $h - $sh
+    for ($k = $sh; $k -ge 1; $k--) {
+      $sp = Get-RoundPath $w $h ($Ui.radius * $Scale) ($Px / 2.0)
+      $mx = New-Object System.Drawing.Drawing2D.Matrix; $mx.Translate(0, [single]$k); $sp.Transform($mx); $mx.Dispose()
+      $sc = [System.Drawing.Color]::FromArgb([int]($BtnShadow.A * ($sh - $k + 1) / ($sh + 1)), $BtnShadow)
+      if (-not $s.Enabled) { $sc = [System.Drawing.Color]::FromArgb([int]($sc.A * 0.45), $sc) }
+      $sb = New-Object System.Drawing.SolidBrush($sc); $g.FillPath($sb, $sp); $sb.Dispose(); $sp.Dispose()
+    }
+  }
   $path = Get-RoundPath $w $h ($Ui.radius * $Scale) ($Px / 2.0)
-  $br = New-Object System.Drawing.SolidBrush($bg); $g.FillPath($br, $path); $br.Dispose()
+  if ($pal.shade -and ((-not $s.Enabled) -or -not ($st.hover -or $st.down -or $st.open))) {
+    # at rest: the faint shade, white at the top to $pal.shade at the bottom
+    $c2 = $pal.shade; if (-not $s.Enabled) { $c2 = Blend $c2 $s.Parent.BackColor 0.55 }
+    $br = New-Object System.Drawing.Drawing2D.LinearGradientBrush((New-Object System.Drawing.RectangleF(0, 0, $w, $h)), $bg, $c2, [single]90)
+  } else { $br = New-Object System.Drawing.SolidBrush($bg) }
+  $g.FillPath($br, $path); $br.Dispose()
   if ($s.Enabled -and ($st.open -or ($st.hover -and -not $st.down)) -and $st.kind -ne 'primary' -and $st.kind -ne 'gold') {
     # the gold line as the Word panel draws it (inset 0 -3px 0 gold): the rounded shape minus the same shape moved up
     # 3 px, so the line bends up around the bottom corners
