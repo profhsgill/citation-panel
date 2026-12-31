@@ -1,4 +1,4 @@
-REFSMITH (Windows)
+﻿REFSMITH (Windows)
 ==================
 
 Collects the citations you download (PubMed .nbib, publisher .ris, .bib, .enw,
@@ -21,8 +21,9 @@ RefSmith icon appears next to the clock. While the window is open, RefSmith
 monitors your downloads folder.
 
 To stop, click Close (or right-click the icon next to the clock -> Close
-RefSmith). Nothing keeps running after that. "Pause" (bottom left) stops
-noticing new downloads for a while; the top of the window then says Paused.
+RefSmith). Nothing keeps running after that. "Pause" (on the right, under the
+navy box) stops noticing new downloads for a while; the status at the top
+right then says PAUSED.
 
 The first time, Windows may warn that the file came from the internet.
 Choose "More info" -> "Run anyway".
@@ -30,46 +31,59 @@ Choose "More info" -> "Run anyway".
 
 THE WINDOW
 ----------
-At the top: the folder monitored and the library in use (with how many
-references it has), and "Monitoring" (or "Paused"). Under it, four tabs. RefSmith opens on Library while no library is
-chosen, otherwise on References.
+At the top: RefSmith and, at the right, its status: MONITORING (and what is
+monitored: citation files, and PDFs when they are) or PAUSED. Under it, four
+tabs: the open tab's card on the left and, on the right on every tab, a navy
+box with the library in use (with how many references it has) and the folder
+monitored; Pause and Close under it. RefSmith opens on Library while no library
+is chosen, otherwise on References.
   Library                 the library RefSmith collects into, with Open...,
                           Switch (your recent libraries) and New... (a small
                           window: the library's name and its folder).
   Monitor                 the folder monitored for downloads: normally your
                           Downloads folder ("Select..." if your browser saves
                           downloads somewhere else). A grid, with citation
-                          files and PDFs side by side:
-     Monitor                citation files: always (greyed). PDFs: when you
-                            download the PDF of a paper, RefSmith finds its
+                          files and PDFs side by side; each question has Yes
+                          and No beside it:
+     Monitor                citation files: Always. PDFs (Yes at first): when
+                            you download the PDF of a paper, RefSmith finds its
                             reference too; PDFs that are not papers (forms,
-                            receipts) are left alone.
-     Add without asking /   each has its own choice (see "One way in" below).
-     Review before adding
-     Store file in library  citation files: always copied (greyed). PDFs: keep
-                            a copy in Papers.
+                            receipts) are left alone. No: the PDF answers below
+                            show No, greyed; Yes brings back what you chose.
+     Review before adding   Yes: everything is shown first. No: what is
+                            complete goes in by itself (see "One way in"
+                            below). At first: citation files No, PDFs Yes.
+     Store file in library  citation files: Always (copied). PDFs: Yes keeps a
+                            copy in Papers.
   References              what you do:
-     Add references         the dashed box takes PDFs, folders of PDFs and
-                            citation files dropped on it; RefSmith works out
-                            which is which. While many PDFs are read, click it
-                            to stop and review what is read so far. Under it:
+     Add references         the whole card takes PDFs, citation files and
+                            folders of them (with their subfolders) dropped
+                            anywhere on it (while you drag, it says "Drop to
+                            add"); RefSmith works out which is which. A .txt
+                            or .xml file counts only if it holds citations;
+                            the others are skipped, and a message says so. While many PDFs are read, click
+                            its words to stop and review what is read so far.
+                            Under them, four buttons on one row:
        PMID / DOI           type or paste PubMed IDs or DOIs.
        Citation file        choose citation files already on your computer
-                            (or drag them onto the box).
+                            (or drop them on the card).
        PDF                  choose PDF files, or a whole folder (folders inside
                             it are included).
        By hand              type in a reference (any type: journal article,
                             book, chapter, conference paper, report, thesis,
                             web page, patent, dataset, other).
-       Add without asking / Review before adding   for what you add (all four
-                            buttons and the box); Store PDF in library: PDFs
-                            you add are copied into Papers.
-     Needs your attention   (left, amber words while something waits) how many
-                            references or PDFs wait for you, with "Check
-                            now..." (opens the review).
-     Your references        (right) how many references the library has, with
-                            "Show / edit references...":
-                            the library's references, with columns PDF, Cite
+       Review before adding: Yes / No   for what you add (all four buttons
+                            and the box); Store PDF in library: Yes / No (Yes:
+                            PDFs you add are copied into Papers).
+  Manage references       (on the right, under the navy box) two buttons:
+     Need attention         (its count in a gold chip while something waits;
+                            greyed when nothing does) how many references or PDFs wait for
+                            you, together with references already in the
+                            library that are still incomplete (you said yes to
+                            adding them with must fields empty). It opens
+                            "Needs your attention" (below).
+     Show / Edit            opens the library's references (the navy box says
+                            how many there are), with columns PDF, Cite
                             (it has its citation file) and Added (the day it
                             went into the library). It opens newest added
                             first; click a column heading to sort by it, click
@@ -88,14 +102,17 @@ chosen, otherwise on References.
   About                   what RefSmith is, and its version.
 Under the tabs: the activity log ("Hide" folds it away and makes the window
 shorter, "Show" brings it back; "Full log" opens all of it, newest first, with
-Find, Copy all and Open log file). Bottom: Pause and Close.
+Find, Copy all and Open log file). At the very bottom, a line says what
+RefSmith is doing.
 
 THE REFERENCE FORM (By hand, Edit)
 The fields come in groups: What, Who, Where published, Identifiers (and
 Topics when you edit a library reference). Hints such as "One per line:
 Family, Given" show inside a box while it is empty. Must fields have a *; an
 empty one has an amber edge. The strip at the top says which must fields are
-still empty, and the button then reads "Add anyway". The window keeps one
+still empty, and "Required fields: Present / Missing" near the bottom shows the
+same (greyed: it is set by RefSmith). Add or Save with a must field empty asks
+"Required fields missing: ... Add anyway?". The window keeps one
 height: the fields scroll, the buttons stay at the bottom. It opens at the
 first empty must field, with the cursor in it.
 
@@ -114,14 +131,25 @@ or the monitored Downloads folder), goes through the same gate:
 Then each place follows its own choice (downloaded citation files, downloaded
 PDFs, what you add):
   Add without asking     ok ones go in (a notice next to the clock says how
-                         many); ones that need your attention open the review,
-                         and only those.
+                         many). One with must fields missing pops up anyway,
+                         in its form, saying what is missing: correct it, or
+                         Add (you are asked to confirm). Several open the
+                         review, only those. Not added: they wait in "Needs
+                         your attention".
   Review before adding   everything is shown first; nothing goes in until you
                          add it. One reference opens in its form (correct it,
-                         choose the library, then Add or Don't add); several
-                         open the review (choose the library at its top).
-Typed in: Save with an empty must box asks "Missing: ... Add it anyway?" (No
-goes back to the form).
+                         then Add or Don't add); several open the review. Both
+                         say which library it goes into: the library in use,
+                         chosen on the Library tab. "Don't add" leaves it out
+                         (complete or not, nothing is kept). Wrong library?
+                         Click Don't add, switch library on the Library tab,
+                         and drop the citation file onto Add references.
+Must fields missing are only ever let in when you say yes: in a form (Add or
+Save asks), or in the review (Add selected asks once for all ticked rows that
+lack them). RefSmith writes nothing to the library any other way.
+In Show / edit references, the "Required fields" column says Present or
+Missing for each reference (click its heading to sort; point at a row to see
+what is missing).
 
 MUST FIELDS (marked * in the forms; an empty must box has an amber edge)
   Journal article   title, authors, year, journal, volume, pages
@@ -151,9 +179,9 @@ only what needs your attention is shown):
              it ("Click a row below to fix it"). It shows:
                Preview           the required fields, the empty ones marked
                                  "missing" (or what was read from the PDF),
-                                 and "See the reference": Open PDF, Publisher
-                                 page (DOI; grey when there is none), PubMed,
-                                 Google Scholar.
+                                 and "See the reference": small buttons Open
+                                 PDF, Publisher page (DOI; greyed when there is
+                                 none), PubMed, Google Scholar.
                1 Classify        An article / Supplement to an article.
                2 Choose a way    buttons that each open their own part:
                  Use DOI or title    paste a DOI, PMID, link or title; Find
@@ -168,14 +196,24 @@ only what needs your attention is shown):
              Each paper listed has View, "Edit..." (correct it first; the
              library is changed only when it is added) and "Use this" (it is
              chosen and the row is selected). Nothing is searched by itself.
-             On a row: the small buttons PDF (opens it) and Google Scholar
-             (searches for it), and the arrow that opens / closes the row.
-             Tip: click PDF, go to the journal page and download its
-             citation file - it fills in the open row.
+             On a row: SOURCE, where it came from (PDF - added by you,
+             PDF - from a folder, PDF - auto (Downloads), Citation file -
+             added by you, Citation file - auto (Downloads), DOI, PMID, Typed
+             by hand; references added before 0.9.77 show none), and the
+             arrow that opens / closes the row.
+             Tip: open the row, click Open PDF or Publisher page, and
+             download its citation file - it fills in the open row.
              "Check again" in its heading reads these PDFs again.
              Keys in the list (click it first): up / down move between rows,
              Space selects a row, Enter opens or closes it.
-  Skipped    already in the library, or the same file twice.
+  Skipped    duplicates (chip "duplicate"): the same file, or the same paper
+             (same DOI or title), either added at the same time or already in
+             your library. Click a row to compare: why it was skipped, then
+             this PDF and the other copy side by side (file, location, title,
+             authors, journal, year, volume, pages, DOI; what differs is
+             amber), with Open PDF, PubMed (when there is a PMID) and Google
+             Scholar under each, and Publisher page. Only to look at: nothing
+             is added.
 "Add selected" adds what is selected; the window stays open and the added ones
 move to "Added" at the bottom. Anything not added waits in "Needs your
 attention", so closing the window loses nothing. References that are not
@@ -193,6 +231,16 @@ click "Use this" on it. Show references shows "PDF +1"; Word shows
 "+1 supplement" on the card, and searching "supplement" lists them.
 
 NEEDS YOUR ATTENTION
+"Need attention" (References tab) opens it. Its heading counts everything in
+it. When the library has references that are still incomplete (added with
+your yes while must fields were empty), they come too, in their own area:
+  Not in the library yet   what waits (the Needs your attention group above).
+  In your library          (navy) each with the day it was added and what it
+                           still lacks. Click a row: its Edit form. Once its
+                           must fields are filled it leaves the list.
+Two buttons in the band at the top jump to each area (and open it if it was
+collapsed). A reference that waits here and gets into the library another way
+(complete) is taken off the list by itself; the activity log says so.
 What waits is listed in "<library> - PDFs to check.json"; the PDFs among it
 are kept in Papers\To check. In the review, "Check again" (in the Needs your
 attention heading) reads only those PDFs again - useful after an update to RefSmith.
@@ -203,10 +251,12 @@ KEPT PDFs, TOPICS AND THE PDF LINK
 "Store PDF in library" (on): a copy of each PDF goes into a folder named
 Papers next to the library, named like "Kong 2026 - Microneedle.pdf".
 Folders inside the folder you chose are kept: a PDF from "Asthma\Mouse
-models" goes into Papers\Asthma\Mouse models. When the PDFs you drop or
-choose sit in folders, RefSmith asks once which folder names to use as
-topics (untick names such as "2019" or "old"): Yes uses the ticked ones,
-No adds the PDFs without topics, Cancel stops this add. A PDF that is
+models" goes into Papers\Asthma\Mouse models. When the files you drop or
+choose (PDFs and citation files) sit in folders, RefSmith asks once which
+folder names to use as topics (untick names such as "2019" or "old"): Yes
+uses the ticked ones, No adds the files without topics, Cancel stops this
+add. References from citation files get the topics too, also when they
+wait for your review first. A PDF that is
 already in the library is not added again and its reference is not
 changed (a notice says so). In Word, the topics show on the card;
 click one to list the papers on that topic, click it again to show all.
@@ -243,13 +293,16 @@ If a paper is already in the library (same DOI, PubMed ID, or same title and
 year), it is not added twice; any missing details are filled in.
 
 Files that were in Downloads before RefSmith started are left alone. To add
-them, use the "Citation file" or "PDF" tile (or drop them on the dashed box).
+them, use the "Citation file" or "PDF" button (or drop them on the Add
+references card).
 
 
 THE ACTIVITY LOG
 ----------------
-The window lists what RefSmith did. "Full log" opens the complete record (kept
-in %APPDATA%\RefSmith\activity.log), useful if something went wrong.
+The window lists what RefSmith did. A line about a file from Downloads (the
+folder monitored) starts with DOWNLOADS in a small box ("Downloads:" in the
+log file). "Full log" opens the complete record (kept in
+%APPDATA%\RefSmith\activity.log), useful if something went wrong.
 
 
 IN WORD

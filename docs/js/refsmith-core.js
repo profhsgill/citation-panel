@@ -118,7 +118,7 @@
   function rsLastLibrary() { return lastLibrary; }
 
   // The library's references as short rows for a list, newest first:
-  // -> [{id, year, author, title, journal}] (or [] if the text is not a library)
+  // -> [{id, year, author, title, journal, ..., missing}] (missing: the required fields it lacks, "" when none) (or [] if the text is not a library)
   function rsList(libText) {
     var lib; try { lib = readLibrary(libText); } catch (e) { lib = null; }
     if (!lib) return "[]";
@@ -133,7 +133,7 @@
       if (who && (it.author || []).length > 1) who += " et al.";
       return { id: id, year: str((((it.issued || {})["date-parts"] || [[""]])[0] || [""])[0]), author: who,
         title: str(it.title), journal: str(it["container-title-short"] || it["container-title"] || it.publisher), pdf: str(it.cpPdf), rec: str(it.cpRecord), added: str(it._collected),
-        folders: (it.cpFolders || []).join(", "), supp: suppList(it).length };
+        folders: (it.cpFolders || []).join(", "), supp: suppList(it).length, missing: missingOf(it).join(", "), source: it.cpSource || "" };
     }));
   }
 
@@ -309,6 +309,8 @@
     return out;
   }
   // a reference (JSON) -> the must fields it lacks, as "Journal, Volume, Pages" ("" when none)
+  // The way a reference came in, kept with it (RefSmith writes it when it adds one: "PDF · added by you", "DOI" ...)
+  function rsWithSource(itemJson, label) { try { var it = JSON.parse(itemJson); if (label) it.cpSource = String(label); return JSON.stringify(it); } catch (e) { return itemJson; } }
   function rsMissing(itemJson) { try { return missingOf(JSON.parse(itemJson)).join(", "); } catch (e) { return ""; } }
   // PubMed's record (MEDLINE text) for a reference that lacks must fields: only its empty fields are filled
   // (Crossref's are never replaced), and only when PubMed's record has the same DOI. -> {itemJson, label, filled}
@@ -779,10 +781,10 @@
   root.rsFindMatch = rsFindMatch; root.rsCrossrefCandidates = rsCrossrefCandidates; root.rsSetPdf = rsSetPdf;
   root.rsDoiVariants = rsDoiVariants; root.rsFindPdf = rsFindPdf; root.rsItemInfo = rsItemInfo; root.rsLabel = rsLabel; root.rsFromCrossrefChecked = rsFromCrossrefChecked;
   root.rsDelete = rsDelete; root.rsAddFolders = rsAddFolders; root.rsParsedCandidates = rsParsedCandidates; root.rsAddSupp = rsAddSupp; root.rsItemByDoi = rsItemByDoi;
-  root.rsPreview = rsPreview; root.rsItemFields = rsItemFields; root.rsFieldsOfItem = rsFieldsOfItem; root.rsUpdateItem = rsUpdateItem; root.rsEditItem = rsEditItem; root.rsMissing = rsMissing; root.rsSplitRecords = rsSplitRecords; root.rsAttachRecordText = rsAttachRecordText; root.rsRecordTexts = rsRecordTexts; root.rsNameParts = rsNameParts; root.rsStampRecord = rsStampRecord; root.rsSetRecord = rsSetRecord; root.rsExisting = rsExisting; root.rsFillFromPubMed = rsFillFromPubMed; root.rsRefTypes = rsRefTypes; root.rsMustFields = rsMustFields; root.rsRefTypes = rsRefTypes;
+  root.rsPreview = rsPreview; root.rsItemFields = rsItemFields; root.rsFieldsOfItem = rsFieldsOfItem; root.rsUpdateItem = rsUpdateItem; root.rsEditItem = rsEditItem; root.rsMissing = rsMissing; root.rsWithSource = rsWithSource; root.rsSplitRecords = rsSplitRecords; root.rsAttachRecordText = rsAttachRecordText; root.rsRecordTexts = rsRecordTexts; root.rsNameParts = rsNameParts; root.rsStampRecord = rsStampRecord; root.rsSetRecord = rsSetRecord; root.rsExisting = rsExisting; root.rsFillFromPubMed = rsFillFromPubMed; root.rsRefTypes = rsRefTypes; root.rsMustFields = rsMustFields; root.rsRefTypes = rsRefTypes;
   if (typeof module !== "undefined" && module.exports)
     module.exports = { rsParse: rsParse, rsAddParsed: rsAddParsed, rsLastLibrary: rsLastLibrary, rsSelfTest: rsSelfTest, rsCount: rsCount, rsNewLibrary: rsNewLibrary, rsAdd: rsAdd, rsList: rsList, rsDelete: rsDelete,
       rsMakeItem: rsMakeItem, rsFromCrossref: rsFromCrossref, rsPdfClues: rsPdfClues, rsFindMatch: rsFindMatch,
       rsCrossrefCandidates: rsCrossrefCandidates, rsSetPdf: rsSetPdf, rsDoiVariants: rsDoiVariants, rsFindPdf: rsFindPdf, rsItemInfo: rsItemInfo, rsLabel: rsLabel, rsFromCrossrefChecked: rsFromCrossrefChecked, rsAddFolders: rsAddFolders, rsParsedCandidates: rsParsedCandidates, rsAddSupp: rsAddSupp, rsItemByDoi: rsItemByDoi,
-      rsPreview: rsPreview, rsItemFields: rsItemFields, rsFieldsOfItem: rsFieldsOfItem, rsUpdateItem: rsUpdateItem, rsEditItem: rsEditItem, rsMissing: rsMissing, rsSplitRecords: rsSplitRecords, rsAttachRecordText: rsAttachRecordText, rsRecordTexts: rsRecordTexts, rsNameParts: rsNameParts, rsStampRecord: rsStampRecord, rsSetRecord: rsSetRecord, rsExisting: rsExisting, rsFillFromPubMed: rsFillFromPubMed, rsMustFields: rsMustFields, rsRefTypes: rsRefTypes };
+      rsPreview: rsPreview, rsItemFields: rsItemFields, rsFieldsOfItem: rsFieldsOfItem, rsUpdateItem: rsUpdateItem, rsEditItem: rsEditItem, rsMissing: rsMissing, rsWithSource: rsWithSource, rsSplitRecords: rsSplitRecords, rsAttachRecordText: rsAttachRecordText, rsRecordTexts: rsRecordTexts, rsNameParts: rsNameParts, rsStampRecord: rsStampRecord, rsSetRecord: rsSetRecord, rsExisting: rsExisting, rsFillFromPubMed: rsFillFromPubMed, rsMustFields: rsMustFields, rsRefTypes: rsRefTypes };
 })(typeof window !== "undefined" ? window : this);
